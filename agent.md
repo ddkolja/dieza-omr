@@ -17,7 +17,7 @@ OMR принимает PDF и изображения нот, обрабатыв�
 
 - Сборка: `make build`. Полная локальная проверка: `OMR_TEST_DATABASE_URL=<URL отдельной test-БД> make check`. Без тестовой БД `make test` не проверяет PostgreSQL-интеграцию.
 - Go-команды запускать из `go/` (корневого `go.mod` нет). Оценка: `go run ./cmd/evaluate ACTUAL.musicxml REFERENCE.musicxml`.
-- Основной `go.mod` объявляет минимум Go 1.23; текущая проверенная локальная версия — Go 1.27.4. Подробные правила — в [Go AGENTS](go/AGENTS.md) и [PostgreSQL AGENTS](migrations/AGENTS.md).
+- Оба Go-модуля требуют Go 1.27.4. Подробные правила — в [Go AGENTS](go/AGENTS.md) и [PostgreSQL AGENTS](migrations/AGENTS.md).
 - Данные, веса экспериментов и рабочие планы держать отдельно от Git; локальные планы — в `.hermes/plans/`. Не добавлять всё через `git add -A`: в рабочем каталоге бывают чужие незакоммиченные файлы.
 - Перед выкладкой сверять реальный сервер с [runbook](docs/release-readiness.md). Скрипты в `deploy/` рассчитаны на `current/releases`; последняя записанная проверка сервера описывает плоскую раскладку. Нельзя предполагать, что они совпадают.
 
