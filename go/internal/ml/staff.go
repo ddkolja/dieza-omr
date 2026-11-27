@@ -136,11 +136,39 @@ func linfit(pts [][2]int) (a, b float64) {
 	return
 }
 
-func abs(i int) int { if i < 0 { return -i }; return i }
-func absf(v float64) float64 { if v < 0 { return -v }; return v }
-func max(a, b float64) float64 { if a > b { return a }; return b }
-func min(a, b int) int { if a < b { return a }; return b }
-func maxSlice(vals []float64) float64 { m := vals[0]; for _, v := range vals { if v > m { m = v } }; return m }
+func abs(i int) int {
+	if i < 0 {
+		return -i
+	}
+	return i
+}
+func absf(v float64) float64 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+func max(a, b float64) float64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+func maxSlice(vals []float64) float64 {
+	m := vals[0]
+	for _, v := range vals {
+		if v > m {
+			m = v
+		}
+	}
+	return m
+}
 
 // DebugFindStaves — отладка: возвращает raw hits без кластеризации.
 func DebugFindStaves(A *GridB, win int) []struct{ Xc, Top, Bot int } {
@@ -179,8 +207,12 @@ func DebugFindStaves(A *GridB, win int) []struct{ Xc, Top, Bot int } {
 			}
 			mn, mx, sum := d[0], d[0], 0
 			for _, v := range d {
-				if v < mn { mn = v }
-				if v > mx { mx = v }
+				if v < mn {
+					mn = v
+				}
+				if v > mx {
+					mx = v
+				}
 				sum += v
 			}
 			thr := max(4.0, 0.25*float64(sum)/4)

@@ -39,7 +39,7 @@ func Rat(n int64, d ...int64) *big.Rat {
 type Note struct {
 	Step          string // 'C'..'B'
 	Octave        int
-	Alter         int  // -2..2
+	Alter         int // -2..2
 	ExplicitAlter bool
 	TieStart      bool
 	HeadID        int
@@ -122,11 +122,11 @@ func ChordDuration(void, whole bool, flags, beams, dots int) (base, total *big.R
 
 // RestDur — длительности пауз (assemble.py: REST_DUR).
 var RestDur = map[string]*big.Rat{
-	"BREVE_REST":   Rat(2),
-	"WHOLE_REST":   Rat(1),
-	"HALF_REST":    Rat(1, 2),
-	"QUARTER_REST": Rat(1, 4),
-	"EIGHTH_REST":  Rat(1, 8),
+	"BREVE_REST":    Rat(2),
+	"WHOLE_REST":    Rat(1),
+	"HALF_REST":     Rat(1, 2),
+	"QUARTER_REST":  Rat(1, 4),
+	"EIGHTH_REST":   Rat(1, 8),
 	"ONE_16TH_REST": Rat(1, 16),
 	"ONE_32ND_REST": Rat(1, 32),
 }

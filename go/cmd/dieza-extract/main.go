@@ -1,5 +1,6 @@
 // Command dieza-extract — дамп extract для сверки с Python (symbols.py).
-//   dieza-extract cls.raw dims.raw gn.raw out.json
+//
+//	dieza-extract cls.raw dims.raw gn.raw out.json
 package main
 
 import (
@@ -39,12 +40,12 @@ func main() {
 	res := ml.Extract(cls, probs, gn)
 
 	type chordSig struct {
-		X      float64
-		StemX  *float64
-		Up     *bool
-		Flags  int
-		Beams  int
-		Heads  [][2]any
+		X     float64
+		StemX *float64
+		Up    *bool
+		Flags int
+		Beams int
+		Heads [][2]any
 	}
 	summary := map[string]any{}
 	staves := [][]int{}

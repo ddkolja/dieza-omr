@@ -8,7 +8,7 @@ import (
 
 // ORTPredictor wraps onnxruntime-go for U-Net inference
 type ORTPredictor struct {
-	session  *ort.DynamicAdvancedSession
+	session    *ort.DynamicAdvancedSession
 	inputName  string
 	outputName string
 }
@@ -96,11 +96,11 @@ func (p *ORTPredictor) Predict(gray []uint8, h, w int) ([]uint8, []float32, erro
 	// Get output: [1, 24, H, W]
 	outputTensor := outputValues[0].(*ort.Tensor[float32])
 	logits := outputTensor.GetData()
-	
+
 	// Softmax + argmax per pixel
 	cls := make([]uint8, h*w)
 	head := make([]float32, h*w)
-	
+
 	const NClasses = 24
 	const ClassHeadBlack = 11
 	const ClassHeadHalf = 12
@@ -113,7 +113,7 @@ func (p *ORTPredictor) Predict(gray []uint8, h, w int) ([]uint8, []float32, erro
 			bestV := float32(-1)
 			var hv float32
 			for c := 0; c < NClasses; c++ {
-				v := logits[c*Hh*Ww + p]
+				v := logits[c*Hh*Ww+p]
 				if c >= ClassHeadBlack && c <= ClassHeadWhole {
 					hv += v
 				}

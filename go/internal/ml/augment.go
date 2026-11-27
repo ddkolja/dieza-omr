@@ -97,7 +97,7 @@ func AugGray(src []uint8, w, h int, r *rand.Rand) []uint8 {
 		mean := 128.0
 		for i := range out {
 			v := float64(out[i]) - mean
-			v = v * factor + mean
+			v = v*factor + mean
 			if v < 0 {
 				v = 0
 			} else if v > 255 {

@@ -1,8 +1,8 @@
 package main
 
 import (
-	"fmt"
 	"dieza-omr/internal/engine/export"
+	"fmt"
 )
 
 func main() {

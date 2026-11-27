@@ -8,7 +8,6 @@ import (
 	"sort"
 )
 
-
 // Extract — symbols.py extract.
 func Extract(cls *Grid8, probs *ProbMap, gray []uint8) *Result {
 	W, H := cls.W, cls.H

@@ -10,7 +10,7 @@ import (
 
 // ONNXSession wraps onnxruntime session for U-Net inference
 type ONNXSession struct {
-	session *ort.DynamicAdvancedSession
+	session    *ort.DynamicAdvancedSession
 	inputName  string
 	outputName string
 }

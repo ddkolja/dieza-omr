@@ -8,10 +8,10 @@ import (
 
 // Staff представляет нотный стан.
 type Staff struct {
-	Index  int       // Номер стана (0-based)
-	Top    int       // Верхняя граница
-	Bottom int       // Нижняя граница
-	Lines  []int     // Y-координаты 5 линий
+	Index  int   // Номер стана (0-based)
+	Top    int   // Верхняя граница
+	Bottom int   // Нижняя граница
+	Lines  []int // Y-координаты 5 линий
 }
 
 // System представляет систему (горизонтальную группу станов).

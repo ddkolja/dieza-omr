@@ -18,8 +18,18 @@ func ResultFromImage(cls *ml.Grid8, gray []uint8, w, h int) []*Sheet {
 }
 
 // minFloat64, maxFloat64 — вспомогательные.
-func minFloat64(a, b float64) float64 { if a < b { return a }; return b }
-func maxFloat64(a, b float64) float64 { if a > b { return a }; return b }
+func minFloat64(a, b float64) float64 {
+	if a < b {
+		return a
+	}
+	return b
+}
+func maxFloat64(a, b float64) float64 {
+	if a > b {
+		return a
+	}
+	return b
+}
 
 // resultToSheet конвертирует *ml.Result в []*Sheet, ожидаемый dieza-движком.
 func resultToSheet(res *ml.Result, imgW, imgH int, gray []uint8) []*Sheet {
@@ -419,7 +429,7 @@ func resultToSheet(res *ml.Result, imgW, imgH int, gray []uint8) []*Sheet {
 					X:     bx - 0.5,
 					Y:     float64(st.Left) - 50,
 					W:     1.0,
-					H:     float64(st.Right - st.Left) + 100,
+					H:     float64(st.Right-st.Left) + 100,
 					CX:    bx,
 					CY:    float64(st.Left + (st.Right-st.Left)/2),
 					Staff: sheetID,

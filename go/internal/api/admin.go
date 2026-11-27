@@ -49,12 +49,12 @@ func (s *Server) handleAdminAccess(w http.ResponseWriter, r *http.Request) {
 		SELECT code, days, used, max_uses, active, note FROM promo_code ORDER BY created_at DESC`)
 
 	type PromoRow struct {
-		Code      string
-		Days      int
-		Used      int
-		MaxUses   *int
-		Active    bool
-		Note      *string
+		Code    string
+		Days    int
+		Used    int
+		MaxUses *int
+		Active  bool
+		Note    *string
 	}
 	var promos []PromoRow
 	for promoRows.Next() {

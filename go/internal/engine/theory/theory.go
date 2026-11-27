@@ -46,8 +46,8 @@ var ChoirRanges = []VoiceRange{
 
 // Report — отчёт о нарушениях правил.
 type Report struct {
-	Fixes       []string // что исправлено
-	Violations  []string // что не удалось исправить (с номерами тактов)
+	Fixes      []string // что исправлено
+	Violations []string // что не удалось исправить (с номерами тактов)
 }
 
 // Validate проверяет партитуру и возвращает отчёт. Может исправлять

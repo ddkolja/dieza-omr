@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"dieza-omr/internal/db"
 	"github.com/stripe/stripe-go/v78"
 	"github.com/stripe/stripe-go/v78/checkout/session"
 	"github.com/stripe/stripe-go/v78/webhook"
-	"dieza-omr/internal/db"
 )
 
 func (s *Server) handleBillingCheckout(w http.ResponseWriter, r *http.Request) {
@@ -51,8 +51,8 @@ func (s *Server) handleBillingCheckout(w http.ResponseWriter, r *http.Request) {
 					ProductData: &stripe.CheckoutSessionLineItemPriceDataProductDataParams{
 						Name: stripe.String("Dieza ScoreOMR — распознавание нот"),
 					},
-					UnitAmount:   stripe.Int64(500), // 5.00 EUR в центах
-					Recurring:    &stripe.CheckoutSessionLineItemPriceDataRecurringParams{Interval: stripe.String("month")},
+					UnitAmount: stripe.Int64(500), // 5.00 EUR в центах
+					Recurring:  &stripe.CheckoutSessionLineItemPriceDataRecurringParams{Interval: stripe.String("month")},
 				},
 				Quantity: stripe.Int64(1),
 			},
@@ -318,8 +318,8 @@ func (s *Server) verifyAppStoreReceipt(ctx context.Context, receiptData string) 
 		Password    string `json:"password,omitempty"` // shared secret
 	}
 	type verifyResp struct {
-		Status            int                    `json:"status"`
-		Receipt           map[string]interface{} `json:"receipt"`
+		Status            int                      `json:"status"`
+		Receipt           map[string]interface{}   `json:"receipt"`
 		LatestReceiptInfo []map[string]interface{} `json:"latest_receipt_info"`
 	}
 

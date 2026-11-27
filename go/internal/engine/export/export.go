@@ -15,8 +15,8 @@ import (
 
 // Score представляет модель партитуры для экспорта.
 type Score struct {
-	Title   string
-	Parts   []Part
+	Title    string
+	Parts    []Part
 	Measures []Measure
 }
 

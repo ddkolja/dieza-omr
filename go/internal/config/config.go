@@ -11,7 +11,7 @@ type Config struct {
 	StoragePath   string
 	Port          string
 	SessionKey    string
-	DiezaURL     string // единый вход dieza.net
+	DiezaURL      string // единый вход dieza.net
 	AppleClientID string // Apple Sign In Service ID
 	ModelPath     string // путь к ONNX-модели U-Net
 }
@@ -22,7 +22,7 @@ func Load() (*Config, error) {
 		StoragePath:   os.Getenv("OMR_STORAGE_PATH"),
 		Port:          os.Getenv("OMR_PORT"),
 		SessionKey:    os.Getenv("OMR_SESSION_KEY"),
-		DiezaURL:     os.Getenv("OMR_DIEZA_URL"),
+		DiezaURL:      os.Getenv("OMR_DIEZA_URL"),
 		AppleClientID: os.Getenv("OMR_APPLE_CLIENT_ID"),
 		ModelPath:     os.Getenv("OMR_MODEL_PATH"),
 	}
