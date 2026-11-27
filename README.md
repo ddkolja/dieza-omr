@@ -1,56 +1,53 @@
 # Dieza OMR
 
-Распознавание нот: PDF и фотографии → MusicXML. Продукт — Go и PostgreSQL. Собственная U-Net в формате ONNX запускается через ONNX Runtime; сторонние предобученные веса не используются. Контур Go API → PostgreSQL → Go worker → MusicXML и просмотр проверен локально. Состояние production (`omr.dieza.net`) этим не подтверждено. Обучение на Go **не реализовано**.
+Dieza OMR преобразует PDF и фотографии нот в MusicXML/MXL. Сайт и очередь распознавания написаны на Go, состояние хранится в PostgreSQL, файлы — в общем хранилище API и worker. Основной движок использует собственную U-Net через ONNX Runtime.
 
-## Структура
+## Требования
 
-- `go/` — `cmd/api` (HTTP-сервер), `cmd/worker` (очередь распознавания), `cmd/evaluate` (сравнение двух MusicXML), `cmd/train` (только проверка данных); движок — `internal/engine/`.
-- `migrations/` — SQL-миграции PostgreSQL.
-- `app/static/` — фронтенд, отдаётся Go API.
-- `models/` — веса моделей; `testsets/` — структура наборов оценки, пока без проверенных пар.
-- `deploy/` — конфигурация nginx, локальная проверка Go API и worker, миграции и скрипты выкладки через systemd.
+Go с CGO, PostgreSQL, ONNX Runtime, Poppler (`pdfinfo`, `pdftoppm`) и Verovio. Для полного локального `make check` нужна отдельная тестовая БД. Часть OCR-функций вызывает Tesseract; дополнительные языковые модели не входят в репозиторий.
 
-## Сборка и проверка
-
-`make build` создаёт `bin/api` и `bin/worker` для текущей платформы. Для проверки перед выкладкой из корня репозитория:
+## Быстрый старт
 
 ```sh
+git clone https://github.com/ddkolja/dieza-omr.git
+cd dieza-omr
+cp .env.example .env
+# Указать свою БД, ключ сессии и пути к хранилищу/ONNX Runtime.
+set -a; . ./.env; set +a
+export OMR_STATIC_DIR="$PWD/app/static"
+export OMR_MODEL_PATH="$PWD/models/dieza-unet-v3.onnx"
+export ORT_SHARED_LIBRARY_PATH=/absolute/path/to/libonnxruntime.so
+make build
+```
+
+Создайте схему только в **новой или отдельно проверенной** БД: `make migrate mode=apply`. Затем запустите `bin/api` и `bin/worker` отдельными процессами. Проверка API: `curl -fsS http://127.0.0.1:8142/health`. Нельзя применять миграции к существующей production БД без сверки схемы по [инструкции выпуска](docs/release-readiness.md).
+
+## Проверка
+
+```sh
+make test
 OMR_TEST_DATABASE_URL='postgres:///dieza_omr_test?host=/tmp&port=5433' make check
 ```
 
-Подставьте URL отдельной тестовой БД `dieza_omr_test` и роль с правом создавать в ней схемы. Не используйте БД приложения. Нужны Go с CGO, Poppler (`pdfinfo`, `pdftoppm`), Verovio и совместимая нативная библиотека ONNX Runtime. При необходимости задайте `ORT_SHARED_LIBRARY_PATH`. `make check` через `deploy/check.sh` выполняет `go build`, `go vet`, тесты Go и HTTP smoke с реальными API и worker на изолированной схеме и временном хранилище. Python и Docker не нужны. `make test` без `OMR_TEST_DATABASE_URL` пропускает PostgreSQL-интеграцию и не заменяет `make check`.
+`make test` без тестовой БД пропускает интеграционные проверки PostgreSQL. `make check` проверяет сборку, vet, тесты и HTTP smoke на изолированной схеме; он не измеряет точность нот. Для оценки используйте `go/cmd/evaluate` и проверенный эталон из `testsets/choir/` — порядок в [TESTING](docs/TESTING.md).
 
-## Конфигурация и локальный запуск
+## Состав репозитория
 
-- `OMR_DATABASE_URL`, `OMR_SESSION_KEY` — обязательны для обоих процессов.
-- `OMR_STORAGE_PATH` — общее хранилище API и worker (по умолчанию `/var/lib/dieza-omr`), доступное на запись обоим.
-- `OMR_PORT` — порт API (по умолчанию `8142`); `OMR_STATIC_DIR` — абсолютный путь к `app/static`. Без переопределения используется `/home/ubuntu/dieza-omr/app/static`, не каталог бинарника.
-- `OMR_MODEL_PATH` — путь к собственной ONNX-модели; для запуска задайте абсолютный путь к `models/dieza-unet-v3.onnx`.
-- `ORT_SHARED_LIBRARY_PATH` — абсолютный путь к совместимой библиотеке ONNX Runtime (`.so` на Linux, `.dylib` на macOS).
-- `OMR_SECRET` — стабильный секрет подписи cookie; `OMR_SSO_SECRET` — общий секрет при использовании WordPress SSO; `OMR_DIEZA_URL` — адрес единого входа (по умолчанию `https://dieza.net`). Секреты на сервере хранятся только в `/opt/dieza-omr/.env`.
+- `go/` — API, worker, движок `internal/dieza` + `internal/ml`, оценка и инструменты; Go-модуль находится здесь, не в корне.
+- `app/static/` — веб-интерфейс; `apple/` — приложение Apple.
+- `migrations/` — схема PostgreSQL; `deploy/` — проверки и скрипты выпуска.
+- `models/` — базовая ONNX-модель и словари; `testsets/` и `corpus/verified/` — небольшие проверочные материалы. Большие корпуса, старые веса и рабочие планы не входят в Git.
 
-Для **новой локальной БД** задайте `OMR_DATABASE_URL` этой БД и запустите из корня репозитория:
+## Документация
 
-```sh
-make migrate mode=apply
-make migrate mode=check
-```
+| Документ | Содержание |
+| --- | --- |
+| [Архитектура](docs/ARCHITECTURE.md) | Компоненты, данные, пути выполнения и границы |
+| [Тестирование](docs/TESTING.md) | Проверки продукта и качества распознавания |
+| [UI](docs/UI.md) | Пользовательский поток и контракт интерфейса с API |
+| [Задание](docs/TASK%20omr.md), [спецификация](docs/omr-spec.md), [музыкальные требования](docs/music-requirements.md) | Целевое поведение продукта |
+| [Обучение](docs/go-training.md), [словари](docs/lexicons.md) | Состояние исследований и языковых ресурсов |
+| [Выпуск](docs/release-readiness.md), [журнал качества](docs/quality-log.md) | Эксплуатация и измеренные результаты |
+| [Правила агента](agent.md) | Короткие правила работы с репозиторием |
 
-Для существующей БД без реестра миграций см. [порядок проверки и baseline](docs/release-readiness.md#миграции-отдельный-явно-разрешаемый-шаг). Запустите `bin/api` и `bin/worker` в отдельных процессах с настроенным окружением. Проверка API: `curl -fsS http://127.0.0.1:8142/health`.
-
-## Качество и обучение
-
-```sh
-(cd go && go build -o ../bin/evaluate ./cmd/evaluate)
-bin/evaluate -set choir
-bin/evaluate -all
-bin/evaluate ACTUAL.musicxml REFERENCE.musicxml
-```
-
-`-set` и `-all` из корня репозитория диагностируют наличие пар, не запускают распознавание и не считают метрики (текущая реализация завершает диагностику с кодом 1). Без аргументов программа печатает usage (код 2). Для измерения сначала распознайте исходник worker'ом, затем сравните результат с независимым полностью проверенным эталоном. В шести наборах пока нет проверенных пар, поэтому baseline не измерен; см. [журнал качества](docs/quality-log.md). Smoke проверяет работоспособность конвейера, а не точность нот.
-
-`(cd go && go run ./cmd/train -check-data -data ../ml_data)` проверяет структуру данных, но не обучает, не обновляет веса и не экспортирует ONNX. См. [требования к обучению](docs/go-training.md).
-
-## Выкладка
-
-До выкладки выполните `make check` и локальный `deploy/deploy.sh --dry-run` по [инструкции выпуска и отката](docs/release-readiness.md). Реальная выкладка через SSH/SCP и systemd — только после отдельного одобрения. Бинарники `api`, `worker`, диагностический `omr-bars` и статика выпускаются вместе; миграции — отдельный шаг. Откат переключает весь комплект, не меняя схему или файлы пользователей. Выкладка и проверка production на этой фазе не выполнялись.
+Документы о production содержат дату последней проверки. Наличие записи о прежней выкладке не подтверждает состояние сервера сегодня.

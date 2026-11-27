@@ -21,6 +21,12 @@ go/omr-bars
 go/omr-debug
 go/api
 .local-data/
+.hermes/
+.zcode/
+/tmp-probe/
+/go/bin/
+/go/dieza-page
+/models/dieza-unet-v*.onnx
 # Локальные артефакты обучения, сборки и архив нот
 models/*.pt
 models/*.bin
