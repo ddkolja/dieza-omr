@@ -1,0 +1,8 @@
+# Dieza OMR — несекретные настройки API и worker.
+# Переменные окружения с теми же именами имеют приоритет.
+# Пароли, ключи сессии, токены и URL БД сюда не помещать.
+
+OMR_PORT: "8142"
+OMR_STORAGE_PATH: "/var/lib/dieza-omr"
+OMR_DIEZA_URL: "https://dieza.net"
+OMR_APPLE_CLIENT_ID: ""

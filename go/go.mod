@@ -9,6 +9,7 @@ require (
 	github.com/stripe/stripe-go/v78 v78.12.0
 	github.com/yalue/onnxruntime_go v1.38.0
 	golang.org/x/text v0.21.0
+	gopkg.in/yaml.v3 v3.0.1
 )
 
 require (

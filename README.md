@@ -12,13 +12,16 @@ Dieza OMR преобразует PDF и фотографии нот в MusicXML/
 git clone https://github.com/ddkolja/dieza-omr.git
 cd dieza-omr
 cp .env.example .env
-# Указать свою БД, ключ сессии и пути к хранилищу/ONNX Runtime.
+# Указать свою БД, ключ сессии и локальный путь к хранилищу в .env.
 set -a; . ./.env; set +a
+export OMR_CONFIG_FILE="$PWD/config.yaml"
 export OMR_STATIC_DIR="$PWD/app/static"
 export OMR_MODEL_PATH="$PWD/models/dieza-unet-v3.onnx"
 export ORT_SHARED_LIBRARY_PATH=/absolute/path/to/libonnxruntime.so
 make build
 ```
+
+`config.yaml` содержит только несекретные настройки. Порядок: значения Go по умолчанию → `config.yaml` → непустые переменные окружения. При запуске из корня файл подхватывается автоматически; `OMR_CONFIG_FILE` задаёт явный путь при другом рабочем каталоге. Если указанный файл отсутствует или содержит неизвестный ключ, запуск завершается ошибкой. `OMR_DATABASE_URL`, `OMR_SESSION_KEY` и остальные секреты читаются только из окружения.
 
 Создайте схему только в **новой или отдельно проверенной** БД: `make migrate mode=apply`. Затем запустите `bin/api` и `bin/worker` отдельными процессами. Проверка API: `curl -fsS http://127.0.0.1:8142/health`. Нельзя применять миграции к существующей production БД без сверки схемы по [инструкции выпуска](docs/release-readiness.md).
 
@@ -37,6 +40,7 @@ OMR_TEST_DATABASE_URL='postgres:///dieza_omr_test?host=/tmp&port=5433' make chec
 - `app/static/` — веб-интерфейс; `apple/` — приложение Apple.
 - `migrations/` — схема PostgreSQL; `deploy/` — проверки и скрипты выпуска.
 - `models/` — базовая ONNX-модель и словари; `testsets/` и `corpus/verified/` — небольшие проверочные материалы. Большие корпуса, старые веса и рабочие планы не входят в Git.
+- `config.yaml` — общие несекретные настройки; `.env.example` — шаблон секретов и локальных переопределений.
 
 ## Документация
 
