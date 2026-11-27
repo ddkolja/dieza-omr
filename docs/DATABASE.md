@@ -217,3 +217,76 @@ queued ──DequeueRun──► running ──worker──► done
   — сверять с содержимым `OMR_STORAGE_PATH/sources`.
 - Права: `SELECT a.id, a.dieza_uid, e.source, e.valid_until FROM account a
   LEFT JOIN entitlement e ON e.account_id = a.id ORDER BY a.id;`
+
+## 9. Облачный хостинг PostgreSQL: Neon
+
+Доступ (идентификаторы проекта, не секреты):
+
+| Параметр | Значение |
+|---|---|
+| Организация (`--org-id`) | `org-red-sunset-84551132` |
+| Проект (`--project-id`) | `muddy-shadow-41686474` |
+| Ветка (`--branch`) | `production` |
+| Сервис (`--services`) | `postgres` |
+
+### 9.1. Подготовка (Neon CLI, Node)
+
+Репозиторий — Go-проект: `package.json`, `neon.ts` и `npm run build` здесь
+отсутствуют, поэтому шаги ниже — про подготовку облачной БД, а не про сборку
+приложения.
+
+1. `npm i -g neon@latest` (при проблемах — `npx neon@latest` вместо `neon`).
+   Если команда открывает браузерную авторизацию — завершить её в браузере;
+   при таймауте выполнить `neon login` и повторить.
+2. В корне репозитория:
+   `neon init -y --org-id org-red-sunset-84551132 --project-id muddy-shadow-41686474 --branch production --services postgres`
+   — создаст `neon.ts` (описание сервисов).
+3. `neon deploy` — создаёт сервисы в ветке `production` и выгружает их переменные
+   окружения в `.env.local` (или `.env`, если файл уже есть).
+4. Из выгруженного файла нужна **одна** переменная — строка подключения
+   PostgreSQL. Приложению она передаётся как `OMR_DATABASE_URL` (единственная
+   переменная БД, которую читает `go/internal/config/config.go:21`); всё
+   остальное приложение берёт из конфига/`env`.
+
+### 9.2. Подключение Go-приложения
+
+- Драйвер уже есть — `jackc/pgx/v5` через `pgxpool`
+  (`go/internal/db/db.go:16-42`), менять код не требуется: достаточно
+  `OMR_DATABASE_URL`.
+- Строка подключения должна содержать `sslmode=require` (Neon без TLS не
+  принимает соединения).
+- Если используется pooled endpoint (хост содержит `-pooler`; PgBouncer в режиме
+  transaction), pgx с серверными prepared statements может падать на
+  `prepared statement already exists`: добавьте параметр
+  `default_query_exec_mode=simple_protocol` к строке подключения либо
+  подключайтесь к прямому (не pooled) endpoint. Проверить на конкретном
+  инстансе перед выкладкой.
+- Секреты не коммитить: строка подключения хранится только в `ROOT/.env` на
+  сервере (права `0600`, `deploy/release.sh:32-33`) и в локальном `.env`
+  (он в `.gitignore`).
+
+### 9.3. Применение схемы и проверка
+
+1. `OMR_DATABASE_URL=<строка> sh deploy/migrate.sh status` — на новой базе все
+   три миграции будут `pending`.
+2. `... apply` — применит `001`–`003` и создаст ledger `omr_schema_migrations`.
+3. `... check` — должен пройти без `pending`/`untracked`.
+4. Проверка приложением:
+   - `make test` (unit, без БД) и `make check` (нужен
+     `OMR_TEST_DATABASE_URL` — используйте отдельную тестовую базу Neon, не
+     `production`);
+   - либо `go build ./... && go vet ./...`, затем запуск `bin/api`/`bin/worker`
+     с `OMR_DATABASE_URL`.
+
+### 9.4. Ограничения и риски
+
+- `neon init` создаёт `neon.ts` — Node-артефакт в Go-репозитории; решите,
+  коммитить ли его (сейчас его нет в проекте).
+- Neon — внешний хостинг БД: ветка `production` в Neon **не** означает, что
+  приложение уже на неё переключено. Текущий код и миграции проверены против
+  локального PostgreSQL; факт работы на Neon не подтверждён.
+- Расхождения схемы (P0-1 в [tarable.md](tarable.md)) нужно закрыть миграцией
+  `004` **до** первого развёртывания на чистой базе Neon — иначе `/billing` и
+  админка упадут.
+- Лимиты и стоимость (compute, storage, branches) определяются тарифом Neon;
+  перед созданием ресурсов нужно подтверждение владельца проекта.
