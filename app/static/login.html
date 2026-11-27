@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><title>Вход — Dieza OMR</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;background:linear-gradient(135deg,#667eea 0%,#764ba2 100%);padding:1rem}
+.login-card{background:white;border-radius:20px;padding:3rem 2.5rem;max-width:440px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,0.3);text-align:center}
+.login-icon{font-size:4rem;margin-bottom:1rem;display:block}
+.login-card h1{font-size:2rem;font-weight:700;margin-bottom:0.5rem;color:#1a1a1a}
+.login-card .subtitle{color:#666;font-size:1.05rem;margin-bottom:2rem;line-height:1.5}
+.login-btn{display:block;width:100%;padding:1rem 1.5rem;margin-bottom:1rem;text-decoration:none;border-radius:12px;font-weight:600;font-size:1.05rem;border:none;cursor:pointer;transition:all 0.2s}
+.login-btn:hover{transform:translateY(-2px);box-shadow:0 8px 20px rgba(0,0,0,0.15)}
+.login-btn.dieza{background:linear-gradient(135deg,#667eea 0%,#764ba2 100%);color:white}
+.login-btn.telegram{background:#2AABEE;color:white}
+.telegram-widget{margin-bottom:1rem;display:flex;justify-content:center}
+.login-footer{margin-top:1.5rem;font-size:0.85rem;color:#999}
+</style>
+</head><body>
+<div class="login-card">
+<span class="login-icon">🎵</span>
+<h1>Dieza OMR</h1>
+<p class="subtitle">Распознавание нот с помощью ИИ</p>
+<a href="/auth/login?next=/" class="login-btn dieza">Войти через dieza.net</a>
+<div id="telegram-login" class="telegram-widget" data-size="large" data-radius="12" data-auth-url="/auth/telegram" data-request-access="write"></div>
+<p class="login-footer">Распознавание нот · dieza.net</p>
+</div>
+<script async src="https://telegram.org/js/telegram-widget.js?22"></script>
+</body></html>

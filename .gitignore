@@ -1,0 +1,40 @@
+# личные ноты и сканы: большие, хранятся отдельно от кода
+/Ноты (разные)/
+/Ноты (надо оцифровать)/
+/Маша Комарова (ноты)/
+/Женский монастырь (ноты)/
+# сборка и временное
+.DS_Store
+/output/
+/apple/build/
+/apple/ScoreOMR.xcodeproj/xcuserdata/
+*.xcuserstate
+# секреты
+.env
+*.p8
+.venv/
+/data/
+*.deb
+access.txt
+bin/
+go/omr-bars
+go/omr-debug
+go/api
+.local-data/
+# Локальные артефакты обучения, сборки и архив нот
+models/*.pt
+models/*.bin
+go/dieza-predict
+go/evaluate
+ml_data/*.log
+/sib_xml/
+# Данные для исследований и дополнительные OCR-модели хранятся отдельно
+/corpus/cases/
+/corpus/lieder/
+/ml_data/lieder_mxl/
+/models/tessdata/
+/models/arkhangelsky-page1-fullpage-experiment.xml
+/Sanctus - Sisask.pdf
+/А. Висков - Херувимская песнь.pdf
+/Висков - Херувимская песнь.musicxml
+/Ныне отпущаеши - П.Чесноков.pdf

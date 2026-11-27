@@ -1,0 +1,69 @@
+// Command api запускает HTTP API для Dieza OMR.
+package main
+
+import (
+	"context"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"dieza-omr/internal/api"
+	"dieza-omr/internal/config"
+	"dieza-omr/internal/db"
+)
+
+func main() {
+	// Загрузка конфигурации
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatalf("load config: %v", err)
+	}
+
+	// Подключение к БД
+	database, err := db.Connect(cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("connect to database: %v", err)
+	}
+	defer database.Close()
+
+	log.Printf("connected to database: %s", cfg.DatabaseURL[:20]+"...")
+
+	// Создание API сервера
+	server := api.New(cfg, database)
+
+	// HTTP сервер
+	httpServer := &http.Server{
+		Addr:         ":" + cfg.Port,
+		Handler:      server,
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 15 * time.Second,
+		IdleTimeout:  60 * time.Second,
+	}
+
+	// Запуск в горутине
+	go func() {
+		log.Printf("api server listening on :%s", cfg.Port)
+		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("listen: %v", err)
+		}
+	}()
+
+	// Ожидание сигнала остановки
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+	log.Println("shutting down...")
+
+	// Graceful shutdown
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := httpServer.Shutdown(ctx); err != nil {
+		log.Fatalf("shutdown: %v", err)
+	}
+
+	log.Println("server stopped")
+}

@@ -1,0 +1,14 @@
+{
+  "source": "User-supplied clean engraved Sanctus screenshot, page 1 crop",
+  "status": "First two measures manually checked against the image; remainder unverified",
+  "dpi": 150,
+  "text_scan_pages": 3,
+  "candidate_filter": "engraved",
+  "ocr_languages": "eng",
+  "staff_clefs_by_system_position": ["treble", "bass"],
+  "fifths": 2,
+  "beats": 3,
+  "beat_type": 4,
+  "title": "Sanctus",
+  "composer": "Urmas Sisask"
+}

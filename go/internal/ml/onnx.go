@@ -1,0 +1,111 @@
+package ml
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+
+	ort "github.com/yalue/onnxruntime_go"
+)
+
+// ONNXSession wraps onnxruntime session for U-Net inference
+type ONNXSession struct {
+	session *ort.DynamicAdvancedSession
+	inputName  string
+	outputName string
+}
+
+// NewONNXSession creates a new ONNX inference session
+func NewONNXSession(modelPath string) (*ONNXSession, error) {
+	// Путь к libonnxruntime: ORT_SHARED_LIBRARY_PATH или системный дефолт
+	if p := os.Getenv("ORT_SHARED_LIBRARY_PATH"); p != "" {
+		ort.SetSharedLibraryPath(p)
+	}
+
+	// Инициализация ORT-окружения (один раз)
+	if !ort.IsInitialized() {
+		if err := ort.InitializeEnvironment(); err != nil {
+			return nil, fmt.Errorf("ort init: %w", err)
+		}
+	}
+
+	modelPath, err := filepath.Abs(modelPath)
+	if err != nil {
+		return nil, fmt.Errorf("model path: %w", err)
+	}
+
+	if _, err := os.Stat(modelPath); err != nil {
+		return nil, fmt.Errorf("model not found: %w", err)
+	}
+
+	session, err := ort.NewDynamicAdvancedSession(
+		modelPath,
+		[]string{"input"},  // input names
+		[]string{"logits"}, // output names
+		nil,                // session options (use defaults)
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create session: %w", err)
+	}
+
+	return &ONNXSession{
+		session:    session,
+		inputName:  "input",
+		outputName: "logits",
+	}, nil
+}
+
+// PredictUint8 runs U-Net inference on a tile with uint8 input
+// gray: []uint8 [0,255], size h*w
+// Returns logits [nClasses, H, W]
+func (s *ONNXSession) PredictUint8(gray []uint8, h, w, nClasses int) ([]float32, error) {
+	// Convert uint8 to float32 [0,1]
+	tile := make([]float32, len(gray))
+	for i, v := range gray {
+		tile[i] = float32(v) / 255.0
+	}
+	return s.Predict(tile, h, w, nClasses)
+}
+
+// Predict runs U-Net inference on a tile
+// gray: []float32 normalized [0,1], size h*w
+// Returns logits [nClasses, H, W]
+func (s *ONNXSession) Predict(tile []float32, h, w, nClasses int) ([]float32, error) {
+	// Input shape: [1, 1, H, W]
+	inputShape := ort.NewShape(1, 1, int64(h), int64(w))
+	inputTensor, err := ort.NewTensor(inputShape, tile)
+	if err != nil {
+		return nil, fmt.Errorf("create input tensor: %w", err)
+	}
+	defer inputTensor.Destroy()
+
+	outputShape := ort.NewShape(1, int64(nClasses), int64(h), int64(w))
+	outputTensor, err := ort.NewEmptyTensor[float32](outputShape)
+	if err != nil {
+		return nil, fmt.Errorf("create output tensor: %w", err)
+	}
+	defer outputTensor.Destroy()
+
+	err = s.session.Run([]ort.Value{inputTensor}, []ort.Value{outputTensor})
+	if err != nil {
+		return nil, fmt.Errorf("run inference: %w", err)
+	}
+
+	// Get output data
+	data := outputTensor.GetData()
+	// Shape: [1, nClasses, H, W] -> we want [nClasses, H, W]
+	if len(data) != nClasses*h*w {
+		return nil, fmt.Errorf("unexpected output size: got %d, expected %d", len(data), nClasses*h*w)
+	}
+
+	// Remove batch dimension (first dim is 1)
+	return data, nil
+}
+
+// Close releases the session
+func (s *ONNXSession) Close() {
+	if s.session != nil {
+		s.session.Destroy()
+		s.session = nil
+	}
+}

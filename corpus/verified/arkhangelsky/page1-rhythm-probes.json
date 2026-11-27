@@ -1,0 +1,219 @@
+{
+  "source_pdf": "Ноты (надо оцифровать)/Хвалите Господа с небес - А.Архангельский.pdf",
+  "page": 1,
+  "dpi": 180,
+  "scope": "manually checked stem and augmentation-dot probes in first system; not duration labels",
+  "spacing": 13,
+  "probes": [
+    {
+      "center": [
+        326,
+        363
+      ],
+      "stem": "up",
+      "dot": false,
+      "beam": false,
+      "flag": false
+    },
+    {
+      "center": [
+        329,
+        382
+      ],
+      "stem": "down",
+      "dot": false,
+      "beam": false,
+      "flag": false
+    },
+    {
+      "center": [
+        426,
+        356
+      ],
+      "stem": "up",
+      "dot": false,
+      "beam": false,
+      "flag": false
+    },
+    {
+      "center": [
+        426,
+        376
+      ],
+      "stem": "down",
+      "dot": false,
+      "beam": true,
+      "flag": false
+    },
+    {
+      "center": [
+        463,
+        369
+      ],
+      "stem": "down",
+      "dot": false,
+      "beam": true,
+      "flag": false
+    },
+    {
+      "center": [
+        500,
+        348
+      ],
+      "stem": "up",
+      "dot": false,
+      "beam": false,
+      "flag": false
+    },
+    {
+      "center": [
+        500,
+        362
+      ],
+      "stem": "down",
+      "dot": false,
+      "beam": false,
+      "flag": false
+    },
+    {
+      "center": [
+        584,
+        363
+      ],
+      "stem": "down",
+      "dot": true,
+      "beam": false,
+      "flag": false
+    },
+    {
+      "center": [
+        587,
+        342
+      ],
+      "stem": "up",
+      "dot": true,
+      "beam": false,
+      "flag": false
+    },
+    {
+      "center": [
+        769,
+        336
+      ],
+      "stem": "up",
+      "dot": false,
+      "beam": false,
+      "flag": false
+    },
+    {
+      "center": [
+        769,
+        369
+      ],
+      "stem": "down",
+      "dot": false,
+      "beam": false,
+      "flag": false
+    },
+    {
+      "center": [
+        855,
+        349
+      ],
+      "stem": "up",
+      "dot": true,
+      "beam": false,
+      "flag": false
+    },
+    {
+      "center": [
+        855,
+        363
+      ],
+      "stem": "down",
+      "dot": true,
+      "beam": false,
+      "flag": false
+    },
+    {
+      "center": [
+        1120,
+        355
+      ],
+      "stem": "up",
+      "dot": true,
+      "beam": false,
+      "flag": false
+    },
+    {
+      "center": [
+        1122,
+        369
+      ],
+      "stem": "none",
+      "dot": false,
+      "beam": false,
+      "flag": false
+    },
+    {
+      "center": [
+        668,
+        349
+      ],
+      "stem": "up",
+      "dot": false,
+      "beam": false,
+      "flag": true
+    },
+    {
+      "center": [
+        1204,
+        542
+      ],
+      "stem": "up",
+      "dot": false,
+      "beam": false,
+      "flag": true
+    },
+    {
+      "center": [
+        708,
+        342
+      ],
+      "stem": "up",
+      "dot": false,
+      "beam": false,
+      "flag": false
+    },
+    {
+      "center": [
+        769,
+        549
+      ],
+      "stem": "up",
+      "dot": false,
+      "beam": false,
+      "flag": false
+    },
+    {
+      "center": [
+        936,
+        370
+      ],
+      "stem": "down",
+      "dot": false,
+      "beam": false,
+      "flag": true
+    },
+    {
+      "center": [
+        974,
+        363
+      ],
+      "stem": "down",
+      "dot": false,
+      "beam": false,
+      "flag": false
+    }
+  ]
+}

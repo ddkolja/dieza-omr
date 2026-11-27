@@ -1,0 +1,13 @@
+--- ops_conv_transpose.go
++++ ops_conv_transpose.go
+@@ -5,0 +6 @@
++	"github.com/gomlx/compute"
+@@ -109,0 +111,5 @@
++	axesConfig := make([]compute.PadAxis, x.Rank())
++	for i := range spatial {
++		axesConfig[i+2] = compute.PadAxis{Start: padding[i][0], End: padding[i][1], Interior: steps[i]-1}
++	}
++	x = Pad(x, Scalar(x.Graph(), x.DType(), 0), axesConfig...)
+@@ -111 +117 @@
+-		InputDilationPerAxis(steps...).DilationPerAxis(rates...).PaddingPerDim(padding).ChannelGroupCount(groups).Done()
++		DilationPerAxis(rates...).PaddingPerDim(nil).ChannelGroupCount(groups).Done()

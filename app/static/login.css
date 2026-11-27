@@ -1,0 +1,10 @@
+body{display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#f8f9fa;font-family:Inter,sans-serif}
+.login-box{text-align:center;max-width:420px;padding:2.5rem;background:white;border-radius:16px;box-shadow:0 2px 20px rgba(0,0,0,0.08)}
+.login-icon{font-size:3rem;margin-bottom:0.5rem}
+.login-box h1{font-size:1.75rem;margin:0 0 0.5rem;font-weight:700}
+.login-box .subtitle{color:#666;margin-bottom:2rem;font-size:0.95rem}
+.login-btn{display:block;width:100%;padding:0.875rem 1.5rem;margin-bottom:0.75rem;text-decoration:none;border-radius:10px;font-weight:600;font-size:1rem;border:none;cursor:pointer;transition:opacity 0.2s;box-sizing:border-box}
+.login-btn:hover{opacity:0.85}
+.login-btn.dieza{background:#007aff;color:white}
+#telegram-login{display:flex;justify-content:center;margin-bottom:0.75rem}
+.login-footer{margin-top:1.5rem;font-size:0.8rem;color:#999}
