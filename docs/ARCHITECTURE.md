@@ -1,396 +1,249 @@
-# Dieza OMR: архитектура, база данных, язык, обучение модели
+# Архитектура Dieza OMR
 
-## Текущее состояние (фаза 7)
+> Документ описывает **реально существующий** Go-код в `go/`, а не планы. Даты и версии:
+> код — источник правды; при расхождении верно то, что в коде. Ссылки даны в виде
+> `go/<файл>:<строка>` относительно корня репозитория. Схема БД и миграции вынесены в
+> [DATABASE.md](DATABASE.md).
 
-- Продукт: Go API (`go/cmd/api`), отдельный Go worker (`go/cmd/worker`), очередь и метаданные в PostgreSQL, файлы в общем хранилище. API отдаёт UI из `app/static/`; worker запускает собственную U-Net в ONNX Runtime. Python-бэкенд не является частью продукта.
-- Локально проверены обработка PDF и просмотр, скачивание MusicXML/MXL без отображения размеров и обычных тактовых черт, сохранение правок высоты отдельными редакциями. `make check` проверяет конвейер, но не точность распознавания и не production.
-- Обучение должно быть на Go, но есть только [проверка входных данных](go-training.md). [Baseline](quality-log.md) не измерен: нет проверенных пар.
-- Актуальные команды — в [README](../README.md), требования к production — в [аудите выкладки](release-readiness.md).
+## 1. Назначение и границы
 
-> **Архив ниже:** версия от 14 ноября 2026. Упоминания Python/PyTorch, SQLite, старых метрик и прежней выкладки описывают историю или отменённые предложения, а не текущее состояние и не инструкции.
+Продукт распознаёт ноты из PDF, изображений и файлов `.omr` (архив Dieza) и отдаёт
+MusicXML/MXL. Границы системы:
 
+- **Внутри:** Go API, Go worker, движок распознавания на Go, запуск собственной U-Net
+  в формате ONNX через ONNX Runtime, статический фронтенд `app/static`, схема
+  PostgreSQL, скрипты выкладки `deploy/`.
+- **Снаружи (не наш код):** единый вход dieza.net (WordPress + Next.js), платёжные
+  системы Stripe и App Store, Apple Sign In, Telegram Login, nginx, systemd,
+  Poppler (`pdftoppm`, `pdfinfo`), Verovio, ImageMagick (`convert`), ONNX Runtime.
+- **Клиенты:** браузер (UI из `app/static`) и нативные приложения iOS/macOS
+  (`apple/ScoreOMR`).
 
-## 1. Что есть сейчас
+## 2. Процессы
 
-| Часть | Как сделано | Чем плохо |
-|---|---|---|
-| Код | 16 тысяч строк Python, папка `~/Coding/omr`, **без git** | нет истории, нельзя откатить правку, нельзя сказать, какой код дал какой результат |
-| Сайт и API | один файл `app/main.py` на 1333 строки: вход, оплата, промокоды, проекты, распознавание, админка | любая правка может сломать всё сразу; так уже было дважды (ошибка 500 после выкладки) |
-| Распознавание | выполняется внутри веб-процесса, одна задача за раз (`ThreadPoolExecutor(1)`) | пока идёт одна партитура, остальные ждут; перезапуск сайта обрывает задачу |
-| Проекты | папка на проект и файл `job.json` | нет поиска и статистики, нет транзакций, общий список читает все файлы с диска |
-| Аккаунты и доступ | SQLite `.accounts.sqlite3`, подписки Stripe в `.billing.json`, обращения в `.support.jsonl` | три разных хранилища, резервных копий нет |
-| Единый вход | сервис на Next.js (games.dieza.net), пользователи в базе WordPress | секрет сессии равен токену Telegram-бота и вписан в PHP-файлы открытым текстом |
-| Модели | файлы `dieza-unet-v2…v6.pt`, `dieza-e2e.pt` | неизвестно, на каких данных и каким кодом обучена каждая; сравнить две версии можно только руками |
-| Обучение | отдельные скрипты, данные собирались во временной папке | проверочная выборка берётся случайно из тех же пьес, что и обучение, поэтому цифры завышены; данные не сохранены |
-| Правки пользователей | редактор на сайте есть, но на сервере 0 сохранённых правок | движок не учится на исправлениях, хотя это самый ценный источник |
-
-Главный вывод из прогона 55 тысяч страниц: хоровые ноты читаются с 7–13% тактов с ошибкой ритма, всё остальное с 25–30%, сканы с 35–48%. Модель учили почти только на хоре, и проверяли тоже на хоре.
-
-## 2. Язык программирования
-
-Решение владельца от 14 ноября 2026: **продукт переводится на Go.**
-
-| Часть | Язык | Пояснение |
-|---|---|---|
-| API: вход, проекты, оплата, промокоды, админка | **Go** | один исполняемый файл, строгие типы, малый расход памяти |
-| Работник распознавания и очередь | **Go** | настоящая параллельность: страницы одной партитуры читаются одновременно |
-| Движок: разметка страницы, чтение нот, теория, сборка, MusicXML | **Go** | переносится по модулям, см. порядок ниже |
-| Запуск моделей | **Go + ONNX Runtime** | модели сохраняются в формате ONNX, Go запускает их через библиотеку ONNX Runtime |
-| **Обучение моделей** | **Python (PyTorch)** | единственное исключение, см. ниже |
-| Приложение iOS и macOS | Swift | остаётся |
-| Единый вход dieza.net | TypeScript (Next.js) | остаётся, позже можно перенести в Go API |
-
-**Почему обучение остаётся на Python.** Обучать нейросети на Go нечем: зрелых библиотек для этого нет, PyTorch существует только для Python и C++. Это не касается сайта и движка: Python-код обучения работает только на Mac Studio, на сервер не попадает и выдаёт один файл модели в формате ONNX. Всё, что видит пользователь, работает на Go.
-
-**Что переносится с трудом и как:**
-- **Обработка изображений** (сейчас numpy и scipy): в Go пишется своя на стандартном пакете `image` и срезах; тяжёлые операции при нужде берутся из OpenCV через gocv.
-- **Текст под нотами** (tesseract): вызывается как внешняя программа, так же как сейчас.
-- **Показ нот на сайте** (Verovio): перенести отрисовку в браузер, у Verovio есть версия на JavaScript. Сервер тогда отдаёт только MusicXML.
-- **Чтение PDF**: внешняя программа `pdftoppm`, как сейчас.
-
-**Правило переноса: побайтное совпадение.** Каждый модуль на Go считается готовым, только когда на всех эталонах и на контрольной выборке из 55 тысяч страниц он выдаёт тот же результат, что модуль на Python. Иначе перенос незаметно испортит распознавание.
-
-**Цена решения.** Движок — это около 10 тысяч строк, перенос займёт заметное время, и в это время сам перенос качество нот не улучшает. Чтобы распознавание не стояло на месте, обучение модели (шаги 2–4 раздела 6) идёт параллельно с переносом: оно на Python и от него не зависит.
-
-## 3. Целевая архитектура
-
-```
-        iPhone / Mac            браузер
-              \                   /
-               \                 /
-        ┌───────────────────────────────┐
-        │  API (Go, без моделей)        │  вход, проекты, оплата, промокоды, выдача файлов
-        └───────┬───────────────┬───────┘
-                │               │
-        ┌───────▼─────┐   ┌─────▼──────────────┐
-        │ PostgreSQL  │   │ Хранилище файлов   │  исходники, страницы, результаты, модели
-        │ (всё, кроме │   │ (диск, позже S3)   │
-        │  файлов)    │   └─────▲──────────────┘
-        └───────▲─────┘         │
-                │  очередь задач в той же базе
-        ┌───────┴───────────────┴───────┐
-        │  Работники распознавания      │  отдельные процессы, сколько нужно
-        │  (Go: движок + модели ONNX)   │
-        └───────────────────────────────┘
-
-        Отдельно, на Mac Studio (M2 Max, 64 ГБ):
-        данные → обучение → проверка → реестр моделей → выкладка
-```
-
-### 3.1. Четыре процесса вместо одного
-
-1. **API.** Только запросы: вход, список проектов, загрузка, оплата. Моделей не загружает, отвечает быстро и занимает около 100 МБ вместо 3 ГБ.
-2. **Работник распознавания.** Берёт задачу из очереди, читает страницы, пишет результат. Запускается в нескольких копиях. Перезапуск API его не трогает, а недоделанная задача после сбоя возвращается в очередь.
-3. **Единый вход** (уже есть). Остаётся отдельным сервисом на dieza.net/login.
-4. **Обучение.** Не на сервере, а на Mac Studio: у сервера нет видеокарты.
-
-Очередь задач делается на PostgreSQL (`SELECT … FOR UPDATE SKIP LOCKED`). Отдельный брокер вроде Redis для такой нагрузки не нужен.
-
-### 3.2. Модули движка
-
-Сейчас границы модулей размыты: `pipeline.py`, `service.py` и `score.py` знают друг о друге всё. Целевое деление, каждый модуль со своим входом, выходом и тестами:
-
-| Модуль | Вход | Выход |
-|---|---|---|
-| `ingest` | PDF, фото | страницы-картинки одного размера и качества |
-| `layout` | страница | станы, системы, такты, тип документа |
-| `reader` | такт или строка | последовательность нотных событий с уверенностью |
-| `text` | страница, станы | слова под нотами, заголовки, аккорды, термины |
-| `theory` | события всей пьесы | исправления по правилам музыки: сумма такта, диапазоны, повторы, гармония |
-| `assemble` | всё выше | модель партитуры |
-| `export` | модель партитуры | MusicXML, MXL, вариант без размеров |
-
-`theory` — это и есть «эталон и понимание как должно быть». Он не копирует прочитанное, а сверяет его с правилами и выбирает из вариантов чтения тот, что им не противоречит. Каждое нарушение, которое исправить не удалось, попадает в отчёт с номером такта.
-
-### 3.3. Безопасность и надёжность
-
-- **Секреты** вынести из PHP-файлов в переменные окружения. Секрет сессии сделать отдельным от токена бота: сейчас утечка одного PHP-файла даёт и управление ботом, и вход под любым пользователем.
-- **Резервные копии:** ежедневная копия базы и файлов на другой диск или в облако. Сейчас у omr копий нет вообще.
-- **git:** завести репозиторий и закрытый удалённый (GitHub или свой). Это первое, что надо сделать.
-- **Выкладка:** сборка образа → автоматическая проверка на эталонах → переключение. Старая версия остаётся рядом для отката одной командой.
-
-## 4. База данных
-
-Одна база PostgreSQL 16 для omr. Пользователи остаются в общем входе dieza.net, здесь хранится только их номер.
-
-```sql
--- Доступ и оплата ----------------------------------------------------------
-CREATE TABLE account (
-  id           bigserial PRIMARY KEY,
-  dieza_uid    bigint UNIQUE NOT NULL,          -- пользователь единого входа dieza.net
-  display_name text,
-  is_admin     boolean NOT NULL DEFAULT false,
-  created_at   timestamptz NOT NULL DEFAULT now(),
-  deleted_at   timestamptz
-);
-
-CREATE TABLE entitlement (                       -- любое право на распознавание
-  id          bigserial PRIMARY KEY,
-  account_id  bigint NOT NULL REFERENCES account,
-  source      text NOT NULL CHECK (source IN ('stripe','appstore','grant','promo')),
-  external_id text,                              -- подписка Stripe, транзакция Apple, код
-  valid_from  timestamptz NOT NULL DEFAULT now(),
-  valid_until timestamptz NOT NULL,
-  note        text,
-  UNIQUE (source, external_id, account_id)
-);
-CREATE INDEX ON entitlement (account_id, valid_until);
-
-CREATE TABLE promo_code (
-  code      text PRIMARY KEY,
-  days      int NOT NULL,
-  max_uses  int,                                 -- NULL = без ограничения
-  used      int NOT NULL DEFAULT 0,
-  active    boolean NOT NULL DEFAULT true,
-  note      text,
-  created_at timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE TABLE api_token (                         -- вход приложения
-  token_hash bytea PRIMARY KEY,
-  account_id bigint NOT NULL REFERENCES account,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  last_used  timestamptz
-);
-
--- Проекты ------------------------------------------------------------------
-CREATE TABLE score (                             -- одна загруженная партитура
-  id          uuid PRIMARY KEY,
-  account_id  bigint NOT NULL REFERENCES account,
-  title       text NOT NULL,
-  source_path text NOT NULL,
-  source_sha256 bytea NOT NULL,                  -- один и тот же файл не хранить дважды
-  page_count  int NOT NULL,
-  train_consent boolean NOT NULL,                -- можно ли учиться на этом файле
-  created_at  timestamptz NOT NULL DEFAULT now(),
-  deleted_at  timestamptz
-);
-CREATE INDEX ON score (account_id, created_at DESC);
-
-CREATE TABLE run (                               -- один запуск распознавания
-  id          bigserial PRIMARY KEY,
-  score_id    uuid NOT NULL REFERENCES score ON DELETE CASCADE,
-  status      text NOT NULL CHECK (status IN
-              ('queued','running','confirm','done','error','canceled')),
-  pages       int[] NOT NULL,
-  engine_version text NOT NULL,                  -- версия кода
-  model_set_id bigint REFERENCES model_set,      -- какими моделями читали
-  passport    jsonb,                             -- что движок понял по первой странице
-  passport_confirmed jsonb,                      -- что подтвердил пользователь
-  progress    smallint NOT NULL DEFAULT 0,
-  error       text,
-  locked_by   text, locked_at timestamptz,       -- очередь задач
-  queued_at   timestamptz NOT NULL DEFAULT now(),
-  started_at  timestamptz, finished_at timestamptz
-);
-CREATE INDEX run_queue ON run (queued_at) WHERE status = 'queued';
-
-CREATE TABLE run_page (
-  run_id   bigint NOT NULL REFERENCES run ON DELETE CASCADE,
-  page     int NOT NULL,
-  status   text NOT NULL,
-  measures int, bad_measures int, notes int,
-  seconds  real,
-  warnings jsonb,
-  PRIMARY KEY (run_id, page)
-);
-
-CREATE TABLE export (
-  id      bigserial PRIMARY KEY,
-  run_id  bigint NOT NULL REFERENCES run ON DELETE CASCADE,
-  kind    text NOT NULL,                         -- musicxml, mxl, nometer, bundle
-  path    text NOT NULL,
-  sha256  bytea NOT NULL
-);
-
-CREATE TABLE correction (                        -- правка пользователя: топливо для обучения
-  id         bigserial PRIMARY KEY,
-  run_id     bigint NOT NULL REFERENCES run ON DELETE CASCADE,
-  account_id bigint NOT NULL REFERENCES account,
-  page int, system int, measure int, staff int,
-  kind       text NOT NULL,                      -- pitch, duration, lyric, passport, part
-  before     jsonb NOT NULL,
-  after      jsonb NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now()
-);
-
--- Обучение -----------------------------------------------------------------
-CREATE TABLE piece (                             -- произведение: единица, по которой делится выборка
-  id        bigserial PRIMARY KEY,
-  title     text NOT NULL,
-  doc_type  text NOT NULL,                       -- choir, vocal_score, piano, guitar, lead_sheet, manuscript…
-  origin    text NOT NULL,                       -- own_typeset, openscore, user_upload, synthetic
-  license   text NOT NULL,
-  truth_path text,                               -- MusicXML-эталон, если есть
-  truth_level text NOT NULL CHECK (truth_level IN ('gold','silver','pseudo','none')),
-  split     text NOT NULL CHECK (split IN ('train','val','test')),
-  UNIQUE (title, origin)
-);
-
-CREATE TABLE sample (                            -- одна обучающая картинка с ответом
-  id        bigserial PRIMARY KEY,
-  piece_id  bigint NOT NULL REFERENCES piece,
-  kind      text NOT NULL,                       -- page_seg, measure_crop, line_crop, lyric_line
-  image_path text NOT NULL,
-  truth     jsonb,
-  render    jsonb,                               -- шрифт, искажения — для синтетики
-  sha256    bytea UNIQUE NOT NULL
-);
-
-CREATE TABLE dataset (                           -- замороженный список примеров
-  id        bigserial PRIMARY KEY,
-  name      text NOT NULL, version int NOT NULL,
-  manifest_sha256 bytea NOT NULL,
-  n_samples int NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (name, version)
-);
-
-CREATE TABLE model (
-  id        bigserial PRIMARY KEY,
-  name      text NOT NULL, version int NOT NULL, -- reader 7, segmenter 6…
-  file_path text NOT NULL, sha256 bytea NOT NULL,
-  git_commit text NOT NULL,
-  dataset_id bigint REFERENCES dataset,
-  config    jsonb NOT NULL,
-  status    text NOT NULL CHECK (status IN ('candidate','production','retired')),
-  created_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (name, version)
-);
-
-CREATE TABLE model_set (                         -- набор моделей, который работает вместе на сайте
-  id bigserial PRIMARY KEY,
-  models bigint[] NOT NULL,
-  deployed_at timestamptz
-);
-
-CREATE TABLE eval_result (                       -- оценка модели на замороженном наборе
-  model_set_id bigint NOT NULL REFERENCES model_set,
-  benchmark   text NOT NULL,                     -- choir, klavier, piano, guitar, manuscript, scan
-  metric      text NOT NULL,                     -- note_f1, measure_exact, lyric_acc, bad_measure_rate
-  value       double precision NOT NULL,
-  n           int NOT NULL,
-  created_at  timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (model_set_id, benchmark, metric)
-);
-```
-
-Что это даёт:
-- **Доступ одной таблицей:** подписка Stripe, подписка Apple, личная выдача и промокод — это строки `entitlement`. Проверка права — один запрос вместо четырёх разных мест в коде.
-- **Каждый результат привязан к версии кода и моделей** через `run`. Жалоба «ужасно распознал» сразу показывает, чем читали.
-- **Правки сохраняются** в `correction` и становятся обучающими данными.
-- **История моделей:** про любую версию известно, на чём она обучена и что показала.
-
-Файлы в базу не кладутся. Они лежат в хранилище по адресу из их содержимого (`sha256`), поэтому одинаковые файлы не дублируются.
-
-## 5. Обучение модели
-
-### 5.1. Что было неправильно
-
-1. **Проверка на том же, на чём учили.** Примеры для проверки выбирались случайно из общей кучи тактов. Такты одной пьесы попадали и в обучение, и в проверку, поэтому 99% на проверке ничего не значили.
-2. **Один тип нот.** Почти всё обучение — хор. Гитара, фортепиано и романсы дают в 3 раза больше ошибок.
-3. **Обучение вслепую.** Модель учили 7,5 часа и проверяли на настоящих нотах только в конце.
-4. **Мерило не то.** «Такты с неверной суммой ритма» не видят неверную высоту ноты.
-5. **Ничего не сохранялось.** Данные и настройки каждого прогона терялись.
-
-### 5.2. Данные: четыре уровня
-
-| Уровень | Что это | Откуда | Для чего |
+| Процесс | Точка входа | Что делает | Долгоживущее состояние |
 |---|---|---|---|
-| **Золото** | скан или рукопись + точный набор | сборники монастыря (125 файлов Sibelius, набраны тобой и проверены Машей), Архангельский, Висков, Сисаск | **проверка** и дообучение |
-| **Серебро** | ноты + набор без гарантии точности | OpenScore Lieder и другие открытые собрания с разрешающей лицензией | обучение |
-| **Синтетика** | страница, нарисованная из MusicXML | свой рендер: разные шрифты, плотность, «старая печать», наклон, шум, фото с телефона | основной объём обучения |
-| **Псевдо** | настоящий скан + чтение движка, которому можно верить | 55 тысяч твоих страниц: берутся только такты, где два независимых чтения совпали и ритм сходится | привыкание к настоящим сканам |
+| API | `go/cmd/api/main.go` | HTTP, аутентификация, загрузка файлов, постановка задач в очередь, отдача результатов, просмотр SVG | `pgxpool` (20 соединений), кэш Apple JWKS в памяти (`go/internal/api/server.go:19-28`) |
+| Worker | `go/cmd/worker/main.go` | Забирает задачи `run` из PostgreSQL, рендерит страницы, запускает U-Net, собирает MusicXML, пишет экспорт | singleton ONNX-сессии (`go/internal/ml/segment.go:11-32`), локальные файлы |
+| omr-* CLI | `go/cmd/omr-bars`, `omr-check`, `omr-col`, `omr-cover`, `omr-debug`, `omr-prof`, `unet-test` | Диагностика и эксперименты; `omr-bars` используется как runtime-probe при выкладке (`deploy/runtime-check.sh:32`) | нет |
+| dieza-* CLI | `go/cmd/dieza-run`, `dieza-extract`, `dieza-dump` | Ручной прогон движка над `.omr` без БД | нет |
+| evaluate, train | `go/cmd/evaluate`, `go/cmd/train` | Сравнение MusicXML; проверка/синтез обучающих данных (обучение **не** реализовано, `go/cmd/train/main.go:58-61`) | нет |
 
-Правило состава: в обучении каждого типа документа должно быть не меньше установленной доли. Сейчас главный недобор — фортепиано, клавир, гитара, рукописи.
-
-Синтетику надо рисовать из разнообразных источников, а не только из хоровых: тип документа в синтетике должен повторять распределение из твоих 55 тысяч страниц.
-
-### 5.3. Деление и замороженные наборы
-
-- Делится **по произведениям**, не по тактам. Пьеса целиком либо в обучении, либо в проверке, либо в тесте.
-- **Шесть замороженных тестовых наборов**, которые никогда не попадают в обучение: хор, клавир, фортепиано, гитара и мелодия с аккордами, рукописи, сканы и фото. В каждом 30–50 пьес с золотым эталоном.
-- Наборы для тестов по не-хоровым типам сейчас не существуют. Их надо собрать первым делом, иначе улучшения измерять нечем.
-
-### 5.4. Мерило
-
-| Мерило | Что показывает |
-|---|---|
-| **Точность нот** (высота + начало + длительность, после выравнивания с эталоном) | главное число |
-| Доля тактов, совпавших с эталоном полностью | сколько тактов не надо трогать |
-| Точность слов под нотами | текст |
-| Верно ли определены тип нот, партии, размер, тональность | первая страница |
-| Доля тактов с ошибкой ритма | только для нот без эталона, как грубая прикидка |
-
-### 5.5. Порядок одного эксперимента
-
-1. **Гипотеза в одну строку:** что меняем и какое число должно вырасти.
-2. **Настройки в одном файле** (`experiments/2026-11-20-reader-piano.yaml`): данные, архитектура, шаги.
-3. **Проверка за 10 минут:** маленький прогон и оценка на настоящих нотах. Если число не сдвинулось, длинный прогон не запускается.
-4. **Длинный прогон** с оценкой на проверочном наборе каждые 30 минут и ранней остановкой, если три оценки подряд без роста.
-5. **Запись в реестр:** модель, версия кода, набор данных, настройки, результат на всех шести наборах.
-6. **Ворота:** кандидат идёт на сайт, только если он не хуже рабочей модели на каждом наборе и лучше хотя бы на одном.
-7. **Выкладка и откат:** новая модель включается для всех; прежняя остаётся и возвращается одной командой.
-
-### 5.6. Круг улучшения
+API и worker — **разные процессы с общим доступом к PostgreSQL и к каталогу
+`OMR_STORAGE_PATH`**. Общаются только через БД (очередь `run`) и файловую систему;
+прямых сетевых вызовов между ними нет.
 
 ```
-ноты пользователей ──► распознавание ──► где движок не уверен?
-        ▲                                      │
-        │                                      ▼
-   выкладка ◄── ворота ◄── обучение ◄── новые примеры
-                                        (правки пользователей,
-                                         совпавшие чтения,
-                                         синтетика того же типа)
+браузер / iOS ──HTTPS──► nginx ──► API :8142 ──SQL──► PostgreSQL ◄──SQL── worker
+                                      │                              │
+                                      └──── OMR_STORAGE_PATH (диск) ─┘
+                                                                     │ ONNX Runtime (cgo)
+                                                                     │ pdftoppm / verovio
 ```
 
-- **Правки пользователей** на сайте — прямой ответ, где движок ошибся. Сейчас они не сохраняются; после переноса в базу каждая правка становится примером.
-- **Синтетика по ошибкам:** если модель путает восьмые под общим ребром в гитарных нотах, генератор рисует больше именно таких тактов.
-- **Согласие:** на обучение идут только файлы, при загрузке которых пользователь согласился на это. В политике конфиденциальности это уже написано.
+## 3. Поток распознавания
 
-### 5.7. Сама модель
+1. **Загрузка.** `POST /api/jobs` (или `/api/v1/scores`) — `handleUploadScore`
+   (`go/internal/api/upload.go:39`): multipart до 100 МБ, разрешены `.omr .pdf .png
+   .jpg .jpeg .tiff .webp`; файл читается целиком в память, считается SHA-256,
+   дубликат того же пользователя возвращается как существующая запись.
+   Файл пишется в content-addressed каталог
+   `OMR_STORAGE_PATH/sources/<sha[0:2]>/<sha[2:4]>/<sha>` (`upload.go:120-132`),
+   в `score` сохраняется путь и `source_sha256`.
+2. **Превью.** `GET /api/jobs/{id}/preview/{page}` — `handlePreview`
+   (`go/internal/api/runs.go:326`) кэширует JPEG/thumb **рядом с исходником**:
+   `sources/.../preview_p<N>.jpg`, `preview_p<N>_thumb.jpg`. PDF рендерится
+   `pdftoppm`, картинки — `convert` (ImageMagick).
+3. **Постановка в очередь.** `POST /api/jobs/{id}/start` — `handleRecognize`
+   (`runs.go:194`): проверка entitlement (`db.Entitled`), отмена прежних
+   незавершённых запусков, `INSERT INTO run (status='queued')` с
+   `engine_version = worker.EngineVersion` (`runs.go:280-290`). Обратите внимание:
+   API импортирует пакет `worker` только ради этой константы.
+4. **Захват задачи.** `DequeueRun` (`go/internal/db/db.go:172-186`) —
+   `UPDATE ... WHERE id = (SELECT ... FOR UPDATE SKIP LOCKED)`, статус `running`,
+   `locked_by = workerID`.
+5. **Рендер страницы.** Worker (`go/internal/worker/worker.go:147-260`):
+   - `.omr` (zip с каталогами `sheet#N`) распознаётся через `dieza.Run` — чтение
+     готовых детекций Dieza (`go/internal/dieza/reader.go`) и сборка MusicXML;
+   - PDF/картинка: `renderPage` → JPEG 150 dpi (`pdftoppm` для PDF, `cp` для
+     картинки, `worker.go:277-292`), `loadGray` → `[]uint8`;
+   - `ml.PredictONNX` (`go/internal/ml/segment.go:35`): тайлы 768×768 с шагом 640,
+     пустые тайлы отбрасываются, softmax каналов, усреднение по перекрытию,
+     argmax → классы 24 каналов; head-каналы 11–13 дают «вероятность головки»;
+   - `ml.Extract` → `dieza.ResultFromImage` (ML-символы → `Sheet`,
+     `go/internal/dieza/ml_adapter.go:14`);
+   - `dieza.RunSheets` (`go/internal/dieza/run.go:47`): `BuildScore` →
+     `InferMeters` → `SplitMeasures` → проверка суммы длительностей по тактам →
+     `ExportMusicXML`; возвращается отчёт (такты, метры, несовпадения).
+6. **Экспорт.** `INSERT INTO export (run_id, kind='musicxml', path, sha256)`;
+   статус `done`, `progress=100`; статистика постранично в `run_page`
+   (`worker.go:377-391`). MXL и «без размеров» — не файлы в базе, а генерируются
+   на лету при скачивании (`packMXL`, `hideMeterNotation` в
+   `go/internal/api/nometer.go`).
+7. **Отдача результата.** `GET /api/jobs/{id}/download/{index}`,
+   `/saved/download/{format}`, `/edits/{editId}/download/{format}`; просмотр —
+   `/review/{key}/{page}.svg` (серверный рендер `verovio`,
+   `runs.go:487-510`), в браузере редактор дополнительно рендерит MusicXML сам
+   через Verovio WASM (`app/static/score.js:22`).
 
-Текущая схема (сегментация страницы + разбор по правилам + сквозная модель для фортепиано и рукописей) остаётся, меняется обучение и роль частей:
+## 4. Пакеты Go
 
-1. **Чтение такта сквозной моделью — основной путь для всех типов нот**, а не только для фортепиано. Сейчас на хоре она хуже правил (45 плохих тактов против 14), потому что обучена на малом и однобоком наборе.
-2. **Разбор по правилам остаётся вторым мнением.** Где два чтения расходятся, решает модуль `theory`.
-3. **Модель отдаёт уверенность** по каждому такту. Низкая уверенность показывается пользователю и идёт в отбор примеров для обучения.
-4. **Всё своё:** архитектура и веса обучаются с нуля на своих и открытых данных, чужие готовые модели не используются.
-
-Железо: Mac Studio M2 Max, 64 ГБ. Обучение идёт на его графическом ускорителе. Сервер (8 ядер, 22 ГБ, без видеокарты) только распознаёт.
-
-## 6. Порядок перехода
-
-Каждый шаг заканчивается тем, что сайт работает, а эталоны не стали хуже. Две линии идут параллельно.
-
-**Линия А. Качество распознавания (Python, Mac Studio)**
-
-| № | Шаг | Что получаешь |
+| Пакет | Ответственность | Замечания |
 |---|---|---|
-| А1 | Шесть замороженных тестовых наборов и одна команда оценки | честное число качества по каждому типу нот |
-| А2 | Реестр моделей и наборов данных, эксперименты по файлу настроек | видно, какая модель чем обучена и что дала |
-| А3 | Обучение чтения нот на сбалансированных данных | рост на клавирах, фортепиано, гитаре без потерь на хоре |
-| А4 | Все модели в формате ONNX с проверкой совпадения ответов | модели готовы к запуску из Go |
+| `internal/api` | HTTP-роутинг, аутентификация, хендлеры, HTML-страницы | 18 файлов; **содержит прямые SQL-запросы** (`s.db.Pool()`) |
+| `internal/db` | Подключение `pgxpool`, часть запросов, очередь | Половина доступа к данным живёт в `api` |
+| `internal/worker` | Цикл обработки, конвейер страницы, экспорт | `EngineVersion = "dieza-go-1.1"` |
+| `internal/dieza` | Порт Python-движка: `.omr` reader, хорды, голоса, метры, MusicXML, ML-адаптер | Реальный движок; ~15 файлов |
+| `internal/ml` | U-Net: ORT-обёртки, тайлинг, извлечение символов, синтетика, данные обучения | Содержит **две** ORT-обёртки (см. tarable.md, P1-3) |
+| `internal/omr` | Примитивы: `Staff`, `Bin`, линии, системы | Используется диагностикой (`go/cmd/omr-*`) |
+| `internal/evaluate` | Сравнение MusicXML с эталоном | CLI-диагностика |
+| `internal/config` | Env-конфиг | Часть полей не используется (`ModelPath`) |
+| `internal/engine` + `engine/{ingest,layout,reader,theory,assemble,export}` | Ранний прототип конвейера | **Мёртвый код**: не вызывается из процессов (§8) |
+| `internal/probe` | Отладочный вход | Диагностика |
 
-**Линия Б. Перевод на Go**
+Зависимости (прямые, `go/go.mod`): `go-chi/chi v5`, `go-chi/cors`,
+`jackc/pgx/v5`, `stripe-go/v78`, `yalue/onnxruntime_go v1.38.0`.
 
-| № | Шаг | Что получаешь |
+## 5. Интерфейсы взаимодействия
+
+### 5.1. HTTP API (для браузера и приложения)
+
+Роутинг — `go/internal/api/server.go:40-123`. Группы:
+
+| Группа | Примеры | Примечание |
 |---|---|---|
-| Б0 | git и закрытый репозиторий (сделано); копии данных сервера отложены | код не теряется |
-| Б1 | PostgreSQL и схема из раздела 4, перенос аккаунтов, доступа, проектов | одно хранилище |
-| Б2 | API на Go: вход, проекты, оплата Stripe и Apple, промокоды, админка | сайт и приложение работают через Go; движок пока вызывается как отдельный работник на Python |
-| Б3 | Очередь и работник на Go, который запускает Python-движок по страницам | несколько партитур одновременно, сайт не зависает |
-| Б4 | Перенос движка по модулям: `export` → `assemble` → `theory` → `layout` → `reader` → `text`, каждый с проверкой совпадения | движок целиком на Go |
-| Б5 | Отключение Python на сервере | на сервере только Go |
-| Б6 | Секреты из PHP-файлов в окружение, отдельный секрет сессии | утечка одного файла не открывает всё |
+| Служебные | `GET /health` (ping БД), `/`, `/static/*`, `/privacy`, `/support`, `POST /api/support` | Статика из `OMR_STATIC_DIR` или `/home/ubuntu/dieza-omr/app/static` (`pages.go:16-21`) |
+| Вход | `/auth/login`, `/auth/app`, `/auth/telegram`, `POST /auth/apple`, `/auth/logout` | См. §5.3 |
+| Админка | `/admin/access`, `/admin/access/grant`, `/admin/access/promo*` | HTML-страницы, `is_admin` |
+| Доступ/оплата | `/api/me`, `/subscribe`, `/promo`, `POST /billing/checkout`, `POST /api/stripe/webhook`, `POST /api/appstore/notify` | См. §5.4 |
+| UI-совместимые (ui.js) | `/api/jobs*`: список, upload, start, resume, cancel, confirm, save, delete, preview, review, download, edits | Формат — «карточка работы», собирается в `jobResponse` (`runs.go:25`) |
+| Новый API (v1) | `/api/v1/me`, `/api/v1/scores*`, `/api/v1/runs/{id}`, `/api/v1/runs/{id}/exports/{exportId}` | Частично дублирует UI-маршруты |
 
-Порядок в Б4 идёт от конца к началу конвейера: `export` и `assemble` проще всего сверить (на входе и на выходе текст), а `layout` и `reader` зависят от моделей и переносятся последними.
+Формат ошибок не унифицирован: `http.Error` (текст) для большинства, JSON
+`{"detail":...}` — точечно (`ui.js` умеет только JSON). UI дополнительно опирается
+на недокументированные поля карточки: `status` (`ready|queued|running|confirm|done|
+error|interrupted`), `stage`, `progress`, `exports[].kind="score"`, `saved.at`,
+`unmetered`, `edits[]`.
 
-## 7. Решения владельца
+### 5.2. Клиенты
 
-| Вопрос | Решение |
-|---|---|
-| Язык | Go для всего продукта; обучение остаётся на Python |
-| Репозиторий | закрытый на GitHub: `ddkolja/dieza-omr` |
-| Открытые нотные собрания | любые ноты можно и нужно использовать для обучения и эталонов |
-| Резервные копии | пока не делаем (решение от 14 ноября 2026) |
+- **Браузер.** `app/static/index.html` + `ui.js` (проекты, загрузка, опрос статуса) +
+  `score.js` (редактор и воспроизведение MusicXML через Verovio WASM,
+  `app/static/vendor/verovio-toolkit-wasm.js`). Аутентификация — cookie.
+- **iOS/macOS** (`apple/ScoreOMR`). Базовый URL зашит: `https://omr.dieza.net`
+  (`API.swift:74`); токен — `Authorization: Bearer`; чек App Store —
+  заголовок `X-Dieza-AppStore`. **Контракт приложения и Go-сервера разошёлся**
+  (см. tarable.md, P0-4).
+
+### 5.3. Аутентификация (четыре независимых механизма)
+
+Порядок проверки — `accountFromRequest` (`go/internal/api/sso.go:52`):
+
+1. **Cookie `omr_account`** — значение `<accountID>.<exp>.<HMAC-SHA256(OMR_SECRET)>`
+   (`auth_handlers.go:539-585`).
+2. **Cookie `sid`** — сессия dieza.net: `<base64url(json)>.<HMAC(DIEZA_SID_SECRET)>`,
+   внутри `uid`; профиль добирается запросом `GET https://games.dieza.net/api/me`
+   с этим же cookie (`diezaProfile`, `auth_handlers.go:480-519`).
+3. **Cookie `dn_sso`** — сессия WordPress dieza.net: `<base64url(json)>.<hex HMAC(
+   OMR_SSO_SECRET)>`, поля `uid, login, name, admin, exp` (`sso.go:19-48`).
+   Флаг `admin` из WordPress **перезаписывает** `account.is_admin` в omr
+   (`sso.go:78-82`).
+4. **`Authorization: Bearer`** — хеш токена ищется в таблице `api_token`
+   (`auth.go:86-110`).
+
+Дополнительно: `GET /auth/login` уводит на `https://dieza.net/login?next=...`
+(жёсткий хост, `auth_handlers.go:32-41`); Telegram Login Widget проверяется в
+`verifyTelegram` (`auth_handlers.go:377`); Apple — `POST /auth/apple` (form_post,
+JWT сверяется с JWKS `https://appleid.apple.com/auth/keys`, `aud` =
+`OMR_APPLE_CLIENT_ID`).
+
+### 5.4. Платежи и доступ
+
+- **Единица доступа** — строки `entitlement` (`source in stripe|appstore|grant|promo`,
+  `valid_until`); проверка — `db.Entitled` (`go/internal/db/access.go:11`).
+- **Stripe:** Checkout Session (5 EUR/мес), метаданные `account_id`; webhook
+  `checkout.session.completed`, `customer.subscription.*`, `invoice.payment_failed`
+  (`billing.go:72-205`). Использует таблицу `stripe_subscription`, **которой нет в
+  миграциях**.
+- **App Store:** `/api/appstore/notify` разбирает JWS **без проверки подписи**
+  (`billing.go:207-309`, комментарий в коде); опирается на `appstore_receipt`.
+- **Промокоды:** `promo_code` + `promo_redemption` (`db.RedeemPromo`,
+  `access.go:27-68`), право добавляется к концу текущего (`GREATEST(...) + days`).
+
+### 5.5. PostgreSQL
+
+`pgxpool`: `MaxConns=20`, `MinConns=2` (`db.go:22-25`). Миграции — `deploy/migrate.sh`
+(psql, ledger `omr_schema_migrations`, sha256 + fingerprint). Подробно — в
+[DATABASE.md](DATABASE.md).
+
+### 5.6. Файловое хранилище (`OMR_STORAGE_PATH`)
+
+```
+sources/<ab>/<cd>/<sha256>          исходники (content-addressed, без расширения)
+sources/<ab>/<cd>/preview_p<N>.jpg  превью (пишет API, читает и API, и worker)
+runs/<runID>/combined/score.musicxml результат worker
+edits/run_<runID>/edit_*.musicxml    правки высоты нот (API)
+```
+
+Контракт между API и worker — **имена файлов**, а не API: worker переиспользует
+`preview_p<N>.jpg`, если файл уже есть (`worker.go:164-180`). Требование «оба
+процесса видят общий каталог» проверяется при выкладке
+(`deploy/runtime-check.sh:8`).
+
+### 5.7. Внешние программы и библиотеки
+
+| Зависимость | Кто вызывает | Обязательность |
+|---|---|---|
+| `pdftoppm`, `pdfinfo` (Poppler) | worker, API (превью, число страниц) | обязательна (`check.sh`, `runtime-check.sh`) |
+| `verovio` | API (SVG-просмотр), CLI `train` (синтетика) | обязательна |
+| `convert` (ImageMagick) | API — превью для картинок | **не проверяется** ни одним скриптом |
+| `cp` | worker — «рендер» не-PDF | Unix-only |
+| ONNX Runtime (shared lib) | worker через cgo; путь `ORT_SHARED_LIBRARY_PATH` | обязательна |
+| Модель `models/dieza-unet-v3.onnx` | worker; путь `OMR_MODEL_PATH` | обязательна (`runtime-check.sh:24-26`) |
+
+### 5.8. Выкладка и эксплуатация
+
+- `deploy/nginx.conf`: TLS, `client_max_body_size 105m`, CSP, отдельный rate-limit
+  `6 r/m` на POST `/api/jobs*` (`nginx.conf:25-33`).
+- `deploy/deploy.sh`: `make check` → проверка ELF/`GOOS`/`GOARCH`/CGO_ENABLED →
+  `ssh`/`scp` в `ROOT/incoming/stage.*` → `release.sh`.
+- `deploy/release.sh`: атомарная замена `ROOT/current` (symlink), `previous` для
+  откатa, проверка systemd-юнитов `dieza-omr-api.service`,
+  `dieza-omr-worker.service`, `EnvironmentFile=ROOT/.env`.
+- `deploy/runtime-check.sh`: под каждым сервисным пользователем проверяет env,
+  ledger миграций, схему `public`, `ldd`, наличие `verovio`, модели и ORT,
+  прогон `omr-bars` на пробном PDF, пустоту очереди.
+
+## 6. Модель данных
+
+Схема, миграции, соответствие таблиц коду и расхождения — в
+[DATABASE.md](DATABASE.md).
+
+## 7. Проблемы
+
+Найденные архитектурные проблемы, их факты, последствия и критерии закрытия
+сведены в отдельный реестр — [tarable.md](tarable.md).
+
+## 8. Мёртвый и дублирующийся код (сводка)
+
+| Что | Где | Вызывается? |
+|---|---|---|
+| `engine.ProcessToMusicXML` / `ProcessFile` / `RecognizePage` | `go/internal/engine` | нет |
+| `engine/{ingest,layout,reader,theory,assemble,export}` | там же | только из мёртвого `engine` |
+| `ORTPredictor` | `ml/ort_predict.go` | нет (используется `ONNXSession`) |
+| `Server.verifySession` | `api/auth.go:46` | нет |
+| `Server.getAccountFromRequest` | `api/server.go:156` | нет |
+| `handleConfirm`, статус `confirm` | `api/edits.go:119`, схема, UI, приложение | переход в статус невозможен |
+| `config.Config.ModelPath` | `config.go:16` | нет |
+| `verifyAppStoreReceipt` | `billing.go:312` | нет (мёртвый, но описывает задуманный контракт) |
+| `correction`, `piece`, `sample`, `dataset`, `model`, `model_set`, `eval_result` | миграции | нет запросов в коде |
+
+## 9. Что не подтверждено кодом
+
+- Работа `omr.dieza.net` на этом коде: выкладка не выполнялась, production-состояние
+  не проверялось (см. [release-readiness.md](release-readiness.md)).
+- Точность распознавания: baseline не измерен, проверенных эталонных пар нет
+  ([quality-log.md](quality-log.md)).
+- Обучение модели на Go: не реализовано (`train` проверяет данные и синтезирует
+  страницы, `cmd/train/main.go:58-61`); оптимизатор существует только в
+  изолированном модуле `go/cmd/train-spike` ([go-training.md](go-training.md)).
