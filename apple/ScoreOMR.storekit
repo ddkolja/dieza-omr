@@ -1,0 +1,31 @@
+{
+  "identifier" : "D1E2A001",
+  "nonRenewingSubscriptions" : [],
+  "products" : [],
+  "settings" : { "_applicationInternalID" : "6829640502", "_developerTeamID" : "3849YNV3QZ", "_locale" : "ru_EE", "_storefront" : "EST", "_timeRate" : 0 },
+  "subscriptionGroups" : [
+    {
+      "id" : "22536399",
+      "localizations" : [],
+      "name" : "Dieza ScoreOMR",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "5.00",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "6829642364",
+          "introductoryOffer" : { "internalID" : "D1E2A002", "paymentMode" : "free", "subscriptionPeriod" : "P1W" },
+          "localizations" : [ { "description" : "Распознавание нот в MusicXML без ограничений", "displayName" : "Подписка на месяц", "locale" : "ru" } ],
+          "productID" : "net.dieza.scoreomr.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "ScoreOMR monthly",
+          "subscriptionGroupID" : "22536399",
+          "type" : "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version" : { "major" : 3, "minor" : 0 }
+}

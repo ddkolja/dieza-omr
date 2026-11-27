@@ -1,0 +1,1145 @@
+{
+  "source": "/Users/nikolai/Coding/omr/Ноты (надо оцифровать)/Хвалите Господа с небес - А.Архангельский.pdf",
+  "page": 1,
+  "dpi": 180,
+  "title_ocr": "Хвалите Господа с небес",
+  "composer_ocr": "А. Архангельский ор. 32",
+  "staves": [
+    {
+      "lines": [
+        322,
+        335,
+        349,
+        362,
+        376
+      ],
+      "bbox": [
+        159,
+        318,
+        1349,
+        380
+      ],
+      "spacing": 13.5,
+      "confidence": 1.0,
+      "id": "p1-staff-1",
+      "page": 1
+    },
+    {
+      "lines": [
+        549,
+        562,
+        576,
+        589,
+        603
+      ],
+      "bbox": [
+        159,
+        545,
+        1350,
+        607
+      ],
+      "spacing": 13.5,
+      "confidence": 1.0,
+      "id": "p1-staff-2",
+      "page": 1
+    },
+    {
+      "lines": [
+        780,
+        794,
+        807,
+        821,
+        834
+      ],
+      "bbox": [
+        159,
+        776,
+        1350,
+        838
+      ],
+      "spacing": 13.5,
+      "confidence": 1.0,
+      "id": "p1-staff-3",
+      "page": 1
+    },
+    {
+      "lines": [
+        1000,
+        1014,
+        1027,
+        1041,
+        1054
+      ],
+      "bbox": [
+        159,
+        996,
+        1350,
+        1058
+      ],
+      "spacing": 13.5,
+      "confidence": 1.0,
+      "id": "p1-staff-4",
+      "page": 1
+    },
+    {
+      "lines": [
+        1229,
+        1244,
+        1257,
+        1270,
+        1283
+      ],
+      "bbox": [
+        159,
+        1225,
+        1349,
+        1287
+      ],
+      "spacing": 13.0,
+      "confidence": 1.0,
+      "id": "p1-staff-5",
+      "page": 1
+    },
+    {
+      "lines": [
+        1452,
+        1466,
+        1480,
+        1493,
+        1506
+      ],
+      "bbox": [
+        159,
+        1448,
+        1350,
+        1510
+      ],
+      "spacing": 13.5,
+      "confidence": 1.0,
+      "id": "p1-staff-6",
+      "page": 1
+    },
+    {
+      "lines": [
+        1683,
+        1695,
+        1709,
+        1723,
+        1736
+      ],
+      "bbox": [
+        159,
+        1679,
+        1349,
+        1740
+      ],
+      "spacing": 13.5,
+      "confidence": 1.0,
+      "id": "p1-staff-7",
+      "page": 1
+    },
+    {
+      "lines": [
+        1923,
+        1936,
+        1949,
+        1963,
+        1976
+      ],
+      "bbox": [
+        159,
+        1919,
+        1350,
+        1980
+      ],
+      "spacing": 13.0,
+      "confidence": 1.0,
+      "id": "p1-staff-8",
+      "page": 1
+    }
+  ],
+  "systems": [
+    {
+      "page": 1,
+      "staff_ids": [
+        "p1-staff-1",
+        "p1-staff-2"
+      ],
+      "bbox": [
+        159,
+        318,
+        1350,
+        607
+      ],
+      "left_barline_bbox": [
+        144,
+        317,
+        153,
+        613
+      ],
+      "confidence": 1.0,
+      "id": "p1-system-1"
+    },
+    {
+      "page": 1,
+      "staff_ids": [
+        "p1-staff-3",
+        "p1-staff-4"
+      ],
+      "bbox": [
+        159,
+        776,
+        1350,
+        1058
+      ],
+      "left_barline_bbox": [
+        144,
+        775,
+        153,
+        1063
+      ],
+      "confidence": 1.0,
+      "id": "p1-system-2"
+    },
+    {
+      "page": 1,
+      "staff_ids": [
+        "p1-staff-5",
+        "p1-staff-6"
+      ],
+      "bbox": [
+        159,
+        1225,
+        1350,
+        1510
+      ],
+      "left_barline_bbox": [
+        144,
+        1226,
+        153,
+        1516
+      ],
+      "confidence": 1.0,
+      "id": "p1-system-3"
+    },
+    {
+      "page": 1,
+      "staff_ids": [
+        "p1-staff-7",
+        "p1-staff-8"
+      ],
+      "bbox": [
+        159,
+        1679,
+        1350,
+        1980
+      ],
+      "left_barline_bbox": [
+        144,
+        1679,
+        153,
+        1986
+      ],
+      "confidence": 1.0,
+      "id": "p1-system-4"
+    }
+  ],
+  "barlines": [
+    {
+      "id": "p1-system-1-barline-1",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "x": 552.5,
+      "staff_ids": [
+        "p1-staff-1",
+        "p1-staff-2"
+      ],
+      "bbox": [
+        551.5,
+        322,
+        553.5,
+        603
+      ],
+      "class": "barline_candidate"
+    },
+    {
+      "id": "p1-system-1-barline-2",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "x": 822.5,
+      "staff_ids": [
+        "p1-staff-1",
+        "p1-staff-2"
+      ],
+      "bbox": [
+        821.5,
+        322,
+        823.5,
+        603
+      ],
+      "class": "barline_candidate"
+    },
+    {
+      "id": "p1-system-1-barline-3",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "x": 1084.5,
+      "staff_ids": [
+        "p1-staff-1",
+        "p1-staff-2"
+      ],
+      "bbox": [
+        1083.5,
+        322,
+        1085.5,
+        603
+      ],
+      "class": "barline_candidate"
+    },
+    {
+      "id": "p1-system-2-barline-4",
+      "page": 1,
+      "system_id": "p1-system-2",
+      "x": 489.5,
+      "staff_ids": [
+        "p1-staff-3",
+        "p1-staff-4"
+      ],
+      "bbox": [
+        488.5,
+        780,
+        490.5,
+        1054
+      ],
+      "class": "barline_candidate"
+    },
+    {
+      "id": "p1-system-2-barline-5",
+      "page": 1,
+      "system_id": "p1-system-2",
+      "x": 681.5,
+      "staff_ids": [
+        "p1-staff-3",
+        "p1-staff-4"
+      ],
+      "bbox": [
+        680.5,
+        780,
+        682.5,
+        1054
+      ],
+      "class": "barline_candidate"
+    },
+    {
+      "id": "p1-system-2-barline-6",
+      "page": 1,
+      "system_id": "p1-system-2",
+      "x": 911.5,
+      "staff_ids": [
+        "p1-staff-3",
+        "p1-staff-4"
+      ],
+      "bbox": [
+        910.5,
+        780,
+        912.5,
+        1054
+      ],
+      "class": "barline_candidate"
+    },
+    {
+      "id": "p1-system-2-barline-7",
+      "page": 1,
+      "system_id": "p1-system-2",
+      "x": 1139.0,
+      "staff_ids": [
+        "p1-staff-3",
+        "p1-staff-4"
+      ],
+      "bbox": [
+        1138.0,
+        780,
+        1140.0,
+        1054
+      ],
+      "class": "barline_candidate"
+    },
+    {
+      "id": "p1-system-3-barline-8",
+      "page": 1,
+      "system_id": "p1-system-3",
+      "x": 488.5,
+      "staff_ids": [
+        "p1-staff-5",
+        "p1-staff-6"
+      ],
+      "bbox": [
+        487.5,
+        1229,
+        489.5,
+        1506
+      ],
+      "class": "barline_candidate"
+    },
+    {
+      "id": "p1-system-3-barline-9",
+      "page": 1,
+      "system_id": "p1-system-3",
+      "x": 787.5,
+      "staff_ids": [
+        "p1-staff-5",
+        "p1-staff-6"
+      ],
+      "bbox": [
+        786.5,
+        1229,
+        788.5,
+        1506
+      ],
+      "class": "barline_candidate"
+    },
+    {
+      "id": "p1-system-3-barline-10",
+      "page": 1,
+      "system_id": "p1-system-3",
+      "x": 1083.0,
+      "staff_ids": [
+        "p1-staff-5",
+        "p1-staff-6"
+      ],
+      "bbox": [
+        1082.0,
+        1229,
+        1084.0,
+        1506
+      ],
+      "class": "barline_candidate"
+    },
+    {
+      "id": "p1-system-4-barline-11",
+      "page": 1,
+      "system_id": "p1-system-4",
+      "x": 517.8,
+      "staff_ids": [
+        "p1-staff-7",
+        "p1-staff-8"
+      ],
+      "bbox": [
+        516.8,
+        1683,
+        518.8,
+        1976
+      ],
+      "class": "barline_candidate"
+    },
+    {
+      "id": "p1-system-4-barline-12",
+      "page": 1,
+      "system_id": "p1-system-4",
+      "x": 790.0,
+      "staff_ids": [
+        "p1-staff-7",
+        "p1-staff-8"
+      ],
+      "bbox": [
+        789.0,
+        1683,
+        791.0,
+        1976
+      ],
+      "class": "barline_candidate"
+    },
+    {
+      "id": "p1-system-4-barline-13",
+      "page": 1,
+      "system_id": "p1-system-4",
+      "x": 1083.0,
+      "staff_ids": [
+        "p1-staff-7",
+        "p1-staff-8"
+      ],
+      "bbox": [
+        1082.0,
+        1683,
+        1084.0,
+        1976
+      ],
+      "class": "barline_candidate"
+    }
+  ],
+  "measure_count": 17,
+  "candidate_total": 209,
+  "candidate_rejected": 66,
+  "heads": [
+    {
+      "id": "p1-filled-candidate-19",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-1",
+      "measure_number": 1,
+      "bbox": [
+        417.0,
+        369.0,
+        435.0,
+        383.0
+      ],
+      "center": [
+        426.0,
+        376.0
+      ],
+      "head_kind": "filled",
+      "written_step": "E",
+      "written_alter": 0,
+      "written_octave": 4,
+      "position_error": 0.0,
+      "confidence": 1.0,
+      "stem_direction": "down",
+      "stem_up_strength": 0.0,
+      "stem_down_strength": 0.83,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": true,
+      "beam_segment": [
+        417,
+        412,
+        456,
+        403
+      ],
+      "flag": false
+    },
+    {
+      "id": "p1-filled-candidate-13",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-1",
+      "measure_number": 1,
+      "bbox": [
+        418.0,
+        348.0,
+        435.0,
+        364.0
+      ],
+      "center": [
+        426.5,
+        356.0
+      ],
+      "head_kind": "filled",
+      "written_step": "A",
+      "written_alter": 0,
+      "written_octave": 4,
+      "position_error": 0.037,
+      "confidence": 0.963,
+      "stem_direction": "up",
+      "stem_up_strength": 0.8,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null,
+      "flag": false
+    },
+    {
+      "id": "p1-filled-candidate-16",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-1",
+      "measure_number": 1,
+      "bbox": [
+        455.0,
+        362.0,
+        472.0,
+        377.0
+      ],
+      "center": [
+        463.5,
+        369.5
+      ],
+      "head_kind": "filled",
+      "written_step": "F",
+      "written_alter": 1,
+      "written_octave": 4,
+      "position_error": 0.037,
+      "confidence": 0.963,
+      "stem_direction": "down",
+      "stem_up_strength": 0.0,
+      "stem_down_strength": 0.83,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": true,
+      "beam_segment": [
+        423,
+        413,
+        456,
+        405
+      ],
+      "flag": false
+    },
+    {
+      "id": "p1-filled-candidate-9",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-1",
+      "measure_number": 1,
+      "bbox": [
+        491.0,
+        355.0,
+        509.0,
+        370.0
+      ],
+      "center": [
+        500.0,
+        362.5
+      ],
+      "head_kind": "filled",
+      "written_step": "G",
+      "written_alter": 0,
+      "written_octave": 4,
+      "position_error": 0.0,
+      "confidence": 1.0,
+      "stem_direction": "down",
+      "stem_up_strength": 0.0,
+      "stem_down_strength": 0.859,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null,
+      "flag": false
+    },
+    {
+      "id": "p1-filled-candidate-8",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-1",
+      "measure_number": 1,
+      "bbox": [
+        492.0,
+        342.0,
+        509.0,
+        355.0
+      ],
+      "center": [
+        500.5,
+        348.5
+      ],
+      "head_kind": "filled",
+      "written_step": "B",
+      "written_alter": 0,
+      "written_octave": 4,
+      "position_error": 0.074,
+      "confidence": 0.926,
+      "stem_direction": "up",
+      "stem_up_strength": 0.83,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null,
+      "flag": false
+    },
+    {
+      "id": "p1-filled-candidate-4",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-1",
+      "measure_number": 2,
+      "bbox": [
+        579.0,
+        335.0,
+        596.0,
+        350.0
+      ],
+      "center": [
+        587.5,
+        342.5
+      ],
+      "head_kind": "filled",
+      "written_step": "C",
+      "written_alter": 0,
+      "written_octave": 5,
+      "position_error": 0.037,
+      "confidence": 0.963,
+      "stem_direction": "up",
+      "stem_up_strength": 0.83,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": true,
+      "dot_bbox": [
+        602,
+        340,
+        607,
+        345
+      ],
+      "beam": false,
+      "beam_segment": null,
+      "flag": false
+    },
+    {
+      "id": "p1-filled-candidate-10",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-1",
+      "measure_number": 2,
+      "bbox": [
+        660.0,
+        342.0,
+        677.0,
+        356.0
+      ],
+      "center": [
+        668.5,
+        349.0
+      ],
+      "head_kind": "filled",
+      "written_step": "B",
+      "written_alter": 0,
+      "written_octave": 4,
+      "position_error": 0.0,
+      "confidence": 1.0,
+      "stem_direction": "up",
+      "stem_up_strength": 0.889,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null,
+      "flag": true
+    },
+    {
+      "id": "p1-filled-candidate-5",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-1",
+      "measure_number": 2,
+      "bbox": [
+        700.0,
+        335.0,
+        716.0,
+        350.0
+      ],
+      "center": [
+        708.0,
+        342.5
+      ],
+      "head_kind": "filled",
+      "written_step": "C",
+      "written_alter": 0,
+      "written_octave": 5,
+      "position_error": 0.037,
+      "confidence": 0.963,
+      "stem_direction": "up",
+      "stem_up_strength": 0.83,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null,
+      "flag": false
+    },
+    {
+      "id": "p1-filled-candidate-3",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-1",
+      "measure_number": 2,
+      "bbox": [
+        760.0,
+        329.0,
+        778.0,
+        343.0
+      ],
+      "center": [
+        769.0,
+        336.0
+      ],
+      "head_kind": "filled",
+      "written_step": "D",
+      "written_alter": 0,
+      "written_octave": 5,
+      "position_error": 0.074,
+      "confidence": 0.926,
+      "stem_direction": "up",
+      "stem_up_strength": 0.889,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null,
+      "flag": false
+    },
+    {
+      "id": "p1-filled-candidate-17",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-1",
+      "measure_number": 2,
+      "bbox": [
+        760.0,
+        362.0,
+        778.0,
+        377.0
+      ],
+      "center": [
+        769.0,
+        369.5
+      ],
+      "head_kind": "filled",
+      "written_step": "F",
+      "written_alter": 1,
+      "written_octave": 4,
+      "position_error": 0.037,
+      "confidence": 0.963,
+      "stem_direction": "down",
+      "stem_up_strength": 0.0,
+      "stem_down_strength": 0.83,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null,
+      "flag": false
+    },
+    {
+      "id": "p1-filled-candidate-24",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-2",
+      "measure_number": 1,
+      "bbox": [
+        418.0,
+        529.0,
+        435.0,
+        543.0
+      ],
+      "center": [
+        426.5,
+        536.0
+      ],
+      "head_kind": "filled",
+      "written_step": "C",
+      "written_alter": 0,
+      "written_octave": 4,
+      "position_error": 0.074,
+      "confidence": 0.926,
+      "stem_direction": "up",
+      "stem_up_strength": 0.741,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null,
+      "flag": false
+    },
+    {
+      "id": "p1-filled-candidate-22",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-2",
+      "measure_number": 1,
+      "bbox": [
+        492.0,
+        522.0,
+        509.0,
+        537.0
+      ],
+      "center": [
+        500.5,
+        529.5
+      ],
+      "head_kind": "filled",
+      "written_step": "D",
+      "written_alter": 0,
+      "written_octave": 4,
+      "position_error": 0.111,
+      "confidence": 0.889,
+      "stem_direction": "up",
+      "stem_up_strength": 0.859,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null,
+      "flag": false
+    },
+    {
+      "id": "p1-filled-candidate-28",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-2",
+      "measure_number": 2,
+      "bbox": [
+        760.0,
+        542.0,
+        778.0,
+        556.0
+      ],
+      "center": [
+        769.0,
+        549.0
+      ],
+      "head_kind": "filled",
+      "written_step": "A",
+      "written_alter": 0,
+      "written_octave": 3,
+      "position_error": 0.0,
+      "confidence": 1.0,
+      "stem_direction": "up",
+      "stem_up_strength": 0.859,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null,
+      "flag": false
+    },
+    {
+      "id": "p1-hollow-candidate-1",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-1",
+      "measure_number": 1,
+      "bbox": [
+        320.9,
+        374.4,
+        337.1,
+        390.6
+      ],
+      "center": [
+        329.0,
+        382.5
+      ],
+      "head_kind": "hollow",
+      "written_step": "D",
+      "written_alter": 0,
+      "written_octave": 4,
+      "position_error": 0.037,
+      "confidence": 0.963,
+      "stem_direction": "down",
+      "stem_up_strength": 0.0,
+      "stem_down_strength": 0.8,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null,
+      "flag": false
+    },
+    {
+      "id": "p1-hollow-candidate-8",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-1",
+      "measure_number": 2,
+      "bbox": [
+        576.4,
+        354.9,
+        592.6,
+        371.1
+      ],
+      "center": [
+        584.5,
+        363.0
+      ],
+      "head_kind": "hollow",
+      "written_step": "G",
+      "written_alter": 0,
+      "written_octave": 4,
+      "position_error": 0.074,
+      "confidence": 0.926,
+      "stem_direction": "down",
+      "stem_up_strength": 0.0,
+      "stem_down_strength": 0.859,
+      "augmentation_dot": true,
+      "dot_bbox": [
+        603,
+        367,
+        609,
+        372
+      ],
+      "beam": false,
+      "beam_segment": null,
+      "flag": false
+    },
+    {
+      "id": "p1-hollow-candidate-9",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-1",
+      "measure_number": 1,
+      "bbox": [
+        318.0,
+        354.9,
+        334.20000000000005,
+        371.1
+      ],
+      "center": [
+        326.1,
+        363.0
+      ],
+      "head_kind": "hollow",
+      "written_step": "G",
+      "written_alter": 0,
+      "written_octave": 4,
+      "position_error": 0.074,
+      "confidence": 0.926,
+      "stem_direction": "up",
+      "stem_up_strength": 0.889,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null,
+      "flag": false
+    },
+    {
+      "id": "p1-hollow-candidate-17",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-2",
+      "measure_number": 2,
+      "bbox": [
+        581.4,
+        548.4,
+        597.6,
+        564.6
+      ],
+      "center": [
+        589.5,
+        556.5
+      ],
+      "head_kind": "hollow",
+      "written_step": "G",
+      "written_alter": 0,
+      "written_octave": 3,
+      "position_error": 0.111,
+      "confidence": 0.889,
+      "stem_direction": "none",
+      "stem_up_strength": 0.0,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null,
+      "flag": false
+    },
+    {
+      "id": "p1-hollow-candidate-18",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-2",
+      "measure_number": 1,
+      "bbox": [
+        323.4,
+        548.4,
+        339.6,
+        564.6
+      ],
+      "center": [
+        331.5,
+        556.5
+      ],
+      "head_kind": "hollow",
+      "written_step": "G",
+      "written_alter": 0,
+      "written_octave": 3,
+      "position_error": 0.111,
+      "confidence": 0.889,
+      "stem_direction": "up",
+      "stem_up_strength": 0.75,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null,
+      "flag": false
+    },
+    {
+      "id": "p1-hollow-candidate-20",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-2",
+      "measure_number": 1,
+      "bbox": [
+        320.9,
+        534.9,
+        337.1,
+        551.1
+      ],
+      "center": [
+        329.0,
+        543.0
+      ],
+      "head_kind": "hollow",
+      "written_step": "B",
+      "written_alter": 0,
+      "written_octave": 3,
+      "position_error": 0.111,
+      "confidence": 0.889,
+      "stem_direction": "up",
+      "stem_up_strength": 0.889,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null,
+      "flag": false
+    },
+    {
+      "id": "p1-hollow-candidate-21",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-2",
+      "measure_number": 2,
+      "bbox": [
+        576.4,
+        513.9,
+        592.6,
+        530.1
+      ],
+      "center": [
+        584.5,
+        522.0
+      ],
+      "head_kind": "hollow",
+      "written_step": "E",
+      "written_alter": 0,
+      "written_octave": 4,
+      "position_error": 0.0,
+      "confidence": 1.0,
+      "stem_direction": "up",
+      "stem_up_strength": 0.859,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": true,
+      "dot_bbox": [
+        603,
+        512,
+        609,
+        518
+      ],
+      "beam": false,
+      "beam_segment": null,
+      "flag": false
+    }
+  ],
+  "issues": [
+    {
+      "code": "PREAMBLE_CANDIDATE",
+      "candidate": "p1-filled-candidate-114"
+    },
+    {
+      "code": "PITCH_AMBIGUOUS",
+      "candidate": "p1-filled-candidate-116",
+      "error": 0.462
+    },
+    {
+      "code": "PITCH_AMBIGUOUS",
+      "candidate": "p1-filled-candidate-117",
+      "error": 0.462
+    },
+    {
+      "code": "PREAMBLE_CANDIDATE",
+      "candidate": "p1-hollow-candidate-23"
+    },
+    {
+      "code": "PREAMBLE_CANDIDATE",
+      "candidate": "p1-hollow-candidate-89"
+    }
+  ],
+  "status": "unresolved_rhythm_and_voices"
+}

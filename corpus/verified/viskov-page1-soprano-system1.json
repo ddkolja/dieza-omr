@@ -1,0 +1,29 @@
+{
+  "source_pdf": "А. Висков - Херувимская песнь.pdf",
+  "reference_xml": "Висков - Херувимская песнь.musicxml",
+  "page": 1,
+  "dpi": 180,
+  "staff_id": "p1-staff-1",
+  "region": [220, 202, 1430, 265],
+  "status": "manually checked first soprano system only",
+  "noteheads": [
+    {"center": [249, 246], "kind": "filled", "pitch": "G4"},
+    {"center": [292, 240], "kind": "filled", "pitch": "A4"},
+    {"center": [352, 246], "kind": "filled", "pitch": "G4"},
+    {"center": [396, 240], "kind": "filled", "pitch": "A4"},
+    {"center": [438, 246], "kind": "filled", "pitch": "G4"},
+    {"center": [481, 240], "kind": "filled", "pitch": "A4"},
+    {"center": [553, 235], "kind": "hollow", "pitch": "Bb4"},
+    {"center": [705, 235], "kind": "filled", "pitch": "Bb4"},
+    {"center": [766, 246], "kind": "filled", "pitch": "G4"},
+    {"center": [809, 240], "kind": "filled", "pitch": "A4"},
+    {"center": [869, 235], "kind": "filled", "pitch": "Bb4"},
+    {"center": [912, 223], "kind": "filled", "pitch": "D5"},
+    {"center": [973, 229], "kind": "filled", "pitch": "C5"},
+    {"center": [1017, 223], "kind": "filled", "pitch": "D5"},
+    {"center": [1060, 235], "kind": "filled", "pitch": "Bb4"},
+    {"center": [1103, 229], "kind": "filled", "pitch": "C5"},
+    {"center": [1178, 223], "kind": "hollow", "pitch": "D5"},
+    {"center": [1401, 223], "kind": "filled", "pitch": "D5"}
+  ]
+}

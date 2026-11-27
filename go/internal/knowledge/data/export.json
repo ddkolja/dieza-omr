@@ -1,0 +1,42 @@
+{
+  "about": "Как нотные программы читают MusicXML и как движок должен писать файл. status: known - известное поведение, check - нужно подтвердить проверочным файлом (docs/MASTER-PLAN.md, раздел 10.2).",
+  "musicxml": {
+    "version": "4.0 (движок пишет 3.1-совместимый файл)",
+    "rules": [
+      "Каждая партия (part) - один инструмент или голос; фортепиано - одна партия с <staves>2</staves>, нота относится к строке через <staff>.",
+      "Голоса внутри строки - <voice>; переход ко второму голосу - <backup> на длительность такта.",
+      "Аккорд - вторая и следующие ноты с <chord/>.",
+      "Лига-tie пишется дважды: <tie> (звук) и <notations><tied> (рисунок).",
+      "Вязки - <beam number='1'>begin/continue/end; уровни 2-6 для шестнадцатых и мельче.",
+      "Слова: <lyric number='1'> с <syllabic> begin/middle/end/single и <extend/> для мелизма.",
+      "Динамика - <direction><direction-type><dynamics>; для проигрывания добавляется <sound dynamics='...'>.",
+      "Темп - <direction> с <metronome> и/или <words> и <sound tempo='...'>.",
+      "Разрыв системы - <print new-system='yes'/>, страницы - <print new-page='yes'/>.",
+      "Скрытая строка (партия молчит в системе) - <staff-details print-object='no'/>.",
+      "Транспонирующий инструмент - <transpose><diatonic>/<chromatic>; ноты пишутся как в партии (записанная высота).",
+      "Тремоло на штиле - <ornaments><tremolo type='single'>N</tremolo>."
+    ]
+  },
+  "programs": [
+    {"id": "sibelius", "ru": "Sibelius (Avid)", "behaviour": [
+      {"what": "Принудительные разрывы страниц при большем числе строк в системе, чем в оригинале", "effect": "строки налезают друг на друга", "status": "known (наблюдалось 2026-10-18 на Gounod Sanctus)", "do": "не ставить new-page, если в системах оригинала скрыты строки"},
+      {"what": "Пустые строки хора там, где в оригинале их нет", "effect": "партитура раздувается, не похожа на оригинал", "status": "known", "do": "писать staff-details print-object='no' для скрытых строк; в Sibelius также доступно Layout → Hide Empty Staves"},
+      {"what": "Слова (lyrics) с номером куплета", "effect": "куплеты становятся Lyrics line 1, 2...", "status": "known"},
+      {"what": "Слоги на нотах второго голоса той же строки, совпадающие со слогами первого", "effect": "наложение текста (красные коллизии)", "status": "known", "do": "текст только у одного голоса строки"},
+      {"what": "Фортепиано как две отдельные партии", "effect": "две отдельные строки без фигурной скобки, неправильный звук", "status": "known", "do": "одна партия с двумя строками"},
+      {"what": "Расстояния default-x/default-y", "effect": "Sibelius частично использует их, часто лучше полагаться на его автоматическую раскладку", "status": "check"},
+      {"what": "Переход нот на другую строку (cross-staff)", "effect": "", "status": "check"},
+      {"what": "Тремоло-перечёркивания", "effect": "", "status": "check"},
+      {"what": "Вольты и репризы", "effect": "проигрываются, если ending/repeat записаны парно", "status": "check"},
+      {"what": "Знак C/¢", "effect": "отображается при symbol='common'/'cut'", "status": "known"},
+      {"what": "Тенор в скрипичном ключе с 8", "effect": "нужен clef-octave-change=-1, иначе звучит октавой выше", "status": "known"},
+      {"what": "Звук инструмента", "effect": "берётся из instrument-sound/midi-program", "status": "known", "do": "голоса - voice.*, фортепиано - keyboard.piano, program 1"}
+    ]},
+    {"id": "musescore", "ru": "MuseScore", "behaviour": [
+      {"what": "staff-details print-object='no'", "effect": "", "status": "check"},
+      {"what": "Разрывы систем и страниц", "effect": "сохраняются как разрывы", "status": "known"}
+    ]},
+    {"id": "dorico", "ru": "Dorico", "behaviour": [{"what": "Импорт MusicXML", "effect": "раскладку строит сам; разрывы - как фиксированные кадры по желанию", "status": "check"}]},
+    {"id": "finale", "ru": "Finale", "behaviour": [{"what": "Импорт MusicXML", "effect": "", "status": "check"}]}
+  ]
+}

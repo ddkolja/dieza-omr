@@ -1,0 +1,440 @@
+{
+  "folder": "/Users/nikolai/Coding/omr/Ноты (надо оцифровать)",
+  "files": [
+    {
+      "name": "Adiemus.pdf",
+      "bytes": 6172111,
+      "sha256": "32e8827496abb1a545f54409091bd008dbbf8f1763f791aba9c9faa7c04d255e",
+      "type": "pdf"
+    },
+    {
+      "name": "Allikas.pdf",
+      "bytes": 1705365,
+      "sha256": "6dc87d31a96e53a1fe2de2c2a79b5f2cbc4131bd0e7e99c6dd6c1804d0e9a139",
+      "type": "pdf"
+    },
+    {
+      "name": "Ave Maria - A.Bruckner.pdf",
+      "bytes": 149722,
+      "sha256": "65a1fd22a0b1e62523aa771e691c16f7f7f8fd49eddef1cf9964ea3001efb5af",
+      "type": "pdf"
+    },
+    {
+      "name": "Bogoroditse Devo - A.Pärt.pdf",
+      "bytes": 272449,
+      "sha256": "84cd63c356fa7927ad780d21c60a60134bbf471f48f1a8d3d24331b710d99965",
+      "type": "pdf"
+    },
+    {
+      "name": "Chi la gagliarda 2.pdf",
+      "bytes": 1219592,
+      "sha256": "9e75dcf3a5a6531c2853f78142d6d6b482c3be898100c52e0e0600463d61c0d6",
+      "type": "pdf"
+    },
+    {
+      "name": "Chi_la_gagliarda.pdf",
+      "bytes": 225279,
+      "sha256": "ea5ebc619ba97fa228f1a9d83265193d04b90482cca6a37ffbd8020901d381b5",
+      "type": "pdf"
+    },
+    {
+      "name": "Chi_la_gagliarda_Baldassare_Donato.pdf",
+      "bytes": 160345,
+      "sha256": "7f713dfafa19741a20d9297fd017f1fc38bf00ff17beb9e3ddda38ff9c18f72b",
+      "type": "pdf"
+    },
+    {
+      "name": "Chi_la_gagliarda_Donato_SATB.pdf",
+      "bytes": 713035,
+      "sha256": "c5c243163e957a80e38b3c380b299db342e6c6d5b2afd67ebf417dc096da3c5d",
+      "type": "pdf"
+    },
+    {
+      "name": "Didn-t-My-Lord-Deliver-Daniel-SATB-Piano-arr-Carl-Haywood.pdf",
+      "bytes": 2524878,
+      "sha256": "163b6ba4f7013bfc1dea17fadd593efb302b44b1dc61142b15dcf2865ead6896",
+      "type": "pdf"
+    },
+    {
+      "name": "Eesti_humn_satb_segakoor.pdf",
+      "bytes": 453502,
+      "sha256": "a4bebd08073c887baacd8ff30a0006b340199c8f92349e71f11df8269036859b",
+      "type": "pdf"
+    },
+    {
+      "name": "Elukoor.pdf",
+      "bytes": 6388572,
+      "sha256": "061deb353cb97c7538090f92c525853b8b9b819caf745c8ed9ea5538e86693ec",
+      "type": "pdf"
+    },
+    {
+      "name": "Hallelujah-Leonard-Cohen.pdf",
+      "bytes": 1749839,
+      "sha256": "a24a2f18362cc50b05f6a602ff60c7392dd13cf0c0bc9d01cfa0af14a885d7eb",
+      "type": "pdf"
+    },
+    {
+      "name": "Hvalite Gospoda_A.Arhangelsky.pdf",
+      "bytes": 543815,
+      "sha256": "c12ef1e55423f20d58b8d8d659cd5b97850851f8f117e9e0b341911b8af4ff0d",
+      "type": "pdf"
+    },
+    {
+      "name": "Hvalite imja Gospodne Aleksandrov.pdf",
+      "bytes": 568717,
+      "sha256": "42a7e5a55dc97dacb731a21d42ef114b7b2eee8f7e09dcd0ca1a225050bf3f3d",
+      "type": "pdf"
+    },
+    {
+      "name": "Hymn to Freedom EN.pdf",
+      "bytes": 359966,
+      "sha256": "f277981ba50f0b135751e3c7f4286a9061b75c1e5c021e6c57474ff8aa1d1a05",
+      "type": "pdf"
+    },
+    {
+      "name": "Hymne_a_la_nuit_Rameau.pdf",
+      "bytes": 280277,
+      "sha256": "495a3bc2dccdfa9add8a9b7ea1cc308b3a7beb63fd3e69576c103124cda6e1bc",
+      "type": "pdf"
+    },
+    {
+      "name": "Indodana.pdf",
+      "bytes": 2575065,
+      "sha256": "468e9bdbd8785f3f04abfc719c78e0a25b9bebfeed1e349dd2defe221d153d61",
+      "type": "pdf"
+    },
+    {
+      "name": "Indodana1.pdf",
+      "bytes": 19220953,
+      "sha256": "572851367db4027504891753851ee4d4ef04c5045c99262832f3ef796954d9b6",
+      "type": "pdf"
+    },
+    {
+      "name": "Indodana2.pdf",
+      "bytes": 6918991,
+      "sha256": "2ae139226c66689a1cd4036fbc19a254b68d125b18db622b86228ac8695255b4",
+      "type": "pdf"
+    },
+    {
+      "name": "Koit.pdf",
+      "bytes": 1673904,
+      "sha256": "d3c7f7e355127a087f3191ad1119068427e51d9fcf64fd91a4b75ee6686ac516",
+      "type": "pdf"
+    },
+    {
+      "name": "Laudate Dominum - U.Sisask.pdf",
+      "bytes": 7921704,
+      "sha256": "206c8cd67d2d7d96502f560d78088f528fe0fd5b63677939d7831b1cd076e883",
+      "type": "pdf"
+    },
+    {
+      "name": "Laulik (rahvaluule) - M.Saar.pdf",
+      "bytes": 1783944,
+      "sha256": "e8ae93c216d9668fa9fb22a6d199b62d244bd840c0f0ae47de47c1b9d7d1ea14",
+      "type": "pdf"
+    },
+    {
+      "name": "Laulik.pdf",
+      "bytes": 370341,
+      "sha256": "b0d9f6548c07d61c2ad318b37c63fd51df9cf209fcd1226c7009537112b86b86",
+      "type": "pdf"
+    },
+    {
+      "name": "Meelespea.pdf",
+      "bytes": 1121004,
+      "sha256": "590487a2e7124b24cb51bce14f6813d75ff3c7957492c8e358d8483e87964f87",
+      "type": "pdf"
+    },
+    {
+      "name": "Mu isamaa on minu arm.pdf",
+      "bytes": 608699,
+      "sha256": "d3dacb98e1c860e797779a5b37eb8c946203cbb0ba596f53776a7a9c07f73e62",
+      "type": "pdf"
+    },
+    {
+      "name": "Nightingale-Sang-in-Berkley-Square.pdf",
+      "bytes": 57252,
+      "sha256": "fb4c781087985650378564198cfaa35e68aca9762ed234a6b8c4e8cc28651183",
+      "type": "pdf"
+    },
+    {
+      "name": "O-Salutaris-Hostia_Erik_Esenvalds.pdf",
+      "bytes": 3459485,
+      "sha256": "a32350a8f8f5eb36936abe8a68afac215c871941a2c746bc738f033c859034c9",
+      "type": "pdf"
+    },
+    {
+      "name": "Oma Saar2.pdf",
+      "bytes": 1392844,
+      "sha256": "36bda36b3f23a234c49d298b381bcead8362b89e96d6f2a71a27b90f1ba7ddf3",
+      "type": "pdf"
+    },
+    {
+      "name": "Oma_saar.pdf",
+      "bytes": 546672,
+      "sha256": "77c2857accfb50ef024da218166c7c542dda88810c9843a33d0df420cbec1331",
+      "type": "pdf"
+    },
+    {
+      "name": "On_talv.pdf",
+      "bytes": 2222329,
+      "sha256": "668e86cd1f90f03f16bacfce88a5b684160868ab1e46105deb496c99fdc01b6a",
+      "type": "pdf"
+    },
+    {
+      "name": "Only_in_Sleep.pdf",
+      "bytes": 242468,
+      "sha256": "100fedeb4e3cad3425ddf56473a9948239cd0259b297d3110a119be62288ecb4",
+      "type": "pdf"
+    },
+    {
+      "name": "Sanctus - Sisask.pdf",
+      "bytes": 917416,
+      "sha256": "3191948ab8bd0713440ce66ce7703175c311ea525b648d1f48a75aa4491b027c",
+      "type": "pdf"
+    },
+    {
+      "name": "Ta lendab mesipuu poole.pdf",
+      "bytes": 629111,
+      "sha256": "8d93363476a3091f765f5b49b7b9f2555b3dddd2eb7e102a8313fc8dfe862997",
+      "type": "pdf"
+    },
+    {
+      "name": "Three sisters.pdf",
+      "bytes": 4834651,
+      "sha256": "e078dc5949609dcf5d17c3a38e1080db66aad90cbf03c8d3cdcf669ebf455f77",
+      "type": "pdf"
+    },
+    {
+      "name": "Tuljak.pdf",
+      "bytes": 1076446,
+      "sha256": "6e6af2f95b0f46fc7a0d95603cede3c6ea599b9b7c3013d854b82aac82f6663b",
+      "type": "pdf"
+    },
+    {
+      "name": "Vaid see on armastus.pdf",
+      "bytes": 1036167,
+      "sha256": "f94ad890604aa72586d05f1a751bf83ceb70691aca46ce622c00ba7306d20a36",
+      "type": "pdf"
+    },
+    {
+      "name": "You Raise me up.pdf",
+      "bytes": 4447451,
+      "sha256": "e80628aa6a0180099f08b31b510ab2e0fd611859b3fed40595a8540756b379ae",
+      "type": "pdf"
+    },
+    {
+      "name": "adiemus-karl-jenkins.pdf",
+      "bytes": 5518270,
+      "sha256": "36bc8c1dc32004d305c73d3a62719bb26c34bc7154d4fe4241d57b6a318f05ff",
+      "type": "pdf"
+    },
+    {
+      "name": "А. Висков - Херувимская песнь.omr",
+      "bytes": 789708,
+      "sha256": "39b65b15314842be363891016569f7d9558bbd65c0184890e2dd61dfa6dfc79e",
+      "type": "omr"
+    },
+    {
+      "name": "А. Висков - Херувимская песнь.pdf",
+      "bytes": 827939,
+      "sha256": "f47cf6378b42835558e059eb1b98a8c4bd318b18e3bfa6d421bc8ebb79837588",
+      "type": "pdf"
+    },
+    {
+      "name": "Богородице_Дево_О_Ходоско_4стр.pdf",
+      "bytes": 1998947,
+      "sha256": "38c681714f358d0f07f4584ded953b9d4e60505d20e2ce5c931782e17c5b5a77",
+      "type": "pdf"
+    },
+    {
+      "name": "Бортнянский_концерт_32_скажи_ми_Господи.pdf",
+      "bytes": 582093,
+      "sha256": "68f29643959cb5f0dcd87e22fb19d8daf3b016305d5368a5d95f874b01ecf09d",
+      "type": "pdf"
+    },
+    {
+      "name": "В молитвах неусыпающую - С.Рахманинов.pdf",
+      "bytes": 712173,
+      "sha256": "9cff7daddf65f31bcb7366f178f500c8cc25be588f4e57e83c98db9948ffcb27",
+      "type": "pdf"
+    },
+    {
+      "name": "В.Мартынов_Заповеди блаженства.pdf",
+      "bytes": 505207,
+      "sha256": "677346d382fc46a2416c30f0f99563c7ef0f6c947e457f02ca35362c10ea0ea1",
+      "type": "pdf"
+    },
+    {
+      "name": "В.Мартынов_Заповеди блаженства_без_солистов.pdf",
+      "bytes": 164727,
+      "sha256": "82a375f7d0a23802376cb7d05d29abd38058ea63336845665123ce0f36ed10ad",
+      "type": "pdf"
+    },
+    {
+      "name": "В.Файнер_Тебе поем.pdf",
+      "bytes": 115353,
+      "sha256": "ff36e6271353975c74796056ef827afa4825bccd3afb95a36f50dc7a6c0d7b6d",
+      "type": "pdf"
+    },
+    {
+      "name": "В_молитвах_неусыпающую_С_Рахманинов.pdf",
+      "bytes": 712173,
+      "sha256": "9cff7daddf65f31bcb7366f178f500c8cc25be588f4e57e83c98db9948ffcb27",
+      "type": "pdf"
+    },
+    {
+      "name": "Величит душа моя - В. Калинников.pdf",
+      "bytes": 3933427,
+      "sha256": "b24174ea57312984dcff16d8f31a92c884a1e6290b0c2036726a36f73a809516",
+      "type": "pdf"
+    },
+    {
+      "name": "Взошла звезда ясная - А.Висков.pdf",
+      "bytes": 102689,
+      "sha256": "3419e5b3c1813616bf462f86ee2298e91e629800060c44fe8fc80419d89144a7",
+      "type": "pdf"
+    },
+    {
+      "name": "Всего-то навсего - мон.Иулиания (И.Денисова).pdf",
+      "bytes": 185781,
+      "sha256": "4f3c94565ec08cdb936afd2329703e771c34b8d40000c4a93e50dff14e7faa6e",
+      "type": "pdf"
+    },
+    {
+      "name": "Г. Свиридов - Ясные поля.pdf",
+      "bytes": 172808,
+      "sha256": "659ed111c35a04f6ed9b4fa46845a1cfd79b7220289ee6329f5a6bc3819b70e6",
+      "type": "pdf"
+    },
+    {
+      "name": "Да воскреснет Бог - Бортнянский.pdf",
+      "bytes": 7715046,
+      "sha256": "1bdab849ab3aac0d2cf7a405cf39ad630f24a1c438186a4eabe93a1bcc0120ff",
+      "type": "pdf"
+    },
+    {
+      "name": "Достойно есть - Динева.pdf",
+      "bytes": 404431,
+      "sha256": "8731e2f851bfe8f6a8b4ab52a472edefc008f27201eb7f946384adbd4c76d82b",
+      "type": "pdf"
+    },
+    {
+      "name": "Ищите Бога - А.Зубрич.pdf",
+      "bytes": 104679,
+      "sha256": "5a5d7868b2f44c7d216b36d53ea6c4e0db480669ac7717b66fdd281d3df1d01d",
+      "type": "pdf"
+    },
+    {
+      "name": "Калистратов_Воззвала_Душа.pdf",
+      "bytes": 259352,
+      "sha256": "e23631708fa84ea97177350ef4ca1ad702e20b5036772af3bd6b24e15086bdd6",
+      "type": "pdf"
+    },
+    {
+      "name": "Литургия св. Иоанна Златоуста №5 К. Шведов.pdf",
+      "bytes": 114166,
+      "sha256": "e81330ca0da34e0ae5509c941be9d9bee767b53d096b7dc94160ce043153997b",
+      "type": "pdf"
+    },
+    {
+      "name": "Мiсяць-на-небi2.pdf",
+      "bytes": 622984,
+      "sha256": "7c56ebe2cde25ea79e1ed934305086aa828de3e56dc29ef3ca8b0dd4faf06ef5",
+      "type": "pdf"
+    },
+    {
+      "name": "Молитву пролию_старинного напева.pdf",
+      "bytes": 881457,
+      "sha256": "412ec81c2e45f15d064042c11f6e1ba8608b7e19d4ae19e3491caa7097f0a501",
+      "type": "pdf"
+    },
+    {
+      "name": "Ничто в полюшке.pdf",
+      "bytes": 1460449,
+      "sha256": "bca83e42b630b69fd687af4026a337b1b54144d47709f5dec7e705ece3d755df",
+      "type": "pdf"
+    },
+    {
+      "name": "Ныне отпущаеши - В.Калинников.pdf",
+      "bytes": 1442618,
+      "sha256": "9d3040c426988d6e844c98d89f0979bf70b05edce10c73fdababfa9e197361f6",
+      "type": "pdf"
+    },
+    {
+      "name": "Ныне отпущаеши - П.Чесноков.pdf",
+      "bytes": 110091,
+      "sha256": "1d007014582dd3a8abbf291e18d0fc4b535b4218f41bcb3f0755324a0089b8ec",
+      "type": "pdf"
+    },
+    {
+      "name": "Отче Наш А_Егоров.pdf",
+      "bytes": 676169,
+      "sha256": "05b095981945931264c36b386760746a1c9486c1039b2126d3c5ab0a68ad9c67",
+      "type": "pdf"
+    },
+    {
+      "name": "Светит_светел_месяц.pdf",
+      "bytes": 462454,
+      "sha256": "4c1b3cf371c9e288d8bd0eb9c5ae24b95e7b5df25c3cc20b4c79a32095ba4e43",
+      "type": "pdf"
+    },
+    {
+      "name": "Со всякою скорбию Денисова.pdf",
+      "bytes": 1259725,
+      "sha256": "576ca386b64dd4038305424266b6e554495ead4b17e79e5cf2a9790cded7dfc7",
+      "type": "pdf"
+    },
+    {
+      "name": "Там_каля_млына.pdf",
+      "bytes": 1595513,
+      "sha256": "00b2a655639a83903f47d542cdee6698e5f1d8d73291b00c1e6bc84f42ffd0ff",
+      "type": "pdf"
+    },
+    {
+      "name": "Тропарь_Рождеству_Дегтярев.pdf",
+      "bytes": 1016269,
+      "sha256": "95475fe202288707c28668fb5685fd0627fa8d9c9ae7a7d0a491233c04617c01",
+      "type": "pdf"
+    },
+    {
+      "name": "Французская колядка - мон.Иулиания (И.Денисова).pdf",
+      "bytes": 83912,
+      "sha256": "b51bdc126f2a0aedcc484b06724f5be8537a05541f3a4487238247cb83e8b6a5",
+      "type": "pdf"
+    },
+    {
+      "name": "Хвалите Господа с небес - А.Архангельский.pdf",
+      "bytes": 1621810,
+      "sha256": "daf8b8dd973cdd54c9f670146c1eb4355ea204bc70c5b1da30b244b39dffef0c",
+      "type": "pdf"
+    },
+    {
+      "name": "Хвалите имя Господне  Aleksandrov.pdf",
+      "bytes": 568717,
+      "sha256": "42a7e5a55dc97dacb731a21d42ef114b7b2eee8f7e09dcd0ca1a225050bf3f3d",
+      "type": "pdf"
+    },
+    {
+      "name": "Херувимская песнь - А. Висков.pdf",
+      "bytes": 827939,
+      "sha256": "f47cf6378b42835558e059eb1b98a8c4bd318b18e3bfa6d421bc8ebb79837588",
+      "type": "pdf"
+    }
+  ],
+  "identical_groups": [
+    [
+      "Hvalite imja Gospodne Aleksandrov.pdf",
+      "Хвалите имя Господне  Aleksandrov.pdf"
+    ],
+    [
+      "А. Висков - Херувимская песнь.pdf",
+      "Херувимская песнь - А. Висков.pdf"
+    ],
+    [
+      "В молитвах неусыпающую - С.Рахманинов.pdf",
+      "В_молитвах_неусыпающую_С_Рахманинов.pdf"
+    ]
+  ],
+  "recognition_scope": "Only Ave Maria - A.Bruckner.pdf, page 1"
+}

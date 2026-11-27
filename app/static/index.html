@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><title>Dieza OMR</title>
+<link rel="stylesheet" href="/static/fonts.css"><link rel="stylesheet" href="/static/ui.css?v=1791700300"><script defer src="/static/score.js?v=1791700300"></script><script defer src="/static/ui.js?v=1791700310"></script></head>
+<body>
+<header class="bar">
+  <a class="logo" href="https://dieza.net/" aria-label="DIEZA.NET — на главный сайт"><span class="logo-icon">♯</span><span class="logo-name">DIEZA<span>.NET</span></span></a>
+  <a class="section-mark" href="/" aria-label="Распознавание нот — главная раздела">Распознавание<b>нот</b></a>
+  <nav class="nav" aria-label="Разделы">
+    <a href="#/" data-route="work">Распознать</a>
+    <a href="#/files" data-route="files">Мои файлы <span id="files-count" class="count"></span></a>
+    <a href="#/saved" data-route="saved">Сохранённые <span id="saved-count" class="count"></span></a>
+  </nav>
+  <button id="new-project" class="add-btn" title="Загрузить новые ноты">＋ <span>Новые ноты</span></button>
+  <div class="settings" id="settings" hidden>
+    <span id="project-name" class="current-file"></span>
+    <div class="field"><span>Страницы</span><button id="pages-btn" class="select-btn">Все</button>
+      <div id="pages-menu" class="menu pages-menu" hidden><div class="pages-actions"><button id="pages-all" class="link">Все</button><button id="pages-none" class="link">Снять</button></div><div id="pages-grid" class="pages-grid"></div></div></div>
+    <label class="field"><span>Партии</span><select id="layout"><option value="original">Как в оригинале</option><option value="two">Две линии: С+А, Т+Б</option><option value="each">Каждый голос отдельно</option></select></label>
+    <label class="field"><span>Размер</span><select id="time"><option value="">Как распозналось</option><option>2/4</option><option>3/4</option><option>4/4</option><option>2/2</option><option>6/8</option><option>3/8</option><option>9/8</option><option>12/8</option><option>5/4</option><option>6/4</option></select></label>
+    <label class="field"><span>Тональность</span><select id="key"><option value="">Как распозналось</option>
+<optgroup label="Мажор"><option value="0">До мажор</option><option value="1">Соль мажор (1♯)</option><option value="2">Ре мажор (2♯)</option><option value="3">Ля мажор (3♯)</option><option value="4">Ми мажор (4♯)</option><option value="5">Си мажор (5♯)</option><option value="6">Фа♯ мажор (6♯)</option><option value="-1">Фа мажор (1♭)</option><option value="-2">Си♭ мажор (2♭)</option><option value="-3">Ми♭ мажор (3♭)</option><option value="-4">Ля♭ мажор (4♭)</option><option value="-5">Ре♭ мажор (5♭)</option><option value="-6">Соль♭ мажор (6♭)</option><option value="-7">До♭ мажор (7♭)</option></optgroup>
+<optgroup label="Минор"><option value="0">Ля минор</option><option value="1">Ми минор (1♯)</option><option value="2">Си минор (2♯)</option><option value="3">Фа♯ минор (3♯)</option><option value="4">До♯ минор (4♯)</option><option value="5">Соль♯ минор (5♯)</option><option value="6">Ре♯ минор (6♯)</option><option value="-1">Ре минор (1♭)</option><option value="-2">Соль минор (2♭)</option><option value="-3">До минор (3♭)</option><option value="-4">Фа минор (4♭)</option><option value="-5">Си♭ минор (5♭)</option><option value="-6">Ми♭ минор (6♭)</option></optgroup></select></label>
+    <label class="field"><span>Композитор</span><input id="passport-composer" class="passport-in" placeholder="как на скане"></label>
+    <label class="field"><span>Автор слов</span><input id="passport-lyricist" class="passport-in" placeholder="как на скане"></label>
+    <label class="field"><span>Темп</span><input id="passport-tempo" class="passport-in" placeholder="Adagio ♩=63"></label>
+    <label class="field"><span>Язык текста</span><select id="language"><option value="auto">Авто</option><optgroup label="Кириллица"><option value="rus">Русский</option><option value="chu">Церковнославянский</option><option value="ukr">Украинский</option><option value="bul">Болгарский</option></optgroup><optgroup label="Латиница"><option value="lat">Латынь</option><option value="eng">Английский</option><option value="deu">Немецкий</option><option value="fra">Французский</option><option value="ita">Итальянский</option><option value="spa">Испанский</option><option value="por">Португальский</option><option value="nld">Нидерландский</option><option value="pol">Польский</option><option value="ces">Чешский</option><option value="slk">Словацкий</option><option value="slv">Словенский</option><option value="hrv">Хорватский</option><option value="hun">Венгерский</option><option value="ron">Румынский</option><option value="fin">Финский</option><option value="est">Эстонский</option><option value="lav">Латышский</option><option value="lit">Литовский</option><option value="swe">Шведский</option><option value="nor">Норвежский</option><option value="dan">Датский</option></optgroup><optgroup label="Другие"><option value="ell">Греческий</option></optgroup></select></label>
+    <label class="field"><span>Модель</span><select id="engine" title="Какой движок распознаёт ноты"><option value="go">Dieza Go (основной)</option></select></label>
+    <button id="start" class="primary">Распознать</button>
+    <button id="stop" class="secondary" hidden title="Остановить распознавание">Стоп</button>
+    <div class="download">
+      <button id="download-btn" class="secondary" disabled>Скачать ▾</button>
+      <div id="download-menu" class="menu right" hidden></div>
+    </div>
+  </div>
+</header>
+<div class="progress" id="progress" hidden><div id="progress-fill"></div></div>
+
+<main id="empty" class="empty">
+  <label id="drop" class="drop" tabindex="0">
+    <input id="file" type="file" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.webp,.bmp,.gif" multiple hidden>
+    <span class="drop-icon">♪</span>
+    <strong>Перетащите ноты</strong>
+    <span>PDF или фото страниц · можно несколько файлов</span>
+    <span class="primary fake">Выбрать файлы</span>
+    <small class="train-note"><a href="/billing/portal">Управление подпиской</a> · Загруженные ноты и ваши исправления помогают обучать движок Dieza.</small>
+  </label>
+</main>
+
+<main id="work" class="work" hidden>
+  <div class="tools">
+    <div class="tool-group">
+      <button id="page-prev" class="icon" aria-label="Предыдущая страница">‹</button><span id="page-label" class="label">—</span><button id="page-next" class="icon" aria-label="Следующая страница">›</button>
+    </div>
+    <div class="tool-group result-actions">
+      <span id="result-badge" class="badge" hidden></span>
+      <button id="save-edits" class="save-btn" hidden title="Сохранить правки новой версией (⌘S)">Сохранить правки</button>
+      <button id="save-result" class="save-btn" hidden>Сохранить</button>
+      <div class="more">
+        <button id="more-btn" class="icon" aria-label="Ещё" title="Ещё">⋯</button>
+        <div id="more-menu" class="menu" hidden>
+          <button id="discard-result" class="menu-item">Удалить результат</button>
+          <button id="delete-saved" class="menu-item">Удалить сохранённый</button>
+          <button id="delete-file" class="menu-item danger">Удалить файл</button>
+        </div>
+      </div>
+    </div>
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+    <div class="tool-group">
+      <button id="zoom-out" class="icon" aria-label="Уменьшить">−</button>
+      <button id="zoom-fit" class="text-btn">Целиком</button>
+      <button id="zoom-width" class="text-btn">По ширине</button>
+      <span id="zoom-level" class="label">Целиком</span>
+      <button id="zoom-in" class="icon" aria-label="Увеличить">+</button>
+      <span class="sep"></span>
+      <label class="toggle"><input id="show-original" type="checkbox"><span>Оригинал</span></label>
+      <button id="fullscreen" class="icon" aria-label="Во весь экран" title="Во весь экран">⛶</button>
+    </div>
+  </div>
+  <div id="edit-status" class="edit-status" hidden></div>
+  <div id="stage" class="stage">
+    <section id="pane-original" class="pane" hidden><div class="pane-scroll" id="original-scroll"><div class="paper"><img id="original-img" alt="Оригинал"></div></div></section>
+    <section id="pane-result" class="pane"><div class="pane-scroll" id="result-scroll"><div class="paper" id="result-paper"></div></div>
+      <div id="placeholder" class="placeholder"></div>
+    </section>
+  </div>
+  <div id="player" class="player" hidden>
+    <button id="pl-start" class="pl-btn" title="В начало">⏮</button>
+    <button id="pl-play" class="pl-play" title="Играть (пробел)">▶</button>
+    <span id="pl-time" class="pl-time">0:00 / 0:00</span>
+    <input id="pl-pos" class="pl-pos" type="range" min="0" max="1" value="0" aria-label="Позиция">
+    <span id="pl-measure" class="pl-measure"></span>
+    <div class="pl-group" title="Темп">
+      <button id="pl-slower" class="pl-btn small">−</button><span id="pl-tempo" class="pl-tempo">100%</span><button id="pl-faster" class="pl-btn small">+</button>
+    </div>
+    <select id="pl-sound" class="pl-sound" aria-label="Звук"><option value="choir_aahs">Хор</option><option value="acoustic_grand_piano">Фортепиано</option></select>
+    <label class="pl-metro" title="Метроном"><input id="pl-metro" type="checkbox"><span>♩ Метроном</span></label>
+    <div class="pl-mix-wrap">
+      <button id="pl-mixer" class="pl-btn" title="Микшер партий">Партии</button>
+      <div id="pl-mixer-pop" class="menu right up pl-mixer" hidden><div class="mix-head">Громкость партий · M — выключить · S — только эта</div><div id="pl-mixer-list"></div></div>
+    </div>
+    <button id="pl-help" class="pl-btn" title="Клавиши редактора">⌨</button>
+  </div>
+  <div id="keys-help" class="keys-help" hidden>
+    <strong>Правка нот (как в Sibelius)</strong>
+    <div><kbd>клик</kbd> выбрать ноту · <kbd>←</kbd><kbd>→</kbd> соседняя нота · <kbd>Esc</kbd> снять выбор</div>
+    <div><kbd>↑</kbd><kbd>↓</kbd> на ступень · <kbd>⌘↑</kbd><kbd>⌘↓</kbd> на октаву · <kbd>A</kbd>…<kbd>G</kbd> нота по имени</div>
+    <div><kbd>+</kbd> диез · <kbd>-</kbd> бемоль · <kbd>=</kbd> бекар</div>
+    <div>длительность: <kbd>3</kbd> 1/16 · <kbd>4</kbd> восьмая · <kbd>5</kbd> четверть · <kbd>6</kbd> половинная · <kbd>7</kbd> целая · <kbd>.</kbd> точка</div>
+    <div><kbd>Delete</kbd> / <kbd>0</kbd> пауза · <kbd>Enter</kbd> лига (залигованная нота) · <kbd>⌥2</kbd>…<kbd>⌥8</kbd> добавить интервал вверх</div>
+    <div><kbd>⌘L</kbd> текст: <kbd>-</kbd> слог дальше, <kbd>пробел</kbd> следующее слово, <kbd>Enter</kbd> готово</div>
+    <div><kbd>⌘Z</kbd> отменить · <kbd>⇧⌘Z</kbd> вернуть · <kbd>⌘S</kbd> сохранить правки · <kbd>пробел</kbd> играть с выбранной ноты</div>
+  </div>
+  <div id="note-pop" class="note-pop" hidden>
+    <strong id="note-title"></strong>
+    <div class="note-fields">
+      <select id="pitch-step" aria-label="Нота"><option value="C">до</option><option value="D">ре</option><option value="E">ми</option><option value="F">фа</option><option value="G">соль</option><option value="A">ля</option><option value="B">си</option></select>
+      <select id="pitch-alter" aria-label="Знак"><option value="0">♮</option><option value="1">♯</option><option value="-1">♭</option><option value="2">𝄪</option><option value="-2">𝄫</option></select>
+      <select id="pitch-octave" aria-label="Октава"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select>
+      <button id="note-save" class="primary small">Сохранить</button>
+      <button id="note-close" class="icon" aria-label="Закрыть">✕</button>
+    </div>
+  </div>
+</main>
+<main id="page-files" class="page" hidden>
+  <div class="page-head"><h1>Мои файлы</h1><span class="muted">Загруженные ноты. Удаляются только вами.</span></div>
+  <div id="files-grid" class="cards"></div>
+</main>
+<main id="page-saved" class="page" hidden>
+  <div class="page-head"><h1>Сохранённые</h1><span class="muted">Результаты, которые вы сохранили.</span></div>
+  <div id="saved-grid" class="cards"></div>
+</main>
+<div id="toast" class="toast" role="alert" hidden></div>
+</body></html>

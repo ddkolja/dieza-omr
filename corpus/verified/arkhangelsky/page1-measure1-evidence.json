@@ -1,0 +1,410 @@
+{
+  "page": 1,
+  "title_ocr": "Хвалите Господа с небес",
+  "composer_ocr": "А. Архангельский ор. 32",
+  "staves": [
+    {
+      "lines": [
+        322,
+        335,
+        349,
+        362,
+        376
+      ],
+      "bbox": [
+        159,
+        318,
+        1349,
+        380
+      ],
+      "spacing": 13.5,
+      "confidence": 1.0,
+      "id": "p1-staff-1",
+      "page": 1
+    },
+    {
+      "lines": [
+        549,
+        562,
+        576,
+        589,
+        603
+      ],
+      "bbox": [
+        159,
+        545,
+        1350,
+        607
+      ],
+      "spacing": 13.5,
+      "confidence": 1.0,
+      "id": "p1-staff-2",
+      "page": 1
+    }
+  ],
+  "systems": [
+    {
+      "page": 1,
+      "staff_ids": [
+        "p1-staff-1",
+        "p1-staff-2"
+      ],
+      "bbox": [
+        159,
+        318,
+        1350,
+        607
+      ],
+      "left_barline_bbox": [
+        144,
+        317,
+        153,
+        613
+      ],
+      "confidence": 1.0,
+      "id": "p1-system-1"
+    }
+  ],
+  "heads": [
+    {
+      "id": "p1-filled-candidate-19",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-1",
+      "measure_number": 1,
+      "bbox": [
+        417.0,
+        369.0,
+        435.0,
+        383.0
+      ],
+      "center": [
+        426.0,
+        376.0
+      ],
+      "head_kind": "filled",
+      "written_step": "E",
+      "written_alter": 0,
+      "written_octave": 4,
+      "position_error": 0.0,
+      "confidence": 1.0,
+      "stem_direction": "down",
+      "stem_up_strength": 0.0,
+      "stem_down_strength": 0.83,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": true,
+      "beam_segment": [
+        417,
+        412,
+        456,
+        403
+      ]
+    },
+    {
+      "id": "p1-filled-candidate-13",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-1",
+      "measure_number": 1,
+      "bbox": [
+        418.0,
+        348.0,
+        435.0,
+        364.0
+      ],
+      "center": [
+        426.5,
+        356.0
+      ],
+      "head_kind": "filled",
+      "written_step": "A",
+      "written_alter": 0,
+      "written_octave": 4,
+      "position_error": 0.037,
+      "confidence": 0.963,
+      "stem_direction": "up",
+      "stem_up_strength": 0.8,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null
+    },
+    {
+      "id": "p1-filled-candidate-16",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-1",
+      "measure_number": 1,
+      "bbox": [
+        455.0,
+        362.0,
+        472.0,
+        377.0
+      ],
+      "center": [
+        463.5,
+        369.5
+      ],
+      "head_kind": "filled",
+      "written_step": "F",
+      "written_alter": 1,
+      "written_octave": 4,
+      "position_error": 0.037,
+      "confidence": 0.963,
+      "stem_direction": "down",
+      "stem_up_strength": 0.0,
+      "stem_down_strength": 0.83,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": true,
+      "beam_segment": [
+        423,
+        413,
+        456,
+        405
+      ]
+    },
+    {
+      "id": "p1-filled-candidate-9",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-1",
+      "measure_number": 1,
+      "bbox": [
+        491.0,
+        355.0,
+        509.0,
+        370.0
+      ],
+      "center": [
+        500.0,
+        362.5
+      ],
+      "head_kind": "filled",
+      "written_step": "G",
+      "written_alter": 0,
+      "written_octave": 4,
+      "position_error": 0.0,
+      "confidence": 1.0,
+      "stem_direction": "down",
+      "stem_up_strength": 0.0,
+      "stem_down_strength": 0.859,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null
+    },
+    {
+      "id": "p1-filled-candidate-8",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-1",
+      "measure_number": 1,
+      "bbox": [
+        492.0,
+        342.0,
+        509.0,
+        355.0
+      ],
+      "center": [
+        500.5,
+        348.5
+      ],
+      "head_kind": "filled",
+      "written_step": "B",
+      "written_alter": 0,
+      "written_octave": 4,
+      "position_error": 0.074,
+      "confidence": 0.926,
+      "stem_direction": "up",
+      "stem_up_strength": 0.83,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null
+    },
+    {
+      "id": "p1-filled-candidate-24",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-2",
+      "measure_number": 1,
+      "bbox": [
+        418.0,
+        529.0,
+        435.0,
+        543.0
+      ],
+      "center": [
+        426.5,
+        536.0
+      ],
+      "head_kind": "filled",
+      "written_step": "C",
+      "written_alter": 0,
+      "written_octave": 4,
+      "position_error": 0.074,
+      "confidence": 0.926,
+      "stem_direction": "up",
+      "stem_up_strength": 0.741,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null
+    },
+    {
+      "id": "p1-filled-candidate-22",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-2",
+      "measure_number": 1,
+      "bbox": [
+        492.0,
+        522.0,
+        509.0,
+        537.0
+      ],
+      "center": [
+        500.5,
+        529.5
+      ],
+      "head_kind": "filled",
+      "written_step": "D",
+      "written_alter": 0,
+      "written_octave": 4,
+      "position_error": 0.111,
+      "confidence": 0.889,
+      "stem_direction": "up",
+      "stem_up_strength": 0.859,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null
+    },
+    {
+      "id": "p1-hollow-candidate-1",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-1",
+      "measure_number": 1,
+      "bbox": [
+        320.9,
+        374.4,
+        337.1,
+        390.6
+      ],
+      "center": [
+        329.0,
+        382.5
+      ],
+      "head_kind": "hollow",
+      "written_step": "D",
+      "written_alter": 0,
+      "written_octave": 4,
+      "position_error": 0.037,
+      "confidence": 0.963,
+      "stem_direction": "down",
+      "stem_up_strength": 0.0,
+      "stem_down_strength": 0.8,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null
+    },
+    {
+      "id": "p1-hollow-candidate-9",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-1",
+      "measure_number": 1,
+      "bbox": [
+        318.0,
+        354.9,
+        334.20000000000005,
+        371.1
+      ],
+      "center": [
+        326.1,
+        363.0
+      ],
+      "head_kind": "hollow",
+      "written_step": "G",
+      "written_alter": 0,
+      "written_octave": 4,
+      "position_error": 0.074,
+      "confidence": 0.926,
+      "stem_direction": "up",
+      "stem_up_strength": 0.889,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null
+    },
+    {
+      "id": "p1-hollow-candidate-14",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-2",
+      "measure_number": 1,
+      "bbox": [
+        323.4,
+        548.4,
+        339.6,
+        564.6
+      ],
+      "center": [
+        331.5,
+        556.5
+      ],
+      "head_kind": "hollow",
+      "written_step": "G",
+      "written_alter": 0,
+      "written_octave": 3,
+      "position_error": 0.111,
+      "confidence": 0.889,
+      "stem_direction": "up",
+      "stem_up_strength": 0.75,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null
+    },
+    {
+      "id": "p1-hollow-candidate-16",
+      "page": 1,
+      "system_id": "p1-system-1",
+      "staff_id": "p1-staff-2",
+      "measure_number": 1,
+      "bbox": [
+        320.9,
+        534.9,
+        337.1,
+        551.1
+      ],
+      "center": [
+        329.0,
+        543.0
+      ],
+      "head_kind": "hollow",
+      "written_step": "B",
+      "written_alter": 0,
+      "written_octave": 3,
+      "position_error": 0.111,
+      "confidence": 0.889,
+      "stem_direction": "up",
+      "stem_up_strength": 0.889,
+      "stem_down_strength": 0.0,
+      "augmentation_dot": false,
+      "dot_bbox": null,
+      "beam": false,
+      "beam_segment": null
+    }
+  ]
+}

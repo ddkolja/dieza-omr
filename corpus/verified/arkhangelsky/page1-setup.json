@@ -1,0 +1,12 @@
+{
+  "source_pdf": "Ноты (надо оцифровать)/Хвалите Господа с небес - А.Архангельский.pdf",
+  "page": 1,
+  "dpi": 180,
+  "status": "manually verified initial clefs, one-sharp key and common time on first page",
+  "staff_clefs_by_system_position": ["treble", "bass"],
+  "fifths": 1,
+  "beats": 4,
+  "beat_type": 4,
+  "title": "Хвалите Господа с небес",
+  "composer": "А. Архангельский ор. 32"
+}
