@@ -4,7 +4,7 @@ Dieza OMR преобразует PDF и фотографии нот в MusicXML/
 
 ## Требования
 
-Go с CGO, PostgreSQL, ONNX Runtime, Poppler (`pdfinfo`, `pdftoppm`) и Verovio. Для полного локального `make check` нужна отдельная тестовая БД. Часть OCR-функций вызывает Tesseract; дополнительные языковые модели не входят в репозиторий.
+Основной модуль объявляет **Go 1.23 как минимальную версию** в `go/go.mod`; установленный и проверенный здесь компилятор — **Go 1.27.4** (27.11.2026, [официальный выпуск](https://go.dev/dl/)). Отдельный модуль `go/cmd/train-spike` требует Go 1.27.4. Также нужны CGO, PostgreSQL, ONNX Runtime, Poppler (`pdfinfo`, `pdftoppm`) и Verovio. Для полного локального `make check` нужна отдельная тестовая БД. Часть OCR-функций вызывает Tesseract; дополнительные языковые модели не входят в репозиторий.
 
 ## Быстрый старт
 
@@ -49,5 +49,6 @@ OMR_TEST_DATABASE_URL='postgres:///dieza_omr_test?host=/tmp&port=5433' make chec
 | [Обучение](docs/go-training.md), [словари](docs/lexicons.md) | Состояние исследований и языковых ресурсов |
 | [Выпуск](docs/release-readiness.md), [журнал качества](docs/quality-log.md) | Эксплуатация и измеренные результаты |
 | [Правила агента](agent.md) | Короткие правила работы с репозиторием |
+| [Go](go/AGENTS.md), [PostgreSQL](migrations/AGENTS.md) | Правила по коду и схеме БД |
 
 Документы о production содержат дату последней проверки. Наличие записи о прежней выкладке не подтверждает состояние сервера сегодня.
