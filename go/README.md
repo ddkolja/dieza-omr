@@ -7,18 +7,27 @@
 ```
 go/
 ├── cmd/
-│   ├── api/         # HTTP API сервер
-│   └── worker/      # Обработчик задач распознавания
+│   ├── api/          # HTTP API сервер
+│   ├── worker/       # Обработчик задач распознавания
+│   ├── evaluate/     # Сравнение MusicXML
+│   ├── train/        # Проверка данных обучения (не обучение)
+│   ├── omr-*/        # Диагностика и эксперименты
+│   └── dieza-*/      # Импорт/дамп данных Dieza
 ├── internal/
-│   ├── api/         # HTTP handlers, роутинг, аутентификация
-│   ├── db/          # PostgreSQL подключение и запросы
-│   ├── config/      # Конфигурация из переменных окружения
-│   ├── engine/      # Движок распознавания (TODO)
-│   └── storage/     # Хранилище файлов (TODO)
+│   ├── api/          # HTTP handlers, роутинг, аутентификация
+│   ├── db/           # PostgreSQL подключение и запросы
+│   ├── config/       # Конфигурация из переменных окружения
+│   ├── engine/       # Движок распознавания
+│   ├── omr/          # OMR-примитивы
+│   ├── ml/           # Данные, аугментация, синтез для обучения
+│   ├── dieza/        # SSO dieza.net
+│   ├── worker/       # Логика воркера
+│   ├── probe/        # Диагностические пробы
+│   └── evaluate/
 └── go.mod
 
 migrations/
-└── 001_initial.sql  # Начальная схема PostgreSQL
+└── 001_initial.sql   # Начальная схема PostgreSQL
 ```
 
 ## Быстрый старт
@@ -66,7 +75,7 @@ curl http://localhost:8142/health
 
 ## Архитектура
 
-См. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+См. [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md)
 
 ### Сервисы и единый вход
 
