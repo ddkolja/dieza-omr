@@ -906,7 +906,7 @@
    </barline>
   </measure>
   <!--============== Part: P1, Measure: 10 ==============-->
-  <measure number="10" width="401">
+  <measure number="10" width="408">
    <print new-system="yes">
     <system-layout>
      <system-margins>
@@ -953,7 +953,7 @@
    <forward>
     <duration>182</duration>
    </forward>
-   <note color="#000000" default-x="166" default-y="-10">
+   <note color="#000000" default-x="168" default-y="-10">
     <pitch>
      <step>D</step>
      <octave>4</octave>
@@ -969,7 +969,7 @@
      <text>ся</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="205" default-y="-10">
+   <note color="#000000" default-x="209" default-y="-10">
     <pitch>
      <step>D</step>
      <octave>4</octave>
@@ -985,7 +985,7 @@
      <text>ей</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="244">
+   <note color="#000000" default-x="250">
     <pitch>
      <step>F</step>
      <alter>1</alter>
@@ -1002,7 +1002,7 @@
      <text>все,</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="298" default-y="-5">
+   <note color="#000000" default-x="305" default-y="-5">
     <pitch>
      <step>E</step>
      <octave>4</octave>
@@ -1018,7 +1018,7 @@
      <text>что</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="345" default-y="-5">
+   <note color="#000000" default-x="352" default-y="-5">
     <pitch>
      <step>E</step>
      <octave>4</octave>
@@ -1036,7 +1036,7 @@
    </note>
   </measure>
   <!--============== Part: P1, Measure: 11 ==============-->
-  <measure number="11" width="314">
+  <measure number="11" width="299">
    <note color="#000000" default-x="15" default-y="10">
     <pitch>
      <step>A</step>
@@ -1053,7 +1053,7 @@
      <text>ты</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="68" default-y="-5">
+   <note color="#000000" default-x="71" default-y="-5">
     <pitch>
      <step>E</step>
      <octave>4</octave>
@@ -1069,7 +1069,7 @@
      <text>не</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="107" default-y="-5">
+   <note color="#000000" default-x="111" default-y="-5">
     <pitch>
      <step>E</step>
      <octave>4</octave>
@@ -1085,7 +1085,7 @@
      <text>да</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="146" default-y="5">
+   <note color="#000000" default-x="152" default-y="5">
     <pitch>
      <step>G</step>
      <octave>4</octave>
@@ -1101,7 +1101,7 @@
      <text>ле</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="224">
+   <note color="#000000" default-x="208">
     <pitch>
      <step>F</step>
      <alter>1</alter>
@@ -1118,7 +1118,7 @@
      <text>кой,</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="275" default-y="10">
+   <note color="#000000" default-x="259" default-y="10">
     <pitch>
      <step>A</step>
      <octave>4</octave>
@@ -1136,7 +1136,7 @@
    </note>
   </measure>
   <!--============== Part: P1, Measure: 12 ==============-->
-  <measure number="12" width="297">
+  <measure number="12" width="304">
    <note color="#000000" default-x="15" default-y="-45">
     <pitch>
      <step>D</step>
@@ -1153,7 +1153,7 @@
      <text>кра</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="69" default-y="-50">
+   <note color="#000000" default-x="71" default-y="-50">
     <pitch>
      <step>C</step>
      <alter>1</alter>
@@ -1170,7 +1170,7 @@
      <text>е,</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="107" default-y="-55">
+   <note color="#000000" default-x="111" default-y="-55">
     <pitch>
      <step>B</step>
      <octave>4</octave>
@@ -1182,7 +1182,7 @@
     <stem>down</stem>
     <staff>1</staff>
    </note>
-   <note color="#000000" default-x="155" default-y="-40">
+   <note color="#000000" default-x="160" default-y="-40">
     <pitch>
      <step>E</step>
      <octave>5</octave>
@@ -1198,7 +1198,7 @@
      <text>где Солн</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="219" default-y="10">
+   <note color="#000000" default-x="223" default-y="10">
     <pitch>
      <step>A</step>
      <octave>4</octave>
@@ -1214,7 +1214,7 @@
      <text>ца</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="258" default-y="10">
+   <note color="#000000" default-x="264" default-y="10">
     <pitch>
      <step>A</step>
      <octave>4</octave>
@@ -2823,7 +2823,7 @@
    </barline>
   </measure>
   <!--============== Part: P2, Measure: 10 ==============-->
-  <measure number="10" width="401">
+  <measure number="10" width="408">
    <print new-system="yes">
     <system-layout>
      <system-margins>
@@ -2854,7 +2854,7 @@
     <stem>up</stem>
     <staff>1</staff>
    </note>
-   <note color="#000000" default-x="166" default-y="-20">
+   <note color="#000000" default-x="168" default-y="-20">
     <pitch>
      <step>A</step>
      <octave>3</octave>
@@ -2866,7 +2866,7 @@
     <stem>up</stem>
     <staff>1</staff>
    </note>
-   <note color="#000000" default-x="205" default-y="-20">
+   <note color="#000000" default-x="209" default-y="-20">
     <pitch>
      <step>A</step>
      <octave>3</octave>
@@ -2878,7 +2878,7 @@
     <stem>up</stem>
     <staff>1</staff>
    </note>
-   <note color="#000000" default-x="244" default-y="-20">
+   <note color="#000000" default-x="250" default-y="-20">
     <pitch>
      <step>A</step>
      <octave>3</octave>
@@ -2890,7 +2890,7 @@
     <stem>up</stem>
     <staff>1</staff>
    </note>
-   <note color="#000000" default-x="298" default-y="-20">
+   <note color="#000000" default-x="305" default-y="-20">
     <pitch>
      <step>A</step>
      <octave>3</octave>
@@ -2902,7 +2902,7 @@
     <stem>up</stem>
     <staff>1</staff>
    </note>
-   <note color="#000000" default-x="345" default-y="-20">
+   <note color="#000000" default-x="352" default-y="-20">
     <pitch>
      <step>A</step>
      <octave>3</octave>
@@ -2916,7 +2916,7 @@
    </note>
   </measure>
   <!--============== Part: P2, Measure: 11 ==============-->
-  <measure number="11" width="314">
+  <measure number="11" width="299">
    <note color="#000000" default-x="15" default-y="-15">
     <pitch>
      <step>C</step>
@@ -2930,7 +2930,7 @@
     <stem>up</stem>
     <staff>1</staff>
    </note>
-   <note color="#000000" default-x="68" default-y="-20">
+   <note color="#000000" default-x="71" default-y="-20">
     <pitch>
      <step>A</step>
      <octave>3</octave>
@@ -2942,7 +2942,7 @@
     <stem>up</stem>
     <staff>1</staff>
    </note>
-   <note color="#000000" default-x="107" default-y="-20">
+   <note color="#000000" default-x="111" default-y="-20">
     <pitch>
      <step>A</step>
      <octave>3</octave>
@@ -2954,7 +2954,7 @@
     <stem>up</stem>
     <staff>1</staff>
    </note>
-   <note color="#000000" default-x="146" default-y="-15">
+   <note color="#000000" default-x="152" default-y="-15">
     <pitch>
      <step>C</step>
      <alter>1</alter>
@@ -2967,7 +2967,7 @@
     <stem>up</stem>
     <staff>1</staff>
    </note>
-   <note color="#000000" default-x="224" default-y="-10">
+   <note color="#000000" default-x="208" default-y="-10">
     <pitch>
      <step>D</step>
      <octave>4</octave>
@@ -2979,7 +2979,7 @@
     <stem>up</stem>
     <staff>1</staff>
    </note>
-   <note color="#000000" default-x="275" default-y="-10">
+   <note color="#000000" default-x="259" default-y="-10">
     <pitch>
      <step>D</step>
      <octave>4</octave>
@@ -2993,7 +2993,7 @@
    </note>
   </measure>
   <!--============== Part: P2, Measure: 12 ==============-->
-  <measure number="12" width="297">
+  <measure number="12" width="304">
    <note color="#000000" default-x="15" default-y="-10">
     <pitch>
      <step>D</step>
@@ -3006,7 +3006,7 @@
     <stem>up</stem>
     <staff>1</staff>
    </note>
-   <note color="#000000" default-x="69" default-y="-10">
+   <note color="#000000" default-x="71" default-y="-10">
     <pitch>
      <step>D</step>
      <octave>4</octave>
@@ -3018,7 +3018,7 @@
     <stem>up</stem>
     <staff>1</staff>
    </note>
-   <note color="#000000" default-x="107" default-y="-10">
+   <note color="#000000" default-x="111" default-y="-10">
     <pitch>
      <step>D</step>
      <octave>4</octave>
@@ -3030,7 +3030,7 @@
     <stem>up</stem>
     <staff>1</staff>
    </note>
-   <note color="#000000" default-x="155" default-y="-15">
+   <note color="#000000" default-x="160" default-y="-15">
     <pitch>
      <step>C</step>
      <alter>1</alter>
@@ -3043,7 +3043,7 @@
     <stem>up</stem>
     <staff>1</staff>
    </note>
-   <note color="#000000" default-x="219" default-y="-15">
+   <note color="#000000" default-x="223" default-y="-15">
     <pitch>
      <step>C</step>
      <alter>1</alter>
@@ -3056,7 +3056,7 @@
     <stem>up</stem>
     <staff>1</staff>
    </note>
-   <note color="#000000" default-x="258" default-y="-15">
+   <note color="#000000" default-x="264" default-y="-15">
     <pitch>
      <step>C</step>
      <alter>1</alter>
@@ -4621,7 +4621,7 @@
    </barline>
   </measure>
   <!--============== Part: P3, Measure: 10 ==============-->
-  <measure number="10" width="401">
+  <measure number="10" width="408">
    <print new-system="yes">
     <system-layout>
      <system-margins>
@@ -4656,7 +4656,7 @@
      <text>Снит</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="166">
+   <note color="#000000" default-x="168">
     <pitch>
      <step>F</step>
      <alter>1</alter>
@@ -4673,7 +4673,7 @@
      <text>ся</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="205">
+   <note color="#000000" default-x="209">
     <pitch>
      <step>F</step>
      <alter>1</alter>
@@ -4690,7 +4690,7 @@
      <text>ей</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="244" default-y="-10">
+   <note color="#000000" default-x="250" default-y="-10">
     <pitch>
      <step>D</step>
      <octave>3</octave>
@@ -4706,7 +4706,7 @@
      <text>все,</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="298" default-y="-15">
+   <note color="#000000" default-x="305" default-y="-15">
     <pitch>
      <step>C</step>
      <alter>1</alter>
@@ -4719,7 +4719,7 @@
     <stem>up</stem>
     <staff>1</staff>
    </note>
-   <note color="#000000" default-x="345" default-y="-15">
+   <note color="#000000" default-x="352" default-y="-15">
     <pitch>
      <step>C</step>
      <alter>1</alter>
@@ -4738,7 +4738,7 @@
    </note>
   </measure>
   <!--============== Part: P3, Measure: 11 ==============-->
-  <measure number="11" width="314">
+  <measure number="11" width="299">
    <note color="#000000" default-x="15" default-y="-5">
     <pitch>
      <step>E</step>
@@ -4755,7 +4755,7 @@
      <text>ты</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="68" default-y="-15">
+   <note color="#000000" default-x="71" default-y="-15">
     <pitch>
      <step>C</step>
      <alter>1</alter>
@@ -4772,7 +4772,7 @@
      <text>не</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="107" default-y="-15">
+   <note color="#000000" default-x="111" default-y="-15">
     <pitch>
      <step>C</step>
      <alter>1</alter>
@@ -4789,7 +4789,7 @@
      <text>да</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="146" default-y="-5">
+   <note color="#000000" default-x="152" default-y="-5">
     <pitch>
      <step>E</step>
      <octave>3</octave>
@@ -4805,7 +4805,7 @@
      <text>ле</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="224" default-y="-10">
+   <note color="#000000" default-x="208" default-y="-10">
     <pitch>
      <step>D</step>
      <octave>3</octave>
@@ -4821,7 +4821,7 @@
      <text>кой,</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="275">
+   <note color="#000000" default-x="259">
     <pitch>
      <step>F</step>
      <alter>1</alter>
@@ -4840,7 +4840,7 @@
    </note>
   </measure>
   <!--============== Part: P3, Measure: 12 ==============-->
-  <measure number="12" width="297">
+  <measure number="12" width="304">
    <note color="#000000" default-x="15">
     <pitch>
      <step>F</step>
@@ -4862,7 +4862,7 @@
      <text>кра</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="107" default-y="5">
+   <note color="#000000" default-x="111" default-y="5">
     <pitch>
      <step>G</step>
      <octave>3</octave>
@@ -4877,7 +4877,7 @@
      <slur color="#000000" type="stop" orientation="under" />
     </notations>
    </note>
-   <note color="#000000" default-x="155" default-y="10">
+   <note color="#000000" default-x="160" default-y="10">
     <pitch>
      <step>A</step>
      <octave>3</octave>
@@ -4894,7 +4894,7 @@
      <text>е,</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="258" default-y="10">
+   <note color="#000000" default-x="264" default-y="10">
     <pitch>
      <step>A</step>
      <octave>3</octave>
@@ -6489,7 +6489,7 @@
    </barline>
   </measure>
   <!--============== Part: P4, Measure: 10 ==============-->
-  <measure number="10" width="401">
+  <measure number="10" width="408">
    <print new-system="yes">
     <system-layout>
      <system-margins>
@@ -6524,7 +6524,7 @@
      <text>Снит</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="166" default-y="5">
+   <note color="#000000" default-x="168" default-y="5">
     <pitch>
      <step>B</step>
      <octave>2</octave>
@@ -6540,7 +6540,7 @@
      <text>ся</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="205" default-y="5">
+   <note color="#000000" default-x="209" default-y="5">
     <pitch>
      <step>B</step>
      <octave>2</octave>
@@ -6556,7 +6556,7 @@
      <text>ей</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="244" default-y="5">
+   <note color="#000000" default-x="250" default-y="5">
     <pitch>
      <step>B</step>
      <octave>2</octave>
@@ -6572,7 +6572,7 @@
      <text>все,</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="298" default-y="5">
+   <note color="#000000" default-x="305" default-y="5">
     <pitch>
      <step>B</step>
      <octave>2</octave>
@@ -6588,7 +6588,7 @@
      <text>что</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="345" default-y="5">
+   <note color="#000000" default-x="352" default-y="5">
     <pitch>
      <step>B</step>
      <octave>2</octave>
@@ -6606,7 +6606,7 @@
    </note>
   </measure>
   <!--============== Part: P4, Measure: 11 ==============-->
-  <measure number="11" width="314">
+  <measure number="11" width="299">
    <note color="#000000" default-x="15" default-y="5">
     <pitch>
      <step>B</step>
@@ -6623,23 +6623,7 @@
      <text>ты</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="68" default-y="5">
-    <pitch>
-     <step>B</step>
-     <octave>2</octave>
-    </pitch>
-    <duration>256</duration>
-    <instrument id="P4-I1" />
-    <voice>1</voice>
-    <type>quarter</type>
-    <stem>up</stem>
-    <staff>1</staff>
-    <lyric default-y="-80" number="part4verse1" color="#000000">
-     <syllabic>end</syllabic>
-     <text>не</text>
-    </lyric>
-   </note>
-   <note color="#000000" default-x="146" default-y="5">
+   <note color="#000000" default-x="71" default-y="5">
     <pitch>
      <step>B</step>
      <octave>2</octave>
@@ -6651,11 +6635,39 @@
     <stem>up</stem>
     <staff>1</staff>
     <lyric default-y="-80" number="part4verse1" color="#000000">
+     <syllabic>end</syllabic>
+     <text>не</text>
+    </lyric>
+   </note>
+   <note color="#000000" default-x="111" default-y="5">
+    <pitch>
+     <step>B</step>
+     <octave>2</octave>
+    </pitch>
+    <duration>128</duration>
+    <instrument id="P4-I1" />
+    <voice>1</voice>
+    <type>eighth</type>
+    <stem>up</stem>
+    <staff>1</staff>
+   </note>
+   <note color="#000000" default-x="152" default-y="5">
+    <pitch>
+     <step>B</step>
+     <octave>2</octave>
+    </pitch>
+    <duration>256</duration>
+    <instrument id="P4-I1" />
+    <voice>1</voice>
+    <type>quarter</type>
+    <stem>up</stem>
+    <staff>1</staff>
+    <lyric default-y="-80" number="part4verse1" color="#000000">
      <syllabic>begin</syllabic>
      <text>да</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="185" default-y="5">
+   <note color="#000000" default-x="208" default-y="5">
     <pitch>
      <step>B</step>
      <octave>2</octave>
@@ -6670,24 +6682,12 @@
      <syllabic>middle</syllabic>
      <text>ле</text>
     </lyric>
-   </note>
-   <note color="#000000" default-x="224" default-y="5">
-    <pitch>
-     <step>B</step>
-     <octave>2</octave>
-    </pitch>
-    <duration>128</duration>
-    <instrument id="P4-I1" />
-    <voice>1</voice>
-    <type>eighth</type>
-    <stem>up</stem>
-    <staff>1</staff>
     <lyric default-y="-80" number="part4verse1" color="#000000">
      <syllabic>end</syllabic>
      <text>кой,</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="275" default-y="5">
+   <note color="#000000" default-x="259" default-y="5">
     <pitch>
      <step>B</step>
      <octave>2</octave>
@@ -6705,7 +6705,7 @@
    </note>
   </measure>
   <!--============== Part: P4, Measure: 12 ==============-->
-  <measure number="12" width="297">
+  <measure number="12" width="304">
    <note color="#000000" default-x="15" default-y="10">
     <pitch>
      <step>C</step>
@@ -6723,7 +6723,7 @@
      <text>кра</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="69" default-y="10">
+   <note color="#000000" default-x="71" default-y="10">
     <pitch>
      <step>C</step>
      <alter>1</alter>
@@ -6740,7 +6740,7 @@
      <text>е,</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="107" default-y="10">
+   <note color="#000000" default-x="111" default-y="10">
     <pitch>
      <step>C</step>
      <alter>1</alter>
@@ -6757,7 +6757,7 @@
      <text>где</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="155" default-y="5">
+   <note color="#000000" default-x="160" default-y="5">
     <pitch>
      <step>B</step>
      <octave>2</octave>
@@ -6773,7 +6773,7 @@
      <text>Солн</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="219" default-y="5">
+   <note color="#000000" default-x="223" default-y="5">
     <pitch>
      <step>B</step>
      <octave>2</octave>
@@ -6789,7 +6789,7 @@
      <text>В</text>
     </lyric>
    </note>
-   <note color="#000000" default-x="258">
+   <note color="#000000" default-x="264">
     <pitch>
      <step>A</step>
      <octave>2</octave>
