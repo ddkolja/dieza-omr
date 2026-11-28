@@ -643,6 +643,12 @@ func Extract(cls *Grid8, probs *ProbMap, gray []uint8) *Result {
 					if led < 2 {
 						continue
 					}
+					// Далёкая от стана голова обязана опираться на цепочку добавочных линий,
+					// идущих от стана с шагом в интерлайн. Случайные «ledger»-пиксели рядом с
+					// глифом (штиль и флажок ноты из обозначения темпа, текст) её не образуют.
+					if !ledgerChainSupports(cls, ya, yb, int(a)-4, int(b)+4, step >= 0, absI(step)) {
+						continue
+					}
 				}
 				shape := map[string]string{"black": "NOTEHEAD_BLACK", "half": "NOTEHEAD_VOID", "whole": "NOTEHEAD_WHOLE"}[kindH]
 				o := NewObj("head", pc.yc-IL/2, a, pc.yc+IL/2, b)
@@ -1621,4 +1627,48 @@ func countLedgerRows(cls *Grid8, ya, yb, xa, xb int) int {
 		}
 	}
 	return led
+}
+
+// ledgerChainSupports проверяет, что между станом и головой на шаге |step| (>6) есть цепочка
+// из отдельных добавочных линий: число различных линий не меньше (|step|-4)/2-1 (допуск на
+// одну потерянную линию), а ближайшая к стану линия начинается не дальше 2 интерлайнов от неё.
+// ya..yb — вертикальный диапазон между головой и крайней линией стана (как в countLedgerRows),
+// below — голова под станом (стан сверху диапазона).
+func ledgerChainSupports(cls *Grid8, ya, yb, xa, xb int, below bool, absStep int) bool {
+	need := (absStep-4)/2 - 1
+	if need < 1 {
+		return true
+	}
+	var runs [][2]int // [начало, конец) подряд идущих строк с ledger-пикселями
+	in := false
+	start := 0
+	for y := maxI(0, ya); y < minI(cls.H, yb); y++ {
+		any := false
+		for x := maxI(0, xa); x < minI(cls.W, xb); x++ {
+			if cls.At(y, x) == ClassLedger {
+				any = true
+				break
+			}
+		}
+		if any && !in {
+			in, start = true, y
+		} else if !any && in {
+			in = false
+			runs = append(runs, [2]int{start, y})
+		}
+	}
+	if in {
+		runs = append(runs, [2]int{start, minI(cls.H, yb)})
+	}
+	if len(runs) < need {
+		return false
+	}
+	// Ближайшая к стану линия: стан сверху диапазона, если голова под ним, иначе снизу.
+	near := runs[len(runs)-1]
+	gap := float64(yb - near[1])
+	if below {
+		near = runs[0]
+		gap = float64(near[0] - ya)
+	}
+	return gap <= 2*IL
 }

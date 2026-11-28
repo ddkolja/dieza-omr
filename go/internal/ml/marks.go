@@ -27,6 +27,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
@@ -119,7 +120,17 @@ func grayToPNG(pix []uint8, w, h int) (string, error) {
 // разработке без models/tessdata) -> tesseract использует свой системный путь по умолчанию
 // (ровно текущее поведение до этого изменения, когда флаг никогда не передавался).
 func tessdataDir() string {
-	return os.Getenv("OMR_TESSDATA_DIR")
+	if d := os.Getenv("OMR_TESSDATA_DIR"); d != "" {
+		return d
+	}
+	// Не задано: models/tessdata рядом со словарями (тот же каталог models/).
+	if root := lexModelsDir(); root != "" {
+		d := filepath.Join(root, "tessdata")
+		if st, err := os.Stat(d); err == nil && st.IsDir() {
+			return d
+		}
+	}
+	return ""
 }
 
 // tesseractTSV — запускает tesseract на уже сохранённом PNG, возвращает разобранный TSV.

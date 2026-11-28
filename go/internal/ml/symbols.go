@@ -36,6 +36,7 @@ type Obj struct {
 	LyricSyllabic   string // "SINGLE"|"BEGIN"|"MIDDLE"|"END" (MusicXML syllabic, верхним регистром как в Python)
 	LyricWhere      string // "below"|"above"
 	LyricVerse      int
+	LyricLang       string // язык строки, которой принадлежит слог (определяется по каждой строке отдельно)
 	LyricHyphBefore bool
 	LyricHyphAfter  bool
 	LyricKeyStaff   int     // k_: индекс стана в системе (часть ключа группировки по всему произведению)

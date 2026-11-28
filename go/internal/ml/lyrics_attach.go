@@ -7,11 +7,13 @@ package ml
 // lyrics_ocr.go (детекция языка) — здесь только геометрия/OCR/привязка к аккордам.
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // pageLineItem — одна строка текста страницы, уже привязанная к стану/позиции (lyrics.py:
@@ -33,7 +35,7 @@ type lineTexts struct {
 }
 
 func hasGreekTessdata() bool {
-	dir := os.Getenv("OMR_TESSDATA_DIR")
+	dir := tessdataDir()
 	if dir == "" {
 		return false
 	}
@@ -78,6 +80,49 @@ func syllabicOf(dashBefore, dashAfter bool) string {
 	default:
 		return "END"
 	}
+}
+
+// lyricCase — регистр слога. Для латиницы сохранён прежний геометрический признак капители
+// (tallTop — верх рамки в верхней четверти строки): первая буква заглавная, остальные
+// строчные, иначе всё строчное.
+//
+// Для кириллицы форма букв не отличает заглавную от строчной у с/С, о/О, у/У, к/К, я/Я и
+// др. — различается только размер, поэтому ответ распознавателя о регистре ненадёжен.
+// Решает высота: заглавная буква выше строчных (x-height) на ~0.3 интерлайна и более, а
+// верх рамки сравнивается с МЕДИАНОЙ верха слогов строки (минимум по строке, как в старом
+// правиле, зависит от единичных выбросов). raise — на сколько верх рамки слога выше
+// медианы. Исключение — слоги с б, ф, ё, й: у них верх поднят и у строчных (выносной
+// элемент, диакритика), высота ничего не доказывает; там регистр берётся у распознавателя,
+// потому что Б/б, Ф/ф, Ё/ё, Й/й различаются формой. Остальные буквы слога — строчные.
+func lyricCase(txt string, tallTop bool, raise float64) string {
+	if scriptOf(txt) != "cyr" {
+		if tallTop {
+			return upperFirstLower(txt)
+		}
+		return strings.ToLower(txt)
+	}
+	rs := []rune(txt)
+	i := 0
+	for i < len(rs) && !unicode.IsLetter(rs[i]) {
+		i++
+	}
+	if i == len(rs) {
+		return txt
+	}
+	var capital bool
+	if strings.ContainsAny(strings.ToLower(txt), "бфёй") {
+		capital = unicode.IsUpper(rs[i])
+	} else {
+		capital = raise >= 0.3*IL
+	}
+	low := strings.ToLower(string(rs[i+1:]))
+	first := string(rs[i])
+	if capital {
+		first = strings.ToUpper(first)
+	} else {
+		first = strings.ToLower(first)
+	}
+	return string(rs[:i]) + first + low
 }
 
 // upperFirstLower — первая буква в верхнем регистре, остальные в нижнем (lyrics.py: `txt[0] +
@@ -287,6 +332,10 @@ func AttachLyrics(gray, cls *Grid8, res *Result, lang *LangState) {
 				conf = sum / float64(len(textsP)) / 100
 			}
 			score := known + 0.5*conf
+			if lang.Probe == nil {
+				lang.Probe = map[string]string{}
+			}
+			lang.Probe[sc] = fmt.Sprintf("known=%.2f conf=%.2f words=%q", known, conf, words)
 			if score > bestScore {
 				bestScore, bestScript, bestPerLine = score, sc, perLine
 			}
@@ -302,23 +351,36 @@ func AttachLyrics(gray, cls *Grid8, res *Result, lang *LangState) {
 	if langNow == "" {
 		langNow = LyricDefaultLang[fallbackScript]
 	}
-	var textsAll []ocrResult
-	if len(allBoxes) > 0 {
-		textsAll = ocrBoxes(gray, allBoxes, tessCodeFor(langNow))
+	if lang.ScriptLang == nil {
+		lang.ScriptLang = map[string]string{}
 	}
-	textsOf := map[*textLine][]ocrResult{}
-	{
-		k := 0
-		for _, it := range pageLines {
-			m := len(boxesOf[it.L])
-			textsOf[it.L] = textsAll[k : k+m]
-			k += m
+	if _, ok := lang.ScriptLang[fallbackScript]; !ok {
+		lang.ScriptLang[fallbackScript] = langNow
+	}
+	// язык и письменность решаются по каждой строке: на одной странице над нотами могут стоять
+	// строки на разных языках (кириллица и латинская транслитерация, русский и латынь), и
+	// каждая должна читаться своей моделью, а не моделью первой страницы.
+	verdicts := make(map[*textLine]lineVerdict, len(pageLines))
+	for i, it := range pageLines {
+		v := decideLineLang(gray, it.L, boxesOf[it.L], lang, fallbackScript)
+		verdicts[it.L] = v
+		if v.Script != fallbackScript || v.Lang != langNow {
+			if lang.Probe == nil {
+				lang.Probe = map[string]string{}
+			}
+			lang.Probe[fmt.Sprintf("line%d", i)] = fmt.Sprintf("script=%s lang=%s %s", v.Script, v.Lang, v.Note)
 		}
 	}
+	textsOf := ocrLinesByLanguage(gray, pageLines, boxesOf, verdicts)
 	if res.LyricLangs == nil {
 		res.LyricLangs = map[string]int{}
 	}
-	res.LyricLangs[langNow] += len(allBoxes)
+	pageLang := map[string]int{}
+	for _, it := range pageLines {
+		n := len(boxesOf[it.L])
+		res.LyricLangs[verdicts[it.L].Lang] += n
+		pageLang[verdicts[it.L].Lang] += n
+	}
 
 	for _, it := range pageLines {
 		st, where, L, system := it.St, it.Where, it.L, it.System
@@ -350,17 +412,18 @@ func AttachLyrics(gray, cls *Grid8, res *Result, lang *LangState) {
 			bs[i] = w.Y1
 		}
 		base := MedianF(bs)
+		tops := make([]float64, len(L.Words))
+		for i, w := range L.Words {
+			tops[i] = w.Y0
+		}
+		medTop := MedianF(tops)
 		n := minI(len(L.Words), len(texts))
 		for i := 0; i < n; i++ {
 			w := L.Words[i]
 			txt, conf := texts[i].Text, texts[i].Conf
 			txt = cleanOCRText(txt)
 			if txt != "" {
-				if w.Y0 > capTop+0.25*(base-capTop) {
-					txt = strings.ToLower(txt)
-				} else {
-					txt = upperFirstLower(txt)
-				}
+				txt = lyricCase(txt, w.Y0 <= capTop+0.25*(base-capTop), medTop-w.Y0)
 			}
 			// каждый певческий слог содержит гласную; одиночная согласная — динамический
 			// знак или шум, прочитанный как текст (lyrics.py:572-574).
@@ -454,6 +517,7 @@ func AttachLyrics(gray, cls *Grid8, res *Result, lang *LangState) {
 			obj.LyricSyllabic = syllabicOf(prev, nxt)
 			obj.LyricWhere = where
 			obj.LyricVerse = verse
+			obj.LyricLang = verdicts[L].Lang
 			obj.LyricHyphBefore = prev
 			obj.LyricHyphAfter = nxt
 			obj.LyricKeyStaff = kSt
@@ -465,7 +529,7 @@ func AttachLyrics(gray, cls *Grid8, res *Result, lang *LangState) {
 			}
 		}
 	}
-	res.LyricDetected = lang.Detected
+	res.LyricDetected = dominantLang(pageLang, lang.Detected)
 }
 
 // joinedWordsOf — обёртка joinedWords (lyrics_ocr.go) под []lineTexts, используемая и для

@@ -980,6 +980,11 @@ func ExportMusicXML(measures []*Measure, path, title string, choir bool, singleS
 				}
 				_ = number
 			}
+			if no == 0 {
+				// Номера тактов проставляет движок (как Sibelius): показывать в начале каждой
+				// системы. Печатные номера с листа не читаются — счёт ведётся по тактам.
+				x = append(x, `<print><measure-numbering>system</measure-numbering></print>`)
+			}
 			if no > 0 {
 				pm := measures[no-1]
 				if pm.Sheet != m.Sheet && fullPages[m.Sheet] {

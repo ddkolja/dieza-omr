@@ -176,8 +176,8 @@ func BuildPassport(results []*ml.Result, fallbackLang string) map[string]any {
 	measures = SplitMeasures(measures, meters)
 	MarkPickup(measures)
 	FullMeasureRests(measures)
+	AlignRhythm(measures) // порядок как в RunPages
 	RepairRhythm(measures)
-	AlignRhythm(measures)
 	if len(measures) == 0 {
 		return nil
 	}

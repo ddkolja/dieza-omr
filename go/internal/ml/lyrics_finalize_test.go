@@ -71,3 +71,37 @@ func TestDiffOpcodesSimpleInsertion(t *testing.T) {
 		t.Fatalf("diffMapIndex(3) = %d, хотел 4", diffMapIndex(ops, 6, 7, 3))
 	}
 }
+
+func TestLyricCaseCyrillicByHeight(t *testing.T) {
+	il := IL
+	cases := []struct {
+		in    string
+		raise float64
+		want  string
+	}{
+		{"СНИТ", 0, "снит"},      // OCR ошибся с регистром, высота как у строчных
+		{"кой", 0.1 * il, "кой"}, // строчный
+		{"на", 0.65 * il, "На"},  // заглавная выше строчных
+		{"И", 0.65 * il, "И"},
+		{"и", 0.65 * il, "И"}, // распознал строчной, но по высоте заглавная
+		{"где СОЛН", 0, "где солн"},
+		{"ЯСЬ", 0.1 * il, "ясь"},
+		{"Бо", 0.05 * il, "Бо"}, // б: высота ничего не доказывает, верим OCR
+		{"бо", 0.65 * il, "бо"},
+		{"Бог", 0, "Бог"},
+	}
+	for _, c := range cases {
+		if got := lyricCase(c.in, false, c.raise); got != c.want {
+			t.Fatalf("lyricCase(%q, raise=%.1f)=%q, want %q", c.in, c.raise, got, c.want)
+		}
+	}
+}
+
+func TestLyricCaseLatinKeepsGeometry(t *testing.T) {
+	if got := lyricCase("tHE", true, 0); got != "The" {
+		t.Fatalf("латиница, высокий верх: %q", got)
+	}
+	if got := lyricCase("The", false, 0); got != "the" {
+		t.Fatalf("латиница, низкий верх: %q", got)
+	}
+}

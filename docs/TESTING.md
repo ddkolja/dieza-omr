@@ -8,7 +8,8 @@
 | Тесты Go | `make test` | Юнит-тесты и доступные интеграционные тесты |
 | Полный локальный gate | `OMR_TEST_DATABASE_URL=<URL отдельной test-БД> make check` | Build, vet, Go-тесты и HTTP smoke с реальными API и worker |
 | Скрипты выкладки | `sh tests/deploy.sh` и `sh tests/migrate.sh` | Контракты shell-скриптов и миграций |
-| Точность нот | `cd go && go run ./cmd/evaluate ACTUAL.musicxml REFERENCE.musicxml` | Музыкальное совпадение с независимым эталоном |
+| Точность нот | `cd go && go run ./cmd/evaluate ACTUAL.musicxml REFERENCE.musicxml` | Музыкальное совпадение с эталоном |
+| «Сосна»: эталон и музыкальные инварианты | `cd go && go run ./test/sosna_eval -actual out.musicxml` | Счёт по партиям, затакт, диапазон сопрано (нет ноты метронома), регистр текста, нумерация тактов; тесты `go test ./test/...` работают без ONNX на записанном выводе |
 
 `make check` требует отдельную PostgreSQL БД, Poppler, Verovio и ONNX Runtime. Он не должен обращаться к production. `make test` без `OMR_TEST_DATABASE_URL` пропускает PostgreSQL-интеграцию. Успешный smoke модели доказывает только возможность инференса, а не точность нот.
 

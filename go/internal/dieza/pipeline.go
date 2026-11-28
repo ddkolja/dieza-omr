@@ -872,8 +872,8 @@ func SplitByX(measures []*Measure) []*Measure {
 
 // ------------------------------------------------------------------ mark_pickup / full_measure_rests
 
-// MarkPickup — pipeline.mark_pickup: вступительный такт короче размера, где все поющие
-// голоса согласны о его длине, — затакт.
+// MarkPickup — pipeline.mark_pickup: вступительный такт короче размера, где не менее 2/3
+// поющих голосов согласны о его длине, — затакт.
 func MarkPickup(measures []*Measure) {
 	if len(measures) < 2 {
 		return
@@ -902,16 +902,27 @@ func MarkPickup(measures []*Measure) {
 	if len(sums) == 0 {
 		return
 	}
-	allSame := true
-	for _, s := range sums[1:] {
-		if s.Cmp(sums[0]) != 0 {
-			allSame = false
-			break
+	// Консенсус, а не единогласие: один голос-выброс (лишняя нота, ложная голова вне стана,
+	// ошибка ритма) не должен лишать такт статуса затакта. Нужно, чтобы длину s разделяли
+	// не менее 2/3 поющих голосов (и хотя бы два, если голосов больше одного).
+	mode, modeN := sums[0], 0
+	for _, c := range sums {
+		n := 0
+		for _, o := range sums {
+			if o.Cmp(c) == 0 {
+				n++
+			}
+		}
+		if n > modeN || (n == modeN && c.Cmp(mode) < 0) {
+			mode, modeN = c, n
 		}
 	}
-	if allSame && sums[0].Sign() > 0 && sums[0].Cmp(m.Meter) < 0 && measures[1].Meter.Cmp(m.Meter) == 0 {
+	if len(sums) > 1 && modeN < 2 {
+		return
+	}
+	if 3*modeN >= 2*len(sums) && mode.Sign() > 0 && mode.Cmp(m.Meter) < 0 && measures[1].Meter.Cmp(m.Meter) == 0 {
 		m.Pickup = true
-		m.Meter = sums[0]
+		m.Meter = mode
 	}
 }
 
@@ -1379,11 +1390,15 @@ func RunPages(results []*ml.Result, outPath, title string) (*RunReport, error) {
 	measures = SplitMeasures(measures, meters)
 	MarkPickup(measures)
 	FullMeasureRests(measures)
-	if !DebugSkipRepair {
-		RepairRhythm(measures)
-	}
+	// Сначала согласование по вертикалям (голоса, чей такт сошёлся, задают карту x → начало),
+	// затем минимальная правка длительностей. Обратный порядок: repair, не зная о соседних
+	// голосах, «чинит» сумму любой правдоподобной заменой и закрепляет ошибку до того, как
+	// align успевает исправить её по остальным голосам.
 	if !DebugSkipAlign {
 		AlignRhythm(measures)
+	}
+	if !DebugSkipRepair {
+		RepairRhythm(measures)
 	}
 
 	singleSet := map[int]bool{}

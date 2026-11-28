@@ -25,8 +25,26 @@ import (
 
 // lexModelsDir — OMR_LEX_DIR: корень models/ (НЕ models/lex — lex является подкаталогом,
 // как и в Python: LEX = parents[2]/'models'/'lex', _words_db читает parents[2]/'models'/<name>).
+//
+// Если переменная не задана, каталог ищется рядом с моделью (OMR_MODEL_PATH лежит в том же
+// models/) и затем как ./models и ../models от рабочего каталога: без словарей определение
+// русского/церковнославянского текста держится на случайной разнице уверенности OCR, поэтому
+// молчаливое отключение — не безопасное значение по умолчанию.
 func lexModelsDir() string {
-	return os.Getenv("OMR_LEX_DIR")
+	if d := os.Getenv("OMR_LEX_DIR"); d != "" {
+		return d
+	}
+	var cands []string
+	if mp := os.Getenv("OMR_MODEL_PATH"); mp != "" {
+		cands = append(cands, filepath.Dir(mp))
+	}
+	cands = append(cands, "models", filepath.Join("..", "models"))
+	for _, d := range cands {
+		if st, err := os.Stat(filepath.Join(d, "lex")); err == nil && st.IsDir() {
+			return d
+		}
+	}
+	return ""
 }
 
 // openGzipLines — открывает models/<rel>.txt.gz и построчно отдаёт содержимое; "", false,

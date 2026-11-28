@@ -125,3 +125,14 @@ func TestEvaluateFilePitchError(t *testing.T) {
 	check(t, ref, ref, 2, 2, 2, 2)
 	check(t, actual, ref, 1, 2, 1, 2)
 }
+
+// Затакт: number="0" implicit="yes" в выводе движка против number="1" в эталоне —
+// такты совпадают по порядку, а не по строке номера.
+func TestEvaluateFilePickupNumberingIsOrdinal(t *testing.T) {
+	ref := score(part("P1", bar("1", note("C", "1"))+bar("2", note("D", "4"))+bar("3", note("E", "4"))))
+	actual := score(part("P1", `<measure number="0" implicit="yes">`+note("C", "1")+`</measure>`+bar("1", note("D", "4"))+bar("2", note("E", "4"))))
+	check(t, actual, ref, 3, 3, 3, 3)
+	// Пропущенный такт сдвигает остальные — это ошибка, а не совпадение по номерам.
+	shifted := score(part("P1", bar("2", note("D", "4"))+bar("3", note("E", "4"))))
+	check(t, shifted, ref, 0, 3, 0, 3)
+}

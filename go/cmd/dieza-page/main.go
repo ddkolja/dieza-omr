@@ -110,6 +110,7 @@ func main() {
 		grayGrid.Pix = gray
 		dieza.AnalysePage(grayGrid, clsGrid, res, lang, i == 0)
 		dieza.InjectGapBarlines(res, rep, 1.0)
+		log.Printf("page %d lyrics: detected=%q script=%q langs=%v probe=%v", page, lang.Detected, lang.Script, res.LyricLangs, lang.Probe)
 		if os.Getenv("DUMP_HEADER") != "" && i == 0 {
 			fmt.Printf("HEADER %v\n", res.Header)
 			for _, st := range res.Systems[0] {

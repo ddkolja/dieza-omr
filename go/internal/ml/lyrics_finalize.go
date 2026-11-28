@@ -28,6 +28,7 @@ var lyricRepairLangs = map[string]bool{"chu": true, "eng": true, "ita": true, "s
 type lyricSpan struct {
 	Objs []*Obj
 	Text string
+	Lang string // язык строки, к которой принадлежит слово
 }
 
 // pieceLanguage — lyrics.piece_language (ветка LANG!='auto' не перенесена — задание всегда
@@ -205,19 +206,37 @@ func FinalizeSyllabic(results []*Result) {
 	for _, res := range results {
 		res.LyricLanguage = lang
 	}
-	eng := lang == "eng"
-	if lang != "" && lang != "rus" {
-		for w := range Vocab(lang) {
-			words[w] = true
+	// язык каждой строки (staff, where, verse) — по большинству её слогов: строки одного
+	// произведения бывают на разных языках, и словарная сверка каждой идёт по её словарю.
+	seqLang := make(map[lyricKey]string, len(seqsByOrder))
+	for k, objs := range seqsByOrder {
+		cnt := map[string]int{}
+		for _, o := range objs {
+			if o.LyricLang != "" {
+				cnt[o.LyricLang]++
+			}
+		}
+		seqLang[k] = dominantLang(cnt, lang)
+	}
+	langsUsed := map[string]bool{}
+	for _, lg := range seqLang {
+		langsUsed[lg] = true
+	}
+	for lg := range langsUsed {
+		if lg != "" && lg != "rus" {
+			for w := range Vocab(lg) {
+				words[w] = true
+			}
 		}
 	}
 
 	var spans []lyricSpan
-	for _, objs := range seqsByOrder {
+	for seqKey, objs := range seqsByOrder {
 		n := len(objs)
 		if n == 0 {
 			continue
 		}
+		lang := seqLang[seqKey]
 		txt := make([]string, n)
 		for i, o := range objs {
 			txt[i] = o.LyricText
@@ -324,7 +343,7 @@ func FinalizeSyllabic(results []*Result) {
 		for b > 0 {
 			a := back[b]
 			spanObjs := append([]*Obj(nil), objs[a:b]...)
-			spans = append(spans, lyricSpan{spanObjs, strings.Join(bare[a:b], "")})
+			spans = append(spans, lyricSpan{spanObjs, strings.Join(bare[a:b], ""), lang})
 			for i := a; i < b; i++ {
 				first := i == a && !(i == 0 && objs[i].LyricHyphBefore)
 				last := i == b-1 && !(i == n-1 && objs[i].LyricHyphAfter)
@@ -334,6 +353,36 @@ func FinalizeSyllabic(results []*Result) {
 		}
 	}
 
+	// словарная сверка идёт отдельно по каждому языку произведения
+	var langOrder []string
+	for lg := range langsUsed {
+		langOrder = append(langOrder, lg)
+	}
+	sort.Strings(langOrder)
+	for _, lg := range langOrder {
+		var group []lyricSpan
+		for _, sp := range spans {
+			if sp.Lang == lg {
+				group = append(group, sp)
+			}
+		}
+		repairSpans(group, lg, words)
+	}
+	// внутри слова капитель может быть только у первого слога (восходящий штрих t/l — не
+	// заглавная T/L).
+	for _, sp := range spans {
+		for _, o := range sp.Objs[1:] {
+			r := []rune(o.LyricText)
+			if len(r) > 0 && unicode.IsUpper(r[0]) && !isAllUpper(r) {
+				o.LyricText = strings.ToLower(string(r[0])) + string(r[1:])
+			}
+		}
+	}
+}
+
+// repairSpans — словарная сверка слов одного языка: исправление по базе слов, пересборка слогов,
+// "I" в английском. spans — только слова строк языка lang.
+func repairSpans(spans []lyricSpan, lang string, words map[string]bool) {
 	// словарная сверка: только для текста на языке, который знает словарь (большинство слов
 	// уже найдены как напечатаны).
 	var real []string
@@ -394,20 +443,10 @@ func FinalizeSyllabic(results []*Result) {
 		}
 	}
 
-	if eng {
+	if lang == "eng" {
 		for _, sp := range spans {
 			for _, o := range sp.Objs {
 				o.LyricText = capitalizeStandaloneI(o.LyricText)
-			}
-		}
-	}
-	// внутри слова капитель может быть только у первого слога (восходящий штрих t/l — не
-	// заглавная T/L).
-	for _, sp := range spans {
-		for _, o := range sp.Objs[1:] {
-			r := []rune(o.LyricText)
-			if len(r) > 0 && unicode.IsUpper(r[0]) && !isAllUpper(r) {
-				o.LyricText = strings.ToLower(string(r[0])) + string(r[1:])
 			}
 		}
 	}

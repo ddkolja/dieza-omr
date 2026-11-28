@@ -407,3 +407,36 @@ func TestBuildMeasuresMetersCarryAcrossSystems(t *testing.T) {
 		t.Fatalf("такт системы 1: TimeSig=%v, ожидал [3 4] (carry от конца системы 0)", m1.TimeSig)
 	}
 }
+
+// TestMarkPickupToleratesOutlierVoice — один голос с лишней нотой (например, ложная голова
+// из обозначения темпа) не отменяет затакт, если остальные голоса согласны о длине.
+func TestMarkPickupToleratesOutlierVoice(t *testing.T) {
+	notes := []Note{{Step: "C", Octave: 4}}
+	first := &Measure{Meter: RF(1), Voices: map[[2]int][]*Event{
+		{0, 1}: {{X: 0, Dur: RF(1, 4), Notes: notes}, {X: 5, Dur: RF(1, 4), Notes: notes}},
+		{1, 1}: {{X: 0, Dur: RF(1, 4), Notes: notes}},
+		{2, 1}: {{X: 0, Dur: RF(1, 4), Notes: notes}},
+		{3, 1}: {{X: 0, Dur: RF(1, 4), Notes: notes}},
+	}}
+	full := &Measure{Meter: RF(1), Voices: map[[2]int][]*Event{
+		{0, 1}: {{X: 0, Dur: RF(1), Notes: notes}},
+	}}
+	MarkPickup([]*Measure{first, full})
+	if !first.Pickup || first.Meter.Cmp(RF(1, 4)) != 0 {
+		t.Fatalf("затакт с голосом-выбросом не распознан: pickup=%v meter=%s", first.Pickup, first.Meter.RatString())
+	}
+}
+
+// TestMarkPickupRejectsSplitVoices — голоса разошлись поровну: затакт не объявляется.
+func TestMarkPickupRejectsSplitVoices(t *testing.T) {
+	notes := []Note{{Step: "C", Octave: 4}}
+	first := &Measure{Meter: RF(1), Voices: map[[2]int][]*Event{
+		{0, 1}: {{X: 0, Dur: RF(1, 4), Notes: notes}},
+		{1, 1}: {{X: 0, Dur: RF(1, 2), Notes: notes}},
+	}}
+	full := &Measure{Meter: RF(1), Voices: map[[2]int][]*Event{{0, 1}: {{X: 0, Dur: RF(1), Notes: notes}}}}
+	MarkPickup([]*Measure{first, full})
+	if first.Pickup {
+		t.Fatalf("затакт объявлен при расхождении голосов")
+	}
+}

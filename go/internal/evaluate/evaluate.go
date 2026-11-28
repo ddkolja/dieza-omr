@@ -15,6 +15,15 @@ import (
 type Result struct {
 	TotalNotes, CorrectNotes       int
 	TotalMeasures, CorrectMeasures int
+	// Parts — те же счётчики по партиям (ключ — id партии MusicXML): по ним видно, какая партия
+	// тянет общий счёт вниз.
+	Parts map[string]*PartResult
+}
+
+// PartResult — счётчики одной партии.
+type PartResult struct {
+	TotalNotes, CorrectNotes       int
+	TotalMeasures, CorrectMeasures int
 }
 
 // EvaluateFile compares actual and reference MusicXML files.
@@ -34,9 +43,12 @@ func EvaluateFile(actual, expected string) (*Result, error) {
 	return result, nil
 }
 
+// barKey идентифицирует такт партии по порядковому номеру (0-based), а не по атрибуту number:
+// затакт по спецификации MusicXML имеет number="0" implicit="yes", а в части эталонов
+// (Sibelius) — number="1"; сравнение номеров как строк сдвигало бы все такты.
 type barKey struct {
-	part, number string
-	occurrence   int
+	part  string
+	index int
 }
 
 type event struct {
@@ -68,14 +80,12 @@ func parseMusicXML(path string) (scoreEvents, error) {
 		if len(part.Measures) == 0 {
 			return nil, fmt.Errorf("part %q has no measures", part.ID)
 		}
-		occurrences := make(map[string]int)
 		divisions := big.NewRat(1, 1)
-		for _, bar := range part.Measures {
+		for index, bar := range part.Measures {
 			if strings.TrimSpace(bar.Number) == "" {
 				return nil, fmt.Errorf("part %q has a measure without a number", part.ID)
 			}
-			occurrences[bar.Number]++
-			key := barKey{part.ID, bar.Number, occurrences[bar.Number]}
+			key := barKey{part.ID, index}
 			notes, err := parseMeasure(bar.Elements, divisions)
 			if err != nil {
 				return nil, fmt.Errorf("part %q measure %q: %w", part.ID, bar.Number, err)
@@ -142,11 +152,20 @@ func decodeScore(r io.Reader) (*musicXML, error) {
 }
 
 func compareScores(actual, expected scoreEvents) *Result {
-	result := &Result{}
+	result := &Result{Parts: map[string]*PartResult{}}
+	part := func(id string) *PartResult {
+		if result.Parts[id] == nil {
+			result.Parts[id] = &PartResult{}
+		}
+		return result.Parts[id]
+	}
 	for key, refNotes := range expected {
+		pr := part(key.part)
+		pr.TotalMeasures++
 		result.TotalMeasures++
 		notes, exists := actual[key]
 		result.TotalNotes += max(len(notes), len(refNotes))
+		pr.TotalNotes += max(len(notes), len(refNotes))
 		remaining := make(map[event]int)
 		for _, n := range refNotes {
 			remaining[n]++
@@ -159,8 +178,10 @@ func compareScores(actual, expected scoreEvents) *Result {
 			}
 		}
 		result.CorrectNotes += matched
+		pr.CorrectNotes += matched
 		if exists && matched == len(notes) && matched == len(refNotes) {
 			result.CorrectMeasures++
+			pr.CorrectMeasures++
 		}
 	}
 	for key, notes := range actual {

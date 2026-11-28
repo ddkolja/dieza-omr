@@ -1002,8 +1002,9 @@ func Assemble(pages []*PageInfo, outDir, title, layout string) (*AssembleResult,
 	measures = SplitMeasures(measures, meters)
 	MarkPickup(measures)
 	FullMeasureRests(measures)
-	fixed := RepairRhythm(measures)
-	fixed += AlignRhythm(measures)
+	// порядок как в RunPages: сначала выравнивание по голосам, потом минимальная правка сумм
+	fixed := AlignRhythm(measures)
+	fixed += RepairRhythm(measures)
 
 	if err := os.MkdirAll(outDir, 0755); err != nil {
 		return nil, err

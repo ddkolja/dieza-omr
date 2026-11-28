@@ -1,0 +1,274 @@
+// Command sosna_eval проверяет вывод движка на «Сосне» (Танеев) против эталона и музыкальных
+// инвариантов: счёт по партиям, затакт, диапазон сопрано (нет призрачной ноты метронома),
+// регистр текста, нумерация тактов.
+//
+//	go run ./test/sosna_eval -actual out.musicxml [-reference ../reference/sosna-reference.musicxml]
+//
+// Вывод получают тем же конвейером, что worker, без правки руками:
+//
+//	go run ./cmd/dieza-page testsets/choir/scores/sosna-taneev.pdf out 1 2   # out.full.musicxml
+//
+// Код возврата 1, если хоть одна проверка не прошла.
+package main
+
+import (
+	"bytes"
+	"encoding/xml"
+	"flag"
+	"fmt"
+	"math/big"
+	"os"
+	"strings"
+	"unicode"
+
+	"dieza-omr/internal/evaluate"
+)
+
+// Известное расхождение эталона. Эталон получен старым Python-движком, а не независимо; бас в нём
+// на одну диатоническую ступень выше напечатанного (первая нота затакта: эталон E3, на листе
+// нота лежит на средней линии басового ключа — D3; замер по пикселям: линии стана y=245..297,
+// центр головки 270,5, средняя линия 271). Пока владелец не сверил, тест фиксирует именно это
+// расхождение (ровно −1 ступень во всех нотах баса), а не прячет и не «подгоняет» движок.
+const bassStepOffset = -1
+
+// Такты (считая затакт первым, как Sibelius), где ритм баса эталона расходится с печатью: в
+// такте 11 на листе ч — 8 — 8 — ч — 8 — 8 (все голоса и бас), в эталоне ч — ч — 8 — 8 — 8 — 8.
+// Вывод движка совпадает с печатью. Если движок вдруг совпадёт с эталоном или разойдётся ещё
+// где-то — проверка падает.
+var knownBassRhythmDeviations = []int{11}
+
+type finding struct {
+	Name   string
+	OK     bool
+	Detail string
+}
+
+type xmlScore struct {
+	Parts []struct {
+		ID       string `xml:"id,attr"`
+		Measures []struct {
+			Number   string `xml:"number,attr"`
+			Implicit string `xml:"implicit,attr"`
+			Elements []struct {
+				XMLName   xml.Name
+				Divisions int  `xml:"divisions"`
+				Duration  int  `xml:"duration"`
+				Chord     *int `xml:"chord"`
+				Rest      *int `xml:"rest"`
+				Pitch     *struct {
+					Step   string `xml:"step"`
+					Alter  int    `xml:"alter"`
+					Octave int    `xml:"octave"`
+				} `xml:"pitch"`
+				Lyrics []struct {
+					Text string `xml:"text"`
+				} `xml:"lyric"`
+				Numbering string `xml:"measure-numbering"`
+			} `xml:",any"`
+		} `xml:"measure"`
+	} `xml:"part"`
+}
+
+type event struct {
+	Onset, Dur string
+	Step       int // диатоническая высота: октава*7 + номер ступени (C=0)
+}
+
+type partData struct {
+	Events [][]event // по тактам
+	Lyrics []string  // в порядке следования
+}
+
+func load(path string) (*xmlScore, map[string]*partData, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	var sc xmlScore
+	if err := xml.Unmarshal(bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF}), &sc); err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", path, err)
+	}
+	stepIdx := map[string]int{"C": 0, "D": 1, "E": 2, "F": 3, "G": 4, "A": 5, "B": 6}
+	out := map[string]*partData{}
+	for _, p := range sc.Parts {
+		pd := &partData{}
+		div := 1
+		for _, m := range p.Measures {
+			t := new(big.Rat)
+			last := new(big.Rat) // onset последней ноты (для аккордов)
+			var evs []event
+			for _, e := range m.Elements {
+				if e.Divisions > 0 {
+					div = e.Divisions
+				}
+				d := big.NewRat(int64(e.Duration), int64(div))
+				switch e.XMLName.Local {
+				case "backup":
+					t.Sub(t, d)
+				case "forward":
+					t.Add(t, d)
+				case "note":
+					for _, l := range e.Lyrics {
+						pd.Lyrics = append(pd.Lyrics, l.Text)
+					}
+					onset := new(big.Rat).Set(t)
+					if e.Chord != nil {
+						onset.Set(last)
+					} else {
+						last.Set(t)
+						t.Add(t, d)
+					}
+					if e.Rest == nil && e.Pitch != nil {
+						evs = append(evs, event{onset.RatString(), d.RatString(), e.Pitch.Octave*7 + stepIdx[e.Pitch.Step]})
+					}
+				}
+			}
+			pd.Events = append(pd.Events, evs)
+		}
+		out[p.ID] = pd
+	}
+	return &sc, out, nil
+}
+
+func check(actualPath, referencePath string) ([]finding, error) {
+	asc, act, err := load(actualPath)
+	if err != nil {
+		return nil, err
+	}
+	_, ref, err := load(referencePath)
+	if err != nil {
+		return nil, err
+	}
+	res, err := evaluate.EvaluateFile(actualPath, referencePath)
+	if err != nil {
+		return nil, err
+	}
+	var fs []finding
+	add := func(name string, ok bool, format string, a ...any) {
+		fs = append(fs, finding{name, ok, fmt.Sprintf(format, a...)})
+	}
+
+	for _, id := range []string{"P1", "P2", "P3"} {
+		pr := res.Parts[id]
+		if pr == nil {
+			add(id+": партия есть", false, "нет в выводе или эталоне")
+			continue
+		}
+		add(id+": такты совпадают с эталоном", pr.CorrectMeasures == pr.TotalMeasures,
+			"%d/%d тактов, %d/%d нот", pr.CorrectMeasures, pr.TotalMeasures, pr.CorrectNotes, pr.TotalNotes)
+	}
+
+	// Бас: ритм и высоты по отдельности. Высоты в эталоне — на ступень выше (см. bassStepOffset).
+	a, r := act["P4"], ref["P4"]
+	if a == nil || r == nil {
+		add("P4: партия есть", false, "нет в выводе или эталоне")
+	} else {
+		rhythmBad, offsetBad := 0, 0
+		var badBars []int
+		for i := range r.Events {
+			if i >= len(a.Events) {
+				rhythmBad++
+				badBars = append(badBars, i+1)
+				continue
+			}
+			ae, re := a.Events[i], r.Events[i]
+			if len(ae) != len(re) {
+				rhythmBad++
+				badBars = append(badBars, i+1)
+				continue
+			}
+			bad := false
+			for k := range re {
+				if ae[k].Onset != re[k].Onset || ae[k].Dur != re[k].Dur {
+					bad = true
+				}
+				if ae[k].Step-re[k].Step != bassStepOffset {
+					offsetBad++
+				}
+			}
+			if bad {
+				rhythmBad++
+				badBars = append(badBars, i+1)
+			}
+		}
+		add("P4: ритм совпадает с эталоном (кроме известных расхождений эталона с печатью)",
+			fmt.Sprint(badBars) == fmt.Sprint(knownBassRhythmDeviations), "расхождения в тактах %v, ожидалось %v", badBars, knownBassRhythmDeviations)
+		add("P4: высоты ровно на 1 ступень ниже эталона (известное расхождение эталона)", offsetBad == 0,
+			"нот с иным смещением: %d", offsetBad)
+	}
+
+	// Затакт: первый такт неполный, нумеруется как 0 и implicit.
+	if len(asc.Parts) > 0 && len(asc.Parts[0].Measures) > 0 {
+		m := asc.Parts[0].Measures[0]
+		add("затакт: number=0 implicit=yes", m.Number == "0" && m.Implicit == "yes", "number=%q implicit=%q", m.Number, m.Implicit)
+		numbering := ""
+		for _, e := range m.Elements {
+			if e.Numbering != "" {
+				numbering = e.Numbering
+			}
+		}
+		add("нумерация тактов: measure-numbering=system", numbering == "system", "значение %q", numbering)
+	}
+
+	// Сопрано: призрачная нота метронома (♩=63 над станом) давала E6; верх партии — A5.
+	if sp := act["P1"]; sp != nil {
+		hi := 0
+		for _, bar := range sp.Events {
+			for _, e := range bar {
+				if e.Step > hi {
+					hi = e.Step
+				}
+			}
+		}
+		const a5 = 5*7 + 5
+		add("сопрано: нет нот выше A5 (нота метронома не в стане)", hi <= a5, "верхняя нота: диатоническая высота %d, предел %d", hi, a5)
+	}
+
+	// Текст: заглавная — только в начале произведения и после конца предложения.
+	if sp := act["P1"]; sp != nil {
+		var bad []string
+		for i, t := range sp.Lyrics {
+			rs := []rune(t)
+			if len(rs) == 0 || !unicode.IsUpper(rs[0]) {
+				continue
+			}
+			if i == 0 {
+				continue
+			}
+			prev := strings.TrimSpace(sp.Lyrics[i-1])
+			if prev != "" && strings.ContainsAny(prev[len(prev)-1:], ".!?") {
+				continue
+			}
+			bad = append(bad, fmt.Sprintf("%d:%q", i, t))
+		}
+		add("текст: заглавные только в начале и после . ! ?", len(bad) == 0, "лишние: %v", bad)
+	}
+	return fs, nil
+}
+
+func main() {
+	actual := flag.String("actual", "", "MusicXML вывода движка")
+	reference := flag.String("reference", "../reference/sosna-reference.musicxml", "MusicXML эталона")
+	flag.Parse()
+	if *actual == "" {
+		flag.Usage()
+		os.Exit(2)
+	}
+	fs, err := check(*actual, *reference)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	failed := 0
+	for _, f := range fs {
+		mark := "ок  "
+		if !f.OK {
+			mark = "FAIL"
+			failed++
+		}
+		fmt.Printf("%s %s — %s\n", mark, f.Name, f.Detail)
+	}
+	if failed > 0 {
+		os.Exit(1)
+	}
+}
