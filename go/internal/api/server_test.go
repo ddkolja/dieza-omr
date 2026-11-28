@@ -244,6 +244,25 @@ func (h testHTTP) uploadPDF(t *testing.T, cookie *http.Cookie) jobCard {
 	return job
 }
 
+func TestUploadStoresSourceWithExtension(t *testing.T) {
+	s := newTestStack(t)
+	h := s.serve(t)
+	cookie := s.cookie(s.account(t, 1))
+	job := h.uploadPDF(t, cookie)
+
+	var sourcePath string
+	if err := s.database.Pool().QueryRow(context.Background(),
+		`SELECT source_path FROM score WHERE id = $1`, job.ID).Scan(&sourcePath); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(sourcePath, ".pdf") {
+		t.Fatalf("source_path = %q, must end with .pdf", sourcePath)
+	}
+	if _, err := os.Stat(sourcePath); err != nil {
+		t.Fatalf("stored source missing: %v", err)
+	}
+}
+
 func (h testHTTP) start(t *testing.T, cookie *http.Cookie, id, body string) testResponse {
 	t.Helper()
 	return h.request(t, "POST", "/api/jobs/"+id+"/start", cookie, "application/json", strings.NewReader(body))

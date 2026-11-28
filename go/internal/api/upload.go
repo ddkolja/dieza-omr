@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"dieza-omr/internal/db"
+	"dieza-omr/internal/filestore"
 )
 
 // countOMRSheets — число листов (sheet#N) в .omr zip.
@@ -125,15 +126,25 @@ func (s *Server) handleUploadScore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Сохранение файла
-	storagePath := filepath.Join(s.cfg.StoragePath, "sources", sha256Hex[:2], sha256Hex[2:4])
-	if err := os.MkdirAll(storagePath, 0755); err != nil {
+	// Сохранение файла: <sha256><ext>, расширение по сигнатуре (.omr — по имени файла).
+	head := fileBytes
+	if len(head) > 16 {
+		head = head[:16]
+	}
+	ext := filestore.ExtFor(filename, head)
+	if ext == "" {
+		http.Error(w, "unsupported file type", http.StatusBadRequest)
+		return
+	}
+	if isOMR && ext != ".omr" {
+		ext = ".omr"
+	}
+	filePath := filestore.Path(s.cfg.StoragePath, sha256Hex, ext)
+	if err := os.MkdirAll(filepath.Dir(filePath), 0755); err != nil {
 		log.Printf("create storage dir: %v", err)
 		http.Error(w, "failed to save file", http.StatusInternalServerError)
 		return
 	}
-
-	filePath := filepath.Join(storagePath, sha256Hex)
 	if err := os.WriteFile(filePath, fileBytes, 0644); err != nil {
 		log.Printf("write file: %v", err)
 		http.Error(w, "failed to save file", http.StatusInternalServerError)
