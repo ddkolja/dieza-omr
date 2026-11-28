@@ -228,15 +228,57 @@
     }
     return head + '<pgHead func="all"><rend halign="right" valign="top" fontsize="110%"><num label="page">2</num></rend></pgHead>';
   }
-  // Нумерация тактов как в печати: затакт (number=0, implicit) — первый такт, дальше 2, 3, … Модель S.doc
-  // и MusicXML движка не меняются (там затакт = 0 по стандарту), сдвиг только в копии для Verovio.
+  // Слово не продолжается через такт, где у партии одни паузы: слог «ма» в конце такта, затем такт пауз и слог
+  // в следующем такте — разные слова (иначе Verovio тянет тире через пустой такт, а в оригинале там пусто).
+  // Распевы (ноты без текста между слогами) слово не рвут.
+  function breakWordsOverRests(part) {
+    const measures = [...part.getElementsByTagName('measure')];
+    const pitched = measures.map(m => m.getElementsByTagName('pitch').length > 0);
+    const byNum = new Map();
+    measures.forEach((m, mi) => {
+      for (const l of m.getElementsByTagName('lyric')) {
+        const k = l.getAttribute('number') || '1';
+        if (!byNum.has(k)) byNum.set(k, []);
+        byNum.get(k).push({ l, mi });
+      }
+    });
+    const set = (l, v) => { const s = l.getElementsByTagName('syllabic')[0]; if (s) s.textContent = v; };
+    const val = l => l.getElementsByTagName('syllabic')[0]?.textContent.trim();
+    for (const items of byNum.values()) {
+      for (let i = 0; i + 1 < items.length; i++) {
+        const a = items[i], b = items[i + 1], va = val(a.l), vb = val(b.l);
+        if (!((va === 'begin' || va === 'middle') && (vb === 'middle' || vb === 'end'))) continue;
+        let gap = false;
+        for (let mi = a.mi + 1; mi < b.mi; mi++) if (!pitched[mi]) gap = true;
+        if (!gap) continue;
+        set(a.l, va === 'begin' ? 'single' : 'end');
+        set(b.l, vb === 'middle' ? 'begin' : 'single');
+      }
+    }
+  }
+  // Копия документа для Verovio (S.doc и MusicXML движка не меняются):
+  //  1. нумерация тактов как в печати — затакт (number=0, implicit, так выдавал старый движок) становится
+  //     тактом 1, дальше 2, 3, …; новый движок уже выдаёт затакт с number=1;
+  //  2. последний слог строки текста в партии, у которого слово «продолжается» (begin/middle), но следующего
+  //     слога нет (слово переходит на страницу, которой нет), показываем законченным: иначе Verovio тянет
+  //     тире до конца системы через такты, где в оригинале нет ни текста, ни знаков.
   function displayDoc() {
-    const first = S.doc.querySelector('part > measure');
-    if (!first || !/^0+$/.test(first.getAttribute('number') || '')) return S.doc;
     const copy = S.doc.cloneNode(true);
-    for (const m of copy.getElementsByTagName('measure')) {
-      const n = m.getAttribute('number');
-      if (/^\d+$/.test(n || '')) m.setAttribute('number', String(Number(n) + 1));
+    const first = copy.querySelector('part > measure');
+    if (first && /^0+$/.test(first.getAttribute('number') || '')) {
+      for (const m of copy.getElementsByTagName('measure')) {
+        const n = m.getAttribute('number');
+        if (/^\d+$/.test(n || '')) m.setAttribute('number', String(Number(n) + 1));
+      }
+    }
+    for (const part of copy.getElementsByTagName('part')) breakWordsOverRests(part);
+    for (const part of copy.getElementsByTagName('part')) {
+      const last = new Map();
+      for (const l of part.getElementsByTagName('lyric')) last.set(l.getAttribute('number') || '1', l);
+      for (const l of last.values()) {
+        const syl = l.getElementsByTagName('syllabic')[0], v = syl?.textContent.trim();
+        if (v === 'begin') syl.textContent = 'single'; else if (v === 'middle') syl.textContent = 'end';
+      }
     }
     return copy;
   }
