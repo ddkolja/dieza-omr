@@ -6,3 +6,10 @@ OMR_PORT: "8142"
 OMR_STORAGE_PATH: "/var/lib/dieza-omr"
 OMR_DIEZA_URL: "https://dieza.net"
 OMR_APPLE_CLIENT_ID: ""
+
+# Миграции БД ведутся через Atlas (см. docs/MIGRATIONS-PLAN.md).
+# URL базы и dev-базы — секреты, они живут только в .env.
+OMR_ATLAS_DIALECT: "postgres"
+OMR_ATLAS_SCHEMA: "public"
+OMR_ATLAS_MIGRATIONS_DIR: "migrations"
+OMR_ATLAS_DEV_DATABASE: "dieza_omr_dev"
