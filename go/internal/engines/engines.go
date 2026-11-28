@@ -98,10 +98,14 @@ func List() []Info {
 	return out
 }
 
-// BuildArgs разбирает шаблон команды без оболочки: слова делятся по пробелам, затем в каждом слове
-// подставляются {input} и {output}. Значения с пробелами остаются одним аргументом.
+// BuildArgs разбирает шаблон команды без оболочки: слова делятся по пробелам,
+// двойные и одинарные кавычки группируют слово (пути с пробелами), затем в
+// каждом слове подставляются {input} и {output}.
 func BuildArgs(template, input, output string) ([]string, error) {
-	words := strings.Fields(template)
+	words, err := splitWords(template)
+	if err != nil {
+		return nil, err
+	}
 	if len(words) == 0 {
 		return nil, fmt.Errorf("пустая команда")
 	}
@@ -111,6 +115,48 @@ func BuildArgs(template, input, output string) ([]string, error) {
 		args[i] = r.Replace(w)
 	}
 	return args, nil
+}
+
+// splitWords делит строку на слова с учётом кавычек. Внутри кавычек пробелы
+// сохраняются, сами кавычки в слово не попадают.
+func splitWords(s string) ([]string, error) {
+	var (
+		words []string
+		cur   strings.Builder
+		quote rune
+		open  bool
+	)
+	flush := func() {
+		if open {
+			words = append(words, cur.String())
+			cur.Reset()
+			open = false
+		}
+	}
+	for _, r := range s {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+				continue
+			}
+			cur.WriteRune(r)
+			open = true
+		case r == '"' || r == '\'':
+			quote = r
+			open = true
+		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
+			flush()
+		default:
+			cur.WriteRune(r)
+			open = true
+		}
+	}
+	if quote != 0 {
+		return nil, fmt.Errorf("незакрытая кавычка в команде")
+	}
+	flush()
+	return words, nil
 }
 
 // Timeout — предельное время внешнего движка (OMR_ENGINE_TIMEOUT, например "45m"; по умолчанию 30 минут).

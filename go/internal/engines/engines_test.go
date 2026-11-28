@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -26,7 +27,7 @@ func TestExternalAvailability(t *testing.T) {
 	if Available("py-old") {
 		t.Error("external engine without command must be unavailable")
 	}
-	t.Setenv("OMR_ENGINE_PY_OLD_CMD", "/bin/true {input} {output}")
+	t.Setenv("OMR_ENGINE_PY_OLD_CMD", "engine --in {input} --out {output}")
 	if !Available("py-old") || EnvName("py-old") != "OMR_ENGINE_PY_OLD_CMD" {
 		t.Error("configured external engine must be available")
 	}
@@ -39,23 +40,54 @@ func TestBuildArgsKeepsSpaces(t *testing.T) {
 	}
 }
 
+const engineHelperEnv = "OMR_TEST_ENGINE_HELPER"
+
+// TestEngineHelperProcess — не тест, а исполняемый помощник: он же играет роль
+// внешнего движка в TestRunWritesOutput, поэтому фикстура не требует POSIX-shell.
+func TestEngineHelperProcess(t *testing.T) {
+	mode := os.Getenv(engineHelperEnv)
+	if mode == "" {
+		t.Skip("helper process for TestRunWritesOutput")
+	}
+	args := os.Args
+	for i, a := range args {
+		if a == "--" {
+			args = args[i+1:]
+			break
+		}
+	}
+	if len(args) < 2 {
+		t.Fatalf("helper wants <input> <output>, got %q", args)
+	}
+	if mode == "write" {
+		if err := os.WriteFile(args[1], []byte("<score-partwise/>"), 0o644); err != nil {
+			t.Fatalf("write output: %v", err)
+		}
+	}
+}
+
 func TestRunWritesOutput(t *testing.T) {
-	dir := t.TempDir()
-	script := filepath.Join(dir, "eng.sh")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '<score-partwise/>' > \"$2\"\n"), 0o755); err != nil {
+	exe, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("OMR_ENGINE_MUSVIT_CMD", script+" {input} {output}")
+	if strings.ContainsAny(exe, " 	") {
+		t.Skipf("helper binary path contains spaces: %q", exe)
+	}
+	dir := t.TempDir()
 	out := filepath.Join(dir, "out.musicxml")
+	t.Setenv(engineHelperEnv, "write")
+	t.Setenv("OMR_ENGINE_MUSVIT_CMD", exe+" -test.run=TestEngineHelperProcess -- {input} {output}")
 	if err := Run(context.Background(), "musvit", filepath.Join(dir, "in.pdf"), out); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(out); string(b) != "<score-partwise/>" {
 		t.Fatalf("got %q", b)
 	}
-	t.Setenv("OMR_ENGINE_MUSVIT_CMD", "/bin/true")
-	os.Remove(out)
-	if err := Run(context.Background(), "musvit", "in", out); err == nil {
+	_ = os.Remove(out)
+	// Тот же helper, но в режиме «движок ничего не записал».
+	t.Setenv(engineHelperEnv, "nowrite")
+	if err := Run(context.Background(), "musvit", filepath.Join(dir, "in.pdf"), out); err == nil {
 		t.Fatal("engine that writes nothing must fail")
 	}
 }
