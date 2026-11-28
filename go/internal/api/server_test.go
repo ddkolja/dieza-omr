@@ -31,7 +31,7 @@ import (
 )
 
 const repoRoot = "../../.."
-const scorePDF = "Ныне отпущаеши - П.Чесноков.pdf"
+const scorePDF = "testsets/fixtures/three-pages.pdf"
 const selectPages = `{"pages":[1,3],"language":"auto","layout":"original"}`
 
 type testStack struct {
@@ -238,10 +238,72 @@ func (h testHTTP) uploadPDF(t *testing.T, cookie *http.Cookie) jobCard {
 	}
 	var job jobCard
 	h.upload(t, cookie, scorePDF, pdf).want(t, 201).decode(t, &job)
-	if job.ID == "" || job.Name != strings.TrimSuffix(scorePDF, ".pdf") || job.PageCount != 3 || job.Status != "ready" || job.Exports == nil {
+	if job.ID == "" || job.Name != strings.TrimSuffix(filepath.Base(scorePDF), ".pdf") || job.PageCount != 3 || job.Status != "ready" || job.Exports == nil {
 		t.Fatalf("unexpected upload card: %+v", job)
 	}
 	return job
+}
+
+func TestUploadStoresSourceWithExtension(t *testing.T) {
+	s := newTestStack(t)
+	h := s.serve(t)
+	cookie := s.cookie(s.account(t, 1))
+	job := h.uploadPDF(t, cookie)
+
+	var sourcePath string
+	if err := s.database.Pool().QueryRow(context.Background(),
+		`SELECT source_path FROM score WHERE id = $1`, job.ID).Scan(&sourcePath); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(sourcePath, ".pdf") {
+		t.Fatalf("source_path = %q, must end with .pdf", sourcePath)
+	}
+	if _, err := os.Stat(sourcePath); err != nil {
+		t.Fatalf("stored source missing: %v", err)
+	}
+}
+
+func TestDuplicateUploadMigratesLegacySource(t *testing.T) {
+	s := newTestStack(t)
+	h := s.serve(t)
+	cookie := s.cookie(s.account(t, 1))
+	job := h.uploadPDF(t, cookie)
+
+	var stored string
+	if err := s.database.Pool().QueryRow(context.Background(),
+		`SELECT source_path FROM score WHERE id = $1`, job.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	// Сымитировать хранилище старого формата: <sha256> без расширения.
+	legacy := strings.TrimSuffix(stored, ".pdf")
+	if legacy == stored {
+		t.Fatalf("uploaded source has no extension: %q", stored)
+	}
+	if err := os.Rename(stored, legacy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.database.Pool().Exec(context.Background(),
+		`UPDATE score SET source_path = $1 WHERE id = $2`, legacy, job.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	pdf, err := os.ReadFile(filepath.Join(repoRoot, scorePDF))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.upload(t, cookie, scorePDF, pdf).want(t, 200)
+
+	var migrated string
+	if err := s.database.Pool().QueryRow(context.Background(),
+		`SELECT source_path FROM score WHERE id = $1`, job.ID).Scan(&migrated); err != nil {
+		t.Fatal(err)
+	}
+	if migrated != stored {
+		t.Fatalf("source_path = %q, want migrated %q", migrated, stored)
+	}
+	if _, err := os.Stat(stored); err != nil {
+		t.Fatalf("migrated file missing: %v", err)
+	}
 }
 
 func (h testHTTP) start(t *testing.T, cookie *http.Cookie, id, body string) testResponse {

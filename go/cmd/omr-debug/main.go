@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"log"
 	"os"
+	"path/filepath"
 
 	"dieza-omr/internal/dieza"
 	"dieza-omr/internal/ml"
@@ -123,7 +124,8 @@ func main() {
 		fmt.Println("no sheets")
 		return
 	}
-	rep, err := dieza.RunSheets(totalSheets, "/tmp/omr-debug-out.musicxml", "debug")
+	outPath := filepath.Join(os.TempDir(), "omr-debug-out.musicxml")
+	rep, err := dieza.RunSheets(totalSheets, outPath, "debug")
 	if err != nil {
 		log.Fatalf("run: %v", err)
 	}

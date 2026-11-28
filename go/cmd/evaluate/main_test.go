@@ -7,11 +7,13 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"dieza-omr/internal/testutil"
 )
 
 func TestEvaluateCLI(t *testing.T) {
 	dir := t.TempDir()
-	binary := filepath.Join(dir, "evaluate")
+	binary := filepath.Join(dir, "evaluate"+testutil.ExeSuffix())
 	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}

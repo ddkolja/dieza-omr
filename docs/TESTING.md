@@ -13,6 +13,14 @@
 
 `make check` требует отдельную PostgreSQL БД, Poppler, Verovio и ONNX Runtime. Он не должен обращаться к production. `make test` без `OMR_TEST_DATABASE_URL` пропускает PostgreSQL-интеграцию. Успешный smoke модели доказывает только возможность инференса, а не точность нот.
 
+## Платформы
+
+`go test ./...` из `go/` проходит на Linux, macOS и Windows: юнит-тесты не зависят от POSIX-shell и симлинков. Для `make check` нужны Go 1.27.4 с CGO и ONNX Runtime, Poppler (`pdfinfo`, `pdftoppm`), Verovio и `tesseract`; без них соответствующие тесты сами делают `t.Skip`, а проверка шапки остаётся без OCR.
+
+- Тесты внешних движков запускают helper-process через `os.Executable()` с `-test.run=TestEngineHelperProcess`, а не `sh`/`.sh`-фикстуры.
+- `OMR_ENGINE_<ID>_CMD` разбирается без оболочки: пути с пробелами заключать в двойные или одинарные кавычки.
+- Фикстура загрузки — `testsets/fixtures/three-pages.pdf` (3 страницы); PostgreSQL-тесты берут отдельную БД из `OMR_TEST_DATABASE_URL`.
+
 ## Измерение качества
 
 1. Выбрать один и тот же проверенный исходник и версию ground truth, например `testsets/choir/scores/sosna-taneev.pdf` и `testsets/choir/ground_truth/sosna-taneev.musicxml`.

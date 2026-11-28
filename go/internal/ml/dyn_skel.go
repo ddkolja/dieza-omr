@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -228,7 +229,12 @@ func ocrDynamic(gray *Grid8, x0, y0, x1, y1 int) string {
 	lines := tessLines(big, bw, bh, "eng", 7, "mpfrsz")
 	if os.Getenv("DIEZA_DEBUG") == "3" {
 		p, _ := grayToPNG(big, bw, bh)
-		os.Rename(p, fmt.Sprintf("/tmp/omr-dbg/crop_%d_%d.png", x0, y0))
+		dir := filepath.Join(os.TempDir(), "omr-dbg")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			fmt.Printf("  ocr debug dir: %v\n", err)
+		} else if err := os.Rename(p, filepath.Join(dir, fmt.Sprintf("crop_%d_%d.png", x0, y0))); err != nil {
+			fmt.Printf("  ocr debug crop: %v\n", err)
+		}
 		fmt.Printf("  ocr %d %d %v\n", x0, y0, lines)
 	}
 	if len(lines) != 1 {

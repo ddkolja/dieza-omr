@@ -23,6 +23,7 @@ import (
 	"dieza-omr/internal/db"
 	"dieza-omr/internal/dieza"
 	"dieza-omr/internal/engines"
+	"dieza-omr/internal/filestore"
 	"dieza-omr/internal/ml"
 )
 
@@ -90,6 +91,18 @@ func (w *Worker) processNext(ctx context.Context) error {
 	if err := os.MkdirAll(runDir, 0755); err != nil {
 		w.db.CompleteRun(ctx, run.ID, "error", ptr(err.Error()))
 		return fmt.Errorf("create run dir: %w", err)
+	}
+
+	// Источники старого формата (<sha256> без расширения) домигрируются лениво:
+	// внешние движки выбирают способ чтения по имени файла.
+	migrated, err := filestore.Ensure(ctx, w.db.Pool(), score.SourcePath)
+	if err != nil {
+		w.db.CompleteRun(ctx, run.ID, "error", ptr(err.Error()))
+		return fmt.Errorf("migrate source: %w", err)
+	}
+	if migrated != score.SourcePath {
+		log.Printf("source migrated: %s -> %s", score.SourcePath, migrated)
+		score.SourcePath = migrated
 	}
 
 	if isOMRFile(score.SourcePath) {

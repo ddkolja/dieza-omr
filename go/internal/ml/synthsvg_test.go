@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"dieza-omr/internal/testutil"
 )
 
 func TestSynthSVGExistingMusicXML(t *testing.T) {
@@ -84,7 +86,7 @@ func TestSynthSVGCoordinatesAndOverlap(t *testing.T) {
 func TestSynthMissingRasterizerDoesNotWrite(t *testing.T) {
 	bin := t.TempDir()
 	// Dependency detection must fail before running this placeholder.
-	if err := os.WriteFile(filepath.Join(bin, "verovio"), nil, 0700); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "verovio"+testutil.ExeSuffix()), nil, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
