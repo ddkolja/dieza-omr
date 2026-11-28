@@ -197,3 +197,19 @@
 ## Выкладка 2026-11-28 (метроном, шапка, номера тактов, «ё»)
 
 Ветка `fix/pickup-ghost-note-lyrics-lang`, коммит `9195c44` (+ подъём версии `score.js?v=` в `index.html`). Сервер `sniper` сверен read-only (плоская раскладка `/opt/dieza-omr/bin/`, статика `/home/ubuntu/dieza-omr/app/static`). Заменены worker (сборка `zig cc`, linux/amd64) и `score.js`/`index.html`; API не перезапускался. Откат: `worker.pre-metronome` → `worker`, `score.js.pre-measure-nums`, `index.html.pre-measure-nums`, затем `systemctl restart dieza-omr-worker`. После замены оба сервиса `active`, локальный `/health` ok, `score.js` на сервере совпадает с локальным по md5. Пользовательский прогон проверяет владелец.
+
+## Миграции БД на Atlas, baseline на проде (2026-11-28)
+
+Коммит `ada9d55` ветки `fix/pickup-ghost-note-lyrics-lang`: `atlas.hcl`, `migrations/atlas.sum`, `deploy/atlas-migrate.sh`, `tests/migrate.sh` на Atlas, `deploy/migrate.sh` удалён.
+
+**Сверка прода (read-only):** ни `omr_schema_migrations`, ни ревизий Atlas нет; есть 20 таблиц и столбцы `score.composer/lyricist/tempo`, `run.engine`. `pg_dump --schema-only` прода (PostgreSQL 17.10) восстановлен локально; `atlas schema diff --from <копия прода> --to file://migrations` → «Schemas are synced» (таблицы, столбцы, умолчания, ограничения, индексы; триггеры и функции бесплатная версия Atlas не сравнивает).
+
+**Выполнено на `sniper`:**
+1. Полная копия БД: `/var/backups/dieza-omr/dieza_omr-pre-atlas-20261128.dump` (root, 0600; 9 МБ базы, дамп 63 КБ).
+2. Бинарник `atlas` (community, linux/amd64, sha256 сверен) → `/opt/dieza-omr/bin/atlas`; каталог `/opt/dieza-omr/db/` (`atlas.hcl`, `migrations/`, `atlas-migrate.sh`, root).
+3. `atlas-migrate.sh baseline 005` с `OMR_ATLAS_DATABASE_URL=$OMR_DATABASE_URL`: DDL над таблицами приложения не выполнялся, создана только схема `atlas_schema_revisions` с таблицей ревизий (версия 005).
+4. После: `status` → OK, версия 005, ожидающих 0; повторный `apply` — no-op; строки до и после `account 10 / run 96 / score 14`, таблиц 20; оба сервиса `active`, `/health` ok. Бинарники API и worker не менялись.
+
+**Откат:** `DROP SCHEMA atlas_schema_revisions CASCADE;` (ничего другого baseline не создавал); данные — из дампа выше (`pg_restore`).
+
+**Ограничения:** `atlas migrate lint` в бесплатной версии Atlas ≥ 0.38 недоступен (Pro) — гейтом служит `mode=check` (ожидающие файлы + дрейф с `OMR_ATLAS_DEV_URL`). Старой таблицы `omr_schema_migrations` на проде не было. Каталог `/opt/dieza-omr/db/` нужно обновлять копированием при каждой новой миграции, пока выкладка не автоматизирована.
