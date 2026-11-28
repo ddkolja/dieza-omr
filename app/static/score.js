@@ -199,6 +199,9 @@
   const OPTIONS = {
     pageWidth: 2100, pageHeight: 2970, scale: 40, adjustPageHeight: true, header: 'auto', footer: 'none',
     breaks: 'encoded', svgViewBox: true, minLastJustification: 0, xmlIdSeed: 1, inputFrom: 'xml',
+    // Воздух вокруг знаков (темп, динамика, вилки, артикуляция): по умолчанию Verovio прижимает их к стану.
+    defaultTopMargin: 2, defaultBottomMargin: 2, dynamDist: 2, topMarginArtic: 1.5, bottomMarginArtic: 1.5,
+    spacingStaff: 14, spacingSystem: 10,
   };
   function pageHead() {
     const words = [...S.doc.querySelectorAll('credit > credit-words')].filter(w => w.textContent.trim());
@@ -225,10 +228,22 @@
     }
     return head + '<pgHead func="all"><rend halign="right" valign="top" fontsize="110%"><num label="page">2</num></rend></pgHead>';
   }
+  // Нумерация тактов как в печати: затакт (number=0, implicit) — первый такт, дальше 2, 3, … Модель S.doc
+  // и MusicXML движка не меняются (там затакт = 0 по стандарту), сдвиг только в копии для Verovio.
+  function displayDoc() {
+    const first = S.doc.querySelector('part > measure');
+    if (!first || !/^0+$/.test(first.getAttribute('number') || '')) return S.doc;
+    const copy = S.doc.cloneNode(true);
+    for (const m of copy.getElementsByTagName('measure')) {
+      const n = m.getAttribute('number');
+      if (/^\d+$/.test(n || '')) m.setAttribute('number', String(Number(n) + 1));
+    }
+    return copy;
+  }
   async function render() {
     await engine();
     ensureIds();
-    const xml = new XMLSerializer().serializeToString(S.doc);
+    const xml = new XMLSerializer().serializeToString(displayDoc());
     tk.setOptions(OPTIONS);
     if (!tk.loadData(xml)) throw Error('Не удалось отобразить ноты');
     let mei = tk.getMEI();
@@ -245,7 +260,7 @@
   }
   // Verovio рисует номер первого такта системы сам, но пропускает его там, где в начале такта стоит
   // другая пометка (рамка с цифрой на первой системе). Недостающие номера дорисовываем курсивом над
-  // станом слева, как в печати и Sibelius. Самый первый такт партитуры и затакт (n=0) не нумеруются.
+  // станом слева от стана (не над рамкой), как в печати и Sibelius. Нумерация сдвинута (см. displayDoc): затакт — такт 1. Самый первый такт партитуры не нумеруется.
   function systemNumbers(svg) {
     [...svg.querySelectorAll('g.system')].forEach((sys, i) => {
       const m = sys.querySelector('g.measure'), staff = m?.querySelector('g.staff');
@@ -255,11 +270,23 @@
       const b = lines[0].getBBox(), unit = (lines[4].getBBox().y - b.y) / 4;
       const t = document.createElementNS(NS.svg, 'text');
       t.setAttribute('class', 'measure-number');
-      t.setAttribute('x', b.x); t.setAttribute('y', b.y - unit * 0.9);
+      t.setAttribute('x', b.x - unit * 0.4); t.setAttribute('y', b.y - unit * 0.9); t.setAttribute('text-anchor', 'end');
       t.setAttribute('font-size', unit * 1.6); t.setAttribute('font-style', 'italic'); t.setAttribute('font-family', 'Times New Roman, serif');
       t.textContent = n;
       sys.append(t);
     });
+  }
+  // Темп (Adagio ♩ = 63): Verovio ставит блок вплотную к стану, а ноту — вплотную к слову. Поднимаем блок
+  // и добавляем зазор перед нотой; всё в долях интервала между линиями стана (не зависит от масштаба).
+  function tempoAir(svg) {
+    for (const g of svg.querySelectorAll('g.tempo')) {
+      const text = g.querySelector('text'), staff = g.closest('g.measure')?.querySelector('g.staff');
+      const lines = staff ? [...staff.querySelectorAll(':scope > path')].slice(0, 5) : [];
+      if (!text || lines.length < 5) continue;
+      const unit = (lines[4].getBBox().y - lines[0].getBBox().y) / 4;
+      for (const t of g.querySelectorAll('tspan[font-family="Leipzig"]')) t.setAttribute('dx', unit * 0.9);
+      text.setAttribute('transform', `translate(0 ${-unit * 1.3})`);
+    }
   }
   function showPage() {
     const svgText = tk.renderToSVG(S.page);
@@ -268,6 +295,7 @@
     const svg = document.importNode(doc.documentElement, true);
     S.paper.replaceChildren(svg);
     systemNumbers(svg);
+    tempoAir(svg);
     for (const g of svg.querySelectorAll('g.note, g.rest')) g.classList.add('selectable-note');
     if (S.sel) mark(S.sel);
     Player.repaint();
