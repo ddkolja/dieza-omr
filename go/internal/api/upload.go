@@ -108,6 +108,11 @@ func (s *Server) handleUploadScore(w http.ResponseWriter, r *http.Request) {
 		_ = s.db.Pool().QueryRow(ctx,
 			`SELECT composer IS NULL AND lyricist IS NULL AND tempo IS NULL, source_path FROM score WHERE id = $1`,
 			existingScoreID).Scan(&passportEmpty, &existingPath)
+		if migrated, err := filestore.Ensure(ctx, s.db.Pool(), existingPath); err != nil {
+			log.Printf("migrate duplicate source: %v", err)
+		} else {
+			existingPath = migrated
+		}
 		if passportEmpty {
 			go s.ocrScoreHeader(context.Background(), existingScoreID, existingPath, strings.HasSuffix(filename, ".pdf"))
 		}

@@ -263,6 +263,49 @@ func TestUploadStoresSourceWithExtension(t *testing.T) {
 	}
 }
 
+func TestDuplicateUploadMigratesLegacySource(t *testing.T) {
+	s := newTestStack(t)
+	h := s.serve(t)
+	cookie := s.cookie(s.account(t, 1))
+	job := h.uploadPDF(t, cookie)
+
+	var stored string
+	if err := s.database.Pool().QueryRow(context.Background(),
+		`SELECT source_path FROM score WHERE id = $1`, job.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	// Сымитировать хранилище старого формата: <sha256> без расширения.
+	legacy := strings.TrimSuffix(stored, ".pdf")
+	if legacy == stored {
+		t.Fatalf("uploaded source has no extension: %q", stored)
+	}
+	if err := os.Rename(stored, legacy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.database.Pool().Exec(context.Background(),
+		`UPDATE score SET source_path = $1 WHERE id = $2`, legacy, job.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	pdf, err := os.ReadFile(filepath.Join(repoRoot, scorePDF))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.upload(t, cookie, scorePDF, pdf).want(t, 200)
+
+	var migrated string
+	if err := s.database.Pool().QueryRow(context.Background(),
+		`SELECT source_path FROM score WHERE id = $1`, job.ID).Scan(&migrated); err != nil {
+		t.Fatal(err)
+	}
+	if migrated != stored {
+		t.Fatalf("source_path = %q, want migrated %q", migrated, stored)
+	}
+	if _, err := os.Stat(stored); err != nil {
+		t.Fatalf("migrated file missing: %v", err)
+	}
+}
+
 func (h testHTTP) start(t *testing.T, cookie *http.Cookie, id, body string) testResponse {
 	t.Helper()
 	return h.request(t, "POST", "/api/jobs/"+id+"/start", cookie, "application/json", strings.NewReader(body))
