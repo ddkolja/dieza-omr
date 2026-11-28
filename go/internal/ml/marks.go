@@ -1192,6 +1192,13 @@ func FindWords(gray, cls *Grid8, res *Result) {
 			plc = "above"
 		}
 		dy := roundI((c.St.LineY(0, float64(x0)) - float64(y1)) / IL * 10)
+		metro, metroBPM := "", 0
+		if tempo {
+			if n := readMetronome(gray, x1, y0, y1); n > 0 {
+				metro = fmt.Sprintf(`<direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>%d</per-minute></metronome></direction-type>`, n)
+				metroBPM = n
+			}
+		}
 		snd := ""
 		if entry != nil {
 			if entry.Cat == "tempo" {
@@ -1202,8 +1209,11 @@ func FindWords(gray, cls *Grid8, res *Result) {
 				snd = fmt.Sprintf(`<sound dynamics="%d"/>`, roundI(float64(*entry.Vel)/90*100))
 			}
 		}
-		xmlStr := fmt.Sprintf(`<direction placement="%s"><direction-type><words default-y="%d"%s>%s</words></direction-type>%s</direction>`,
-			plc, dy, style, xmlEscape(term), snd)
+		if metroBPM > 0 {
+			snd = fmt.Sprintf(`<sound tempo="%d"/>`, metroBPM)
+		}
+		xmlStr := fmt.Sprintf(`<direction placement="%s"><direction-type><words default-y="%d"%s>%s</words></direction-type>%s%s</direction>`,
+			plc, dy, style, xmlEscape(term), metro, snd)
 		if res.Directions == nil {
 			res.Directions = map[int][]Direction{}
 		}
@@ -1241,4 +1251,64 @@ func medianInt(v []int) int {
 	s := append([]int(nil), v...)
 	sort.Ints(s)
 	return s[len(s)/2]
+}
+
+var metronomeRe = regexp.MustCompile(`=\s*(\d{2,3})\b`)
+
+// readMetronome читает «♩ = N» справа от слова темпа (Adagio ♩=63): область от правого края
+// слова на 8 интерлайнов вправо, по высоте слова с запасом вверх на штиль ноты. Значок ноты
+// белый список не пропускает, остаются «=» и цифры. Единица всегда четверть: другие длительности
+// (с точкой, половинная) пока не различаются. Возвращает 0, если числа нет или оно вне 20..300.
+func readMetronome(gray *Grid8, x1, y0, y1 int) int {
+	pix, w, h := cropGrayPix(gray, y0-int(1.6*IL), x1+2, y1+int(0.4*IL), x1+int(8*IL))
+	if w == 0 || h == 0 {
+		return 0
+	}
+	// Значок ноты — самая левая связная компонента; читаем только то, что правее неё.
+	ink := NewGridB(w, h)
+	for i, v := range pix {
+		ink.Pix[i] = v < 150
+	}
+	if comps, _ := Components(ink); len(comps) > 1 {
+		left := comps[0]
+		for _, c := range comps {
+			if c.X0 < left.X0 {
+				left = c
+			}
+		}
+		if left.X1+1 < w-4 {
+			pix, w, h = cropGray(pix, w, h, left.X1+1)
+		}
+	}
+	text, conf := "", 0.0
+	if words, err := tessOneShot(pix, w, h, "eng", 7, "=0123456789"); err == nil {
+		for _, wd := range words {
+			text += wd.Text
+			if conf == 0 || wd.Conf < conf {
+				conf = wd.Conf
+			}
+		}
+	}
+	if os.Getenv("DIEZA_DEBUG") == "4" {
+		fmt.Printf("metronome crop %dx%d %q conf=%.0f\n", w, h, text, conf)
+	}
+	m := metronomeRe.FindStringSubmatch(text)
+	if m == nil || conf < 20 {
+		return 0
+	}
+	n, _ := strconv.Atoi(m[1])
+	if n < 20 || n > 300 {
+		return 0
+	}
+	return n
+}
+
+// cropGray отрезает от картинки w×h левые x0 столбцов.
+func cropGray(pix []uint8, w, h, x0 int) ([]uint8, int, int) {
+	nw := w - x0
+	out := make([]uint8, nw*h)
+	for y := 0; y < h; y++ {
+		copy(out[y*nw:(y+1)*nw], pix[y*w+x0:(y+1)*w])
+	}
+	return out, nw, h
 }

@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -207,6 +209,22 @@ func check(actualPath, referencePath string) ([]finding, error) {
 			}
 		}
 		add("нумерация тактов: measure-numbering=system", numbering == "system", "значение %q", numbering)
+	}
+
+	// Темп с листа: «Adagio ♩ = 63» — слово, метроном (четверть = 63) и sound tempo=63, не словарные 71.
+	if raw, err := os.ReadFile(actualPath); err == nil {
+		text := string(raw)
+		metro := regexp.MustCompile(`<metronome><beat-unit>quarter</beat-unit><per-minute>63</per-minute></metronome>`).MatchString(text)
+		add("темп: метроном четверть = 63", metro, "тег <metronome> с quarter/63 в выводе: %v", metro)
+		add("темп: sound tempo=63 (не словарное значение)", strings.Contains(text, `<sound tempo="63"/>`) && !strings.Contains(text, `<sound tempo="71"/>`), "sound tempo=63: %v, sound tempo=71: %v", strings.Contains(text, `<sound tempo="63"/>`), strings.Contains(text, `<sound tempo="71"/>`))
+		// Шапка: в печати Sibelius заголовок 18.9 пт, авторы 9.45 пт; раньше было 23 и 17.
+		sizes := map[string]int{}
+		for _, m := range regexp.MustCompile(`<credit-type>(\w+)</credit-type><credit-words[^>]*font-size="(\d+)"`).FindAllStringSubmatch(text, -1) {
+			n, _ := strconv.Atoi(m[2])
+			sizes[m[1]] = n
+		}
+		add("шапка: заголовок 18–20 пт", sizes["title"] >= 18 && sizes["title"] <= 20, "заголовок %d пт", sizes["title"])
+		add("шапка: композитор и автор слов 9–11 пт", sizes["composer"] >= 9 && sizes["composer"] <= 11 && sizes["lyricist"] >= 9 && sizes["lyricist"] <= 11, "композитор %d пт, автор слов %d пт", sizes["composer"], sizes["lyricist"])
 	}
 
 	// Сопрано: призрачная нота метронома (♩=63 над станом) давала E6; верх партии — A5.

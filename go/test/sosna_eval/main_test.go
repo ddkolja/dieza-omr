@@ -65,6 +65,23 @@ func TestChecksCatchRegressions(t *testing.T) {
 			wantBad: "нумерация тактов: measure-numbering=system",
 		},
 		{
+			name:    "нет метронома (знак темпа потерян)",
+			mutate:  func(s string) string { return strings.Replace(s, "<per-minute>63</per-minute>", "<per-minute>71</per-minute>", 1) },
+			wantBad: "темп: метроном четверть = 63",
+		},
+		{
+			name:    "темп из словаря вместо напечатанного",
+			mutate:  func(s string) string { return strings.Replace(s, `<sound tempo="63"/>`, `<sound tempo="71"/>`, 1) },
+			wantBad: "темп: sound tempo=63 (не словарное значение)",
+		},
+		{
+			name: "авторы слишком крупные (прежние 17 пт)",
+			mutate: func(s string) string {
+				return strings.Replace(s, `justify="right" valign="top" font-size="10"`, `justify="right" valign="top" font-size="17"`, 1)
+			},
+			wantBad: "шапка: композитор и автор слов 9–11 пт",
+		},
+		{
 			name: "сменили ритм сопрано (одиночная четверть растянута)",
 			mutate: func(s string) string {
 				return strings.Replace(s, "<duration>48</duration>", "<duration>96</duration>", 1)

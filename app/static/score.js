@@ -237,10 +237,29 @@
     for (const n of above) mei = mei.replace(new RegExp(`<verse ([^>]*)n="${n}"`, 'g'), `<verse $1n="${n}" place="above"`);
     tk.setOptions({ inputFrom: 'mei' });
     tk.loadData(mei);
+    S.measureNums = new Map([...mei.matchAll(/<measure\b[^>]*>/g)].map(m => [(m[0].match(/xml:id="([^"]+)"/) || [])[1], (m[0].match(/\bn="([^"]*)"/) || [])[1]]));
     S.pages = tk.getPageCount();
     S.page = Math.min(Math.max(1, S.page), S.pages);
     Player.invalidate();
     showPage();
+  }
+  // Verovio рисует номер первого такта системы сам, но пропускает его там, где в начале такта стоит
+  // другая пометка (рамка с цифрой на первой системе). Недостающие номера дорисовываем курсивом над
+  // станом слева, как в печати и Sibelius. Самый первый такт партитуры и затакт (n=0) не нумеруются.
+  function systemNumbers(svg) {
+    [...svg.querySelectorAll('g.system')].forEach((sys, i) => {
+      const m = sys.querySelector('g.measure'), staff = m?.querySelector('g.staff');
+      const n = m && S.measureNums?.get(m.getAttribute('id'));
+      if (!staff || !n || n === '0' || (S.page === 1 && i === 0) || m.querySelector('g.mNum')) return;
+      const lines = [...staff.querySelectorAll(':scope > path')].slice(0, 5); if (lines.length < 5) return;
+      const b = lines[0].getBBox(), unit = (lines[4].getBBox().y - b.y) / 4;
+      const t = document.createElementNS(NS.svg, 'text');
+      t.setAttribute('class', 'measure-number');
+      t.setAttribute('x', b.x); t.setAttribute('y', b.y - unit * 0.9);
+      t.setAttribute('font-size', unit * 1.6); t.setAttribute('font-style', 'italic'); t.setAttribute('font-family', 'Times New Roman, serif');
+      t.textContent = n;
+      sys.append(t);
+    });
   }
   function showPage() {
     const svgText = tk.renderToSVG(S.page);
@@ -248,6 +267,7 @@
     doc.querySelectorAll('style').forEach(x => x.remove());
     const svg = document.importNode(doc.documentElement, true);
     S.paper.replaceChildren(svg);
+    systemNumbers(svg);
     for (const g of svg.querySelectorAll('g.note, g.rest')) g.classList.add('selectable-note');
     if (S.sel) mark(S.sel);
     Player.repaint();

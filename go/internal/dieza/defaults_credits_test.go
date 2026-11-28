@@ -5,23 +5,24 @@ import (
 	"testing"
 )
 
-// TestDefaultsAndCreditsFontSizeBankersRounding — score.py:420 `round(size_sp*7.0)` —
-// Python round() округляет половину к чётному (round-half-to-even), не "вверх".
-// size_sp=3.5 -> size_sp*7.0=24.5 -> round-half-to-even даёт 24 (24 чётное), а
-// "+0.5"-округление (старая реализация) давало 25.
-func TestDefaultsAndCreditsFontSizeBankersRounding(t *testing.T) {
+// Кегль шапки считается по высоте рамки строки (creditFontPt), а не прежним size_sp*7:
+// владелец (28.11) счёл авторов слишком крупными (17 пт против 9.45 в печати).
+// Строка «x» без выносных элементов: 3.5 / 0.7 * 4.0 = 20 пт.
+func TestDefaultsAndCreditsFontSize(t *testing.T) {
+	t.Setenv("OMR_CREDIT_FONT_SCALE", "")
 	h := &Header{Lines: []HeaderLine{{Text: "x", Align: "center", SizeSp: 3.5, TopSp: 0}}}
 	out := defaultsAndCredits(h, "Score")
-	if !strings.Contains(out, `font-size="24"`) {
-		t.Fatalf("defaultsAndCredits(size_sp=3.5) = %s, хотел font-size=\"24\" (банковское округление 24.5->24)", out)
+	if !strings.Contains(out, `font-size="20"`) {
+		t.Fatalf("defaultsAndCredits(size_sp=3.5) = %s, хотел font-size=\"20\"", out)
 	}
 }
 
-// TestDefaultsAndCreditsFontSizeFloorBelow8 — минимум кегля 8pt сохраняется.
-func TestDefaultsAndCreditsFontSizeFloorBelow8(t *testing.T) {
+// Минимальный кегль шапки — 6 пт.
+func TestDefaultsAndCreditsFontSizeFloor(t *testing.T) {
+	t.Setenv("OMR_CREDIT_FONT_SCALE", "")
 	h := &Header{Lines: []HeaderLine{{Text: "x", Align: "center", SizeSp: 0.5, TopSp: 0}}}
 	out := defaultsAndCredits(h, "Score")
-	if !strings.Contains(out, `font-size="8"`) {
-		t.Fatalf("defaultsAndCredits(size_sp=0.5) = %s, хотел font-size=\"8\" (пол floor)", out)
+	if !strings.Contains(out, `font-size="6"`) {
+		t.Fatalf("defaultsAndCredits(size_sp=0.5) = %s, хотел font-size=\"6\" (пол)", out)
 	}
 }

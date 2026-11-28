@@ -3,6 +3,7 @@ package ml
 import (
 	"regexp"
 	"sort"
+	"strconv"
 
 	"dieza-omr/internal/knowledge"
 )
@@ -13,6 +14,7 @@ import (
 // (build/_doc_type/_mode) живёт в internal/dieza (ей нужны типы Measure/PartLabel из
 // пакета dieza) — см. go/internal/dieza/passport.go.
 var tempoWordsTagRe = regexp.MustCompile(`<words[^>]*>([^<]+)</words>`)
+var tempoPerMinuteRe = regexp.MustCompile(`<per-minute>(\d+)</per-minute>`)
 
 // Tempo — dieza_ml/passport.py:_tempo(results). results — срез страниц, как в остальном
 // ML-конвейере (ml.Result); используется только первая страница (Python: `results[:1]`,
@@ -42,6 +44,11 @@ func Tempo(results []*Result) (word string, bpm *int) {
 		}
 		e := knowledge.TermEntry(m[1])
 		if e != nil && e.Cat == "tempo" {
+			// Напечатанное число (♩ = 63) важнее среднего значения из словаря.
+			if pm := tempoPerMinuteRe.FindStringSubmatch(d.XML); pm != nil {
+				n, _ := strconv.Atoi(pm[1])
+				return m[1], &n
+			}
 			return m[1], knowledge.TempoBPM(e)
 		}
 	}

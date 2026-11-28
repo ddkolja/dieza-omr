@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -278,11 +279,7 @@ func defaultsAndCredits(h *Header, title string) string {
 			x = h.Page.LeftSp * 10
 		}
 		y := H - L.TopSp*10
-		// score.py:420 — round() = банковское округление (round-half-to-even), не "+0.5".
-		pt := roundInt(L.SizeSp * 7.0)
-		if pt < 8 {
-			pt = 8
-		}
+		pt := creditFontPt(L.Text, L.SizeSp)
 		typ := ""
 		if L.Role != "" {
 			typ = "<credit-type>" + L.Role + "</credit-type>"
@@ -1512,4 +1509,33 @@ var CLEF_XML = map[string]string{
 	"BASS":    "<clef><sign>F</sign><line>4</line></clef>",
 	"TREBLE8": "<clef><sign>G</sign><line>2</line><clef-octave-change>-1</clef-octave-change></clef>",
 	"TENOR8":  "<clef><sign>G</sign><line>2</line><clef-octave-change>-1</clef-octave-change></clef>",
+}
+
+// creditFontPt — кегль строки шапки в пунктах по высоте её рамки на скане (в интерлайнах).
+// Высота рамки у строк с выносными элементами (р, у, д, б, ...) примерно равна кеглю, у строк
+// из заглавных и «круглых» строчных (Сосна) — только высоте заглавной (≈0.7 кегля). Один
+// интерлайн печатного листа соответствует ≈4.0 пт кегля. Проверено на «Сосне»: заголовок
+// получается ≈18.9 пт, авторы ≈9.6 пт (в печати Sibelius 18.9 и 9.45). Множитель
+// OMR_CREDIT_FONT_SCALE (по умолчанию 1) позволяет уменьшить или увеличить шапку целиком.
+func creditFontPt(text string, sizeSp float64) int {
+	em := sizeSp
+	if !strings.ContainsAny(text, "рузфдбщцйpqgjydbhklft") {
+		em = sizeSp / 0.7
+	}
+	pt := em * 4.0 * creditFontScale()
+	// score.py:420 — round() = банковское округление (round-half-to-even), не "+0.5".
+	n := roundInt(pt)
+	if n < 6 {
+		n = 6
+	}
+	return n
+}
+
+func creditFontScale() float64 {
+	if s := os.Getenv("OMR_CREDIT_FONT_SCALE"); s != "" {
+		if v, err := strconv.ParseFloat(s, 64); err == nil && v > 0.2 && v < 5 {
+			return v
+		}
+	}
+	return 1
 }
