@@ -31,7 +31,7 @@ import (
 )
 
 const repoRoot = "../../.."
-const scorePDF = "Ныне отпущаеши - П.Чесноков.pdf"
+const scorePDF = "testsets/fixtures/three-pages.pdf"
 const selectPages = `{"pages":[1,3],"language":"auto","layout":"original"}`
 
 type testStack struct {
@@ -238,7 +238,7 @@ func (h testHTTP) uploadPDF(t *testing.T, cookie *http.Cookie) jobCard {
 	}
 	var job jobCard
 	h.upload(t, cookie, scorePDF, pdf).want(t, 201).decode(t, &job)
-	if job.ID == "" || job.Name != strings.TrimSuffix(scorePDF, ".pdf") || job.PageCount != 3 || job.Status != "ready" || job.Exports == nil {
+	if job.ID == "" || job.Name != strings.TrimSuffix(filepath.Base(scorePDF), ".pdf") || job.PageCount != 3 || job.Status != "ready" || job.Exports == nil {
 		t.Fatalf("unexpected upload card: %+v", job)
 	}
 	return job
