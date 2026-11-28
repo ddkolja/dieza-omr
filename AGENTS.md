@@ -7,6 +7,7 @@
 | Файл | Содержание |
 |---|---|
 | `docs/ARCHITECTURE.md` | Единый источник правды: надо актуализировать |
+| `docs/MIGRATIONS-PLAN.md` | Переход миграций БД на Atlas: параметры, фазы, риски |
 | `.env.example` / `config.yaml` | Шаблон окружения / несекретные параметры |
 
 ## Размещение md-файлов (конвенция)
@@ -67,6 +68,14 @@ go/internal/dbtest  # одноразовая схема в dieza_omr_test для
 - Каждая ошибка: `fmt.Errorf("context: %w", err)`.
 - Сетевые вызовы: `context.WithTimeout`; exponential backoff при реконнектах.
 - Логирование: `log/slog` (structured logging); `_ = err` — только с комментарием.
+
+## Миграции БД (Atlas)
+
+- Схема PostgreSQL ведётся через Atlas CLI; переход с самописного `deploy/migrate.sh` описан в `docs/MIGRATIONS-PLAN.md`.
+- URL целевой и dev-базы — только в `.env` (`OMR_ATLAS_DATABASE_URL`, `OMR_ATLAS_DEV_URL`); несекретные настройки — в `config.yaml` (`OMR_ATLAS_DIALECT`, `OMR_ATLAS_SCHEMA`, `OMR_ATLAS_MIGRATIONS_DIR`, `OMR_ATLAS_DEV_DATABASE`).
+- Применять схему только через `atlas migrate apply` (обёртка `make migrate`); SQL-файлы вручную не запускать, применённые миграции не править.
+- Новый DDL: `atlas migrate diff <name>` либо новый файл + `atlas migrate hash`, затем `atlas migrate lint`.
+- До завершения фазы 3 плана действует текущий runner, и `004`/`005` через него не применяются (P0-8 в `docs/tarable.md`).
 
 ## Тестирование
 
