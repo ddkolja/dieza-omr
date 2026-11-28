@@ -213,3 +213,13 @@
 **Откат:** `DROP SCHEMA atlas_schema_revisions CASCADE;` (ничего другого baseline не создавал); данные — из дампа выше (`pg_restore`).
 
 **Ограничения:** `atlas migrate lint` в бесплатной версии Atlas ≥ 0.38 недоступен (Pro) — гейтом служит `mode=check` (ожидающие файлы + дрейф с `OMR_ATLAS_DEV_URL`). Старой таблицы `omr_schema_migrations` на проде не было. Каталог `/opt/dieza-omr/db/` нужно обновлять копированием при каждой новой миграции, пока выкладка не автоматизирована.
+
+## База dieza_omr перенесена на PostgreSQL 19 (2026-11-28)
+
+**Что сделано на `sniper`:** из репозитория PGDG (`/etc/apt/sources.list.d/pgdg.sources`, ключ сверен по отпечатку) поставлен `postgresql-19` 19.0-2 (заодно обновлена `libpq5` до 19.0). Создан отдельный кластер `19/main` на порту **5433** (UTF8, `C.UTF-8`, libc), в нём роль `dieza_omr` (хеш пароля скопирован без вывода) и база `dieza_omr` с тем же владельцем. Кластер `17/main` (порт 5432) общий с другими сервисами (`sellbuy-*`, `crm`) и **не менялся**.
+
+**Переключение:** остановлены API и worker; свежий `pg_dump -Fc` базы 17 → `/var/backups/dieza-omr/dieza_omr-pre-pg19-20261128.dump` (root, 0600); `pg_restore` в 19; `vacuumdb --analyze-only`; построчное сравнение числа строк по всем таблицам (`account 10 / run 96 / score 14`, схема `atlas_schema_revisions` тоже) — совпало; `atlas schema diff` 19 против 17 — «Schemas are synced». В `/opt/dieza-omr/.env` порт в `OMR_DATABASE_URL` изменён с 5432 на 5433 (копия: `.env.pre-pg19`). Сервисы запущены, оба `active`, `/health` ok, `atlas-migrate.sh status` → OK, версия 005, журналы без ошибок. Простой API — около минуты.
+
+**Откат:** `cp -p /opt/dieza-omr/.env.pre-pg19 /opt/dieza-omr/.env && systemctl restart dieza-omr-worker dieza-omr-api` — приложение снова на базе 17. База `dieza_omr` в кластере 17 осталась нетронутой, но данные, записанные после переключения, в ней не появятся (при откате их нужно перенести из 19).
+
+**Открыто:** удалять ли старую `dieza_omr` из кластера 17 — отдельное решение владельца (после периода наблюдения). Локально на Mac поставлен `postgresql@19` (keg-only; `PATH` по-прежнему указывает на 16.16); `tests/migrate.sh` проходит и на 19.0.
