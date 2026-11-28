@@ -14,6 +14,9 @@ type item struct {
 	rest  *Sym
 	heads []*Sym
 	X     float64
+	// shared — аккорд положен в оба голоса сразу (voiceSplit): лигу тогда получает один из них по направлению.
+	// Аккорд ровно в одном голосе (например, целая нота без штиля) оставляет себе все лиги.
+	shared bool
 }
 
 // subChord — _sub(score.py:38): копия аккорда, ограниченная головками (точки per-head).
@@ -258,6 +261,7 @@ func voiceSplit(chords []*Chord, rests []*Sym, il float64, single, chordal bool)
 					d := itemDur(col[i])
 					it := col[i]
 					it.heads = heads // Python: out[v].append((c, heads)) в обе голоса
+					it.shared = true
 					out[1] = append(out[1], it)
 					out[2] = append(out[2], it)
 					maxAd(1, d)
@@ -403,6 +407,9 @@ func events(items []item, staff *Staff, ctx *StaffContext, acc map[[2]any]int, s
 		}
 		own := voice == 0 ||
 			(c.Up != nil && ((*c.Up && voice == 1) || (!*c.Up && voice == 2)))
+		if !it.shared {
+			own = true
+		}
 		keep := func(plc string) bool {
 			if own {
 				return true

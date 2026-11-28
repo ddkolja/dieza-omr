@@ -68,6 +68,11 @@ type xmlScore struct {
 					Text string `xml:"text"`
 				} `xml:"lyric"`
 				Numbering string `xml:"measure-numbering"`
+				Notations *struct {
+					Slurs []struct {
+						Type string `xml:"type,attr"`
+					} `xml:"slur"`
+				} `xml:"notations"`
 			} `xml:",any"`
 		} `xml:"measure"`
 	} `xml:"part"`
@@ -201,10 +206,40 @@ func check(actualPath, referencePath string) ([]finding, error) {
 			"нот с иным смещением: %d", offsetBad)
 	}
 
-	// Затакт: первый такт неполный, нумеруется как 0 и implicit.
+	// Лига баса: начинается на целой ноте такта 13 и заканчивается в такте 14 (раньше начало терялось:
+	// аккорд без штиля в двухголосном стане получал лигу «вниз» только во втором голосе).
+	if len(asc.Parts) == 4 {
+		count := func(bar int, typ string) int {
+			n := 0
+			if bar >= len(asc.Parts[3].Measures) {
+				return 0
+			}
+			for _, e := range asc.Parts[3].Measures[bar-1].Elements {
+				if e.Notations != nil {
+					for _, s := range e.Notations.Slurs {
+						if s.Type == typ {
+							n++
+						}
+					}
+				}
+			}
+			return n
+		}
+		add("бас: лига с такта 13 на такт 14", count(13, "start") == 1 && count(14, "stop") == 1,
+			"такт 13: начал %d, такт 14: концов %d", count(13, "start"), count(14, "stop"))
+	}
+
+	// Затакт: первый такт неполный, нумеруется как 1 (как в печати) и implicit; дальше 2, 3, … без пропусков.
 	if len(asc.Parts) > 0 && len(asc.Parts[0].Measures) > 0 {
 		m := asc.Parts[0].Measures[0]
-		add("затакт: number=0 implicit=yes", m.Number == "0" && m.Implicit == "yes", "number=%q implicit=%q", m.Number, m.Implicit)
+		add("затакт: number=1 implicit=yes", m.Number == "1" && m.Implicit == "yes", "number=%q implicit=%q", m.Number, m.Implicit)
+		seq := true
+		for i, pm := range asc.Parts[0].Measures {
+			if pm.Number != strconv.Itoa(i+1) {
+				seq = false
+			}
+		}
+		add("номера тактов 1..N подряд", seq, "партия 1 из %d тактов", len(asc.Parts[0].Measures))
 		numbering := ""
 		for _, e := range m.Elements {
 			if e.Numbering != "" {
@@ -217,6 +252,10 @@ func check(actualPath, referencePath string) ([]finding, error) {
 	// Темп с листа: «Adagio ♩ = 63» — слово, метроном (четверть = 63) и sound tempo=63, не словарные 71.
 	if raw, err := os.ReadFile(actualPath); err == nil {
 		text := string(raw)
+		// Динамики и вилок на этих двух страницах в эталоне нет: любые такие знаки — ложные срабатывания
+		// (раньше значок «>» меньше интервала стана читался как sf в 16-м такте).
+		add("нет ложной динамики и вилок", strings.Count(text, "<dynamics")+strings.Count(text, "<wedge") == 0,
+			"динамик: %d, вилок: %d", strings.Count(text, "<dynamics"), strings.Count(text, "<wedge"))
 		metro := regexp.MustCompile(`<metronome><beat-unit>quarter</beat-unit><per-minute>63</per-minute></metronome>`).MatchString(text)
 		add("темп: метроном четверть = 63", metro, "тег <metronome> с quarter/63 в выводе: %v", metro)
 		add("темп: sound tempo=63 (не словарное значение)", strings.Contains(text, `<sound tempo="63"/>`) && !strings.Contains(text, `<sound tempo="71"/>`), "sound tempo=63: %v, sound tempo=71: %v", strings.Contains(text, `<sound tempo="63"/>`), strings.Contains(text, `<sound tempo="71"/>`))

@@ -53,9 +53,24 @@ func TestChecksCatchRegressions(t *testing.T) {
 			wantBad: "текст: заглавные только в начале и после . ! ?",
 		},
 		{
+			name: "потерянное начало лиги баса",
+			mutate: func(s string) string {
+				i := strings.Index(s, `<part id="P4"`) // начало лиги именно в партии баса
+				return s[:i] + strings.Replace(s[i:], `<slur type="start" number="1" placement="below"/>`, ``, 1)
+			},
+			wantBad: "бас: лига с такта 13 на такт 14",
+		},
+		{
+			name: "ложная динамика sf",
+			mutate: func(s string) string {
+				return strings.Replace(s, "</attributes>", "</attributes><direction><direction-type><dynamics><sf/></dynamics></direction-type></direction>", 1)
+			},
+			wantBad: "нет ложной динамики и вилок",
+		},
+		{
 			name:    "затакт нумерован как обычный такт",
-			mutate:  func(s string) string { return strings.Replace(s, `number="0" implicit="yes"`, `number="1"`, 1) },
-			wantBad: "затакт: number=0 implicit=yes",
+			mutate:  func(s string) string { return strings.Replace(s, `number="1" implicit="yes"`, `number="2"`, 1) },
+			wantBad: "затакт: number=1 implicit=yes",
 		},
 		{
 			name: "нет нумерации по системам",

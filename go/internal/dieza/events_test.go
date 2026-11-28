@@ -68,3 +68,44 @@ func TestEventsRestFallsBackToShapeWhenOverrideUnparseable(t *testing.T) {
 		t.Fatalf("Dur с неразбираемым override = %v, хотел номинальную %v", evs[0].Dur, want)
 	}
 }
+
+// slurTestChord — аккорд без штиля (целая нота, Up==nil) с началом лиги «вниз».
+func slurTestChord() (*Chord, *Sym) {
+	h := &Sym{ID: 1, CX: 5, CY: 20}
+	return &Chord{X: 5, Heads: []*Sym{h}, Alters: map[int]string{}, SlurStart: []string{"below"}}, h
+}
+
+// TestEventsSlurKeptOnChordOfSingleVoice — лига на целой ноте без штиля в двухголосном стане: аккорд
+// лежит ровно в одном голосе (первом), а раньше начало лиги «вниз» оставлялось только у второго
+// голоса и пропадало («Сосна», бас, такт 13: лига с целой ноты на такт 14).
+func TestEventsSlurKeptOnChordOfSingleVoice(t *testing.T) {
+	staff := &Staff{Lines: [5][]StaffPoint{
+		{{X: 0, Y: 0}}, {{X: 0, Y: 10}}, {{X: 0, Y: 20}}, {{X: 0, Y: 30}}, {{X: 0, Y: 40}},
+	}}
+	ctx := &StaffContext{Clef: "TREBLE"}
+	for _, voice := range []int{1, 2} {
+		c, h := slurTestChord()
+		evs := events([]item{{kind: "c", chord: c, heads: []*Sym{h}, X: c.X}}, staff, ctx, map[[2]any]int{}, nil, voice)
+		if len(evs) != 1 || len(evs[0].SlurStart) != 1 {
+			t.Fatalf("голос %d: аккорд лежит только в нём, начало лиги должно сохраниться: %+v", voice, evs)
+		}
+	}
+}
+
+// TestEventsSlurOfSharedChordGoesToOneVoice — аккорд, лежащий в обоих голосах, по-прежнему отдаёт
+// лигу только одному из них (по направлению), иначе она задвоится.
+func TestEventsSlurOfSharedChordGoesToOneVoice(t *testing.T) {
+	staff := &Staff{Lines: [5][]StaffPoint{
+		{{X: 0, Y: 0}}, {{X: 0, Y: 10}}, {{X: 0, Y: 20}}, {{X: 0, Y: 30}}, {{X: 0, Y: 40}},
+	}}
+	ctx := &StaffContext{Clef: "TREBLE"}
+	got := map[int]int{}
+	for _, voice := range []int{1, 2} {
+		c, h := slurTestChord()
+		evs := events([]item{{kind: "c", chord: c, heads: []*Sym{h}, X: c.X, shared: true}}, staff, ctx, map[[2]any]int{}, nil, voice)
+		got[voice] = len(evs[0].SlurStart)
+	}
+	if got[1] != 0 || got[2] != 1 {
+		t.Fatalf("лига «вниз» общего аккорда: голос 1 получил %d, голос 2 получил %d, хотел 0 и 1", got[1], got[2])
+	}
+}

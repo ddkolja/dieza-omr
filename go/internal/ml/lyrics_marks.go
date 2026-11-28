@@ -256,7 +256,9 @@ func FindMarks(gray, cls *Grid8, res *Result) {
 	for _, g := range groups {
 		y0, x0, y1, x1 := g.Y0, g.X0, g.Y1, g.X1
 		h, w := y1-y0, x1-x0
-		if !(0.7*IL <= float64(h) && float64(h) <= 2.6*IL && 0.6*IL <= float64(w) && float64(w) <= 7*IL) {
+		// Нижняя граница высоты — интервал стана: настоящая динамика (p, pp, mf …) в жирном курсиве выше
+		// 1.1 интервала, а акцент «>» и похожие значки (≈0.75 интервала) раньше принимались за sf.
+		if !(1.0*IL <= float64(h) && float64(h) <= 2.6*IL && 0.6*IL <= float64(w) && float64(w) <= 7*IL) {
 			continue
 		}
 		var st *MLStaff

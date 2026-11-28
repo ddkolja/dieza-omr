@@ -964,18 +964,13 @@ func ExportMusicXML(measures []*Measure, path, title string, choir bool, singleS
 		prevVal := 0
 		prevShown := true
 		for no, m := range measures {
-			number := no
+			// Нумерация как в печати: затакт (если он есть) — такт 1, дальше 2, 3, … Всегда no+1.
 			pickup := no == 0 && measureHasPickup(measures, 0)
 			var x []string
 			if pickup {
-				x = append(x, `<measure number="0" implicit="yes">`)
+				x = append(x, `<measure number="1" implicit="yes">`)
 			} else {
-				if measureHasPickup(measures, 0) {
-					x = append(x, fmt.Sprintf(`<measure number="%d">`, no))
-				} else {
-					x = append(x, fmt.Sprintf(`<measure number="%d">`, no+1))
-				}
-				_ = number
+				x = append(x, fmt.Sprintf(`<measure number="%d">`, no+1))
 			}
 			if no == 0 {
 				// Номера тактов проставляет движок (как Sibelius): показывать в начале каждой
