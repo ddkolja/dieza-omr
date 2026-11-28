@@ -38,6 +38,9 @@ const bassStepOffset = -1
 // расхождение ритма баса теперь — ошибка движка, а не эталона.
 var knownBassRhythmDeviations = []int{}
 
+// Известный остаток: в одной из партий последнее «тёт.» всё ещё читается как «тет.».
+const knownYoMisses = 1
+
 type finding struct {
 	Name   string
 	OK     bool
@@ -223,6 +226,9 @@ func check(actualPath, referencePath string) ([]finding, error) {
 			n, _ := strconv.Atoi(m[2])
 			sizes[m[1]] = n
 		}
+		// «ё» в тексте: «у-тё-се», «рас-тёт», «всё» — тесты ставили «е» (рамка слога обрезана по верху).
+		yo := strings.Count(text, "<text>тё</text>") + strings.Count(text, "<text>тёт") + strings.Count(text, "<text>всё")
+		add("текст: «ё» сохранена («утёсе», «растёт», «всё»)", yo >= 14 && strings.Count(text, "<text>тет,</text>")+strings.Count(text, "<text>тет.</text>") <= knownYoMisses, "слогов с ё: %d (ждали не меньше 14)", yo)
 		add("шапка: заголовок 18–20 пт", sizes["title"] >= 18 && sizes["title"] <= 20, "заголовок %d пт", sizes["title"])
 		add("шапка: композитор и автор слов 9–11 пт", sizes["composer"] >= 9 && sizes["composer"] <= 11 && sizes["lyricist"] >= 9 && sizes["lyricist"] <= 11, "композитор %d пт, автор слов %d пт", sizes["composer"], sizes["lyricist"])
 	}

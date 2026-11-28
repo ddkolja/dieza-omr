@@ -294,7 +294,9 @@ func ocrOne(pix []uint8, w, h int, lang string) (string, float64) {
 		scales = append(scales, s)
 	}
 	sort.Float64s(scales)
+	cyr := isCyrillicLang(lang)
 	best, bestConf := "", 0.0
+	var yo string // чтение с «ё», если какой-то проход его увидел
 	for _, k := range scales {
 		ipix, iw, ih := canvas, cw, ch
 		if k != 1.0 {
@@ -305,12 +307,50 @@ func ocrOne(pix []uint8, w, h int, lang string) (string, float64) {
 			if conf > bestConf {
 				best, bestConf = text, conf
 			}
-			if conf >= 90 {
+			if cyr && strings.ContainsRune(strings.ToLower(text), 'ё') && conf >= 40 && yo == "" {
+				yo = text
+			}
+			if conf >= 90 && !cyr {
 				return best, bestConf
 			}
 		}
 	}
-	return best, bestConf
+	return preferYo(best, yo), bestConf
+}
+
+func isCyrillicLang(lang string) bool {
+	for _, l := range strings.Split(lang, "+") {
+		switch l {
+		case "rus", "ukr", "bul", "chu", "cyr":
+			return true
+		}
+	}
+	return false
+}
+
+// preferYo: tesseract в режиме psm 8 часто теряет точки над «ё» («тё» -> «те»), а в psm 7/10 читает верно.
+// Если чтение с «ё» отличается от лучшего только этим (по буквам), берём его: точки над «е» сами не
+// появляются, а потерять их при чтении легко.
+func preferYo(best, yo string) string {
+	if yo == "" || strings.ContainsRune(strings.ToLower(best), 'ё') {
+		return best
+	}
+	letters := func(s string) string {
+		var sb strings.Builder
+		for _, r := range strings.ToLower(s) {
+			if unicode.IsLetter(r) {
+				if r == 'ё' {
+					r = 'е'
+				}
+				sb.WriteRune(r)
+			}
+		}
+		return sb.String()
+	}
+	if letters(best) == letters(yo) {
+		return yo
+	}
+	return best
 }
 
 // parallelMap — concurrent.futures.ThreadPoolExecutor(OCR_WORKERS).map: применяет fn к

@@ -55,6 +55,7 @@ func ocrBoxes(gray *Grid8, boxes []lineBox, lang string) []ocrResult {
 			return ocrResult{}
 		}
 		text, conf := ocrOne(pix, w, h, lang)
+		text = recoverYo(gray, b, text, lang)
 		return ocrResult{text, conf}
 	})
 }
@@ -548,4 +549,29 @@ func joinedWordsOf(lines []lineTexts) []string {
 		}{l.Words, l.Texts, l.Dashes}
 	}
 	return joinedWords(conv)
+}
+
+// recoverYo возвращает «ё», потерянную потому, что рамка слога обрезана по верху буквы: сегментация
+// текста не всегда включает две точки над «е», и тогда распознавателю их просто не показали.
+// Для кириллического слога с «е» без «ё» читаем ещё раз по рамке, поднятой на полинтерлайна, и
+// принимаем чтение только если оно отличается от прежнего одной «ё» (preferYo сравнивает буквы).
+func recoverYo(gray *Grid8, b lineBox, text, lang string) string {
+	low := strings.ToLower(text)
+	if !isCyrillicLang(lang) || !strings.ContainsRune(low, 'е') || strings.ContainsRune(low, 'ё') {
+		return text
+	}
+	pad := int(0.15 * IL)
+	pix, w, h := cropGrayPix(gray, b.Y0-int(0.55*IL), b.X0-pad, b.Y1+4+1, b.X1+pad+1)
+	if w == 0 || h == 0 {
+		return text
+	}
+	canvas, cw, ch := padCanvas(pix, w, h, maxI(8, h/3))
+	if ch < 100 {
+		canvas, cw, ch = resizeGray(canvas, cw, ch, 100/float64(ch))
+	}
+	cand, conf := tess(canvas, cw, ch, lang, 7)
+	if conf < 30 {
+		return text
+	}
+	return preferYo(text, cand)
 }

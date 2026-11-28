@@ -65,8 +65,15 @@ func TestChecksCatchRegressions(t *testing.T) {
 			wantBad: "нумерация тактов: measure-numbering=system",
 		},
 		{
-			name:    "нет метронома (знак темпа потерян)",
-			mutate:  func(s string) string { return strings.Replace(s, "<per-minute>63</per-minute>", "<per-minute>71</per-minute>", 1) },
+			name:    "«ё» потеряна («тёт» → «тет»)",
+			mutate:  func(s string) string { return strings.ReplaceAll(s, "<text>тёт.</text>", "<text>тет.</text>") },
+			wantBad: "текст: «ё» сохранена (\u00abутёсе\u00bb, \u00abрастёт\u00bb, \u00abвсё\u00bb)",
+		},
+		{
+			name: "нет метронома (знак темпа потерян)",
+			mutate: func(s string) string {
+				return strings.Replace(s, "<per-minute>63</per-minute>", "<per-minute>71</per-minute>", 1)
+			},
 			wantBad: "темп: метроном четверть = 63",
 		},
 		{
