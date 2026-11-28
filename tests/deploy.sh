@@ -130,7 +130,7 @@ new_stage() {
     printf '%s static\n' "$1" > "$stage/static/ui.js"
     cp "$stage/static/ui.js" "$stage/static/sample.pdf"
     cp "$stage/static/ui.js" "$stage/static/index.html"
-    cp deploy/migrate.sh deploy/runtime-check.sh "$stage/"
+    cp deploy/atlas-migrate.sh deploy/runtime-check.sh atlas.hcl "$stage/"
 }
 : > "$TRACE"
 new_stage good

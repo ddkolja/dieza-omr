@@ -149,8 +149,7 @@
   Atlas CLI: `atlas migrate diff/apply/lint`, ledger `atlas_schema_revisions`,
   существующие базы переводятся через `atlas migrate apply --baseline`. План,
   параметры подключения и фазы — [MIGRATIONS-PLAN.md](MIGRATIONS-PLAN.md).
-  Правку `deploy/migrate.sh` до перехода не делаем: пункт остаётся открытым,
-  пока не выполнена фаза 3 плана.
+  **Исполнено в репозитории:** `atlas.hcl`, `migrations/atlas.sum`, `deploy/atlas-migrate.sh`, `deploy/migrate.sh` удалён, `tests/migrate.sh` переписан на Atlas. Пункт закрывается после baseline на проде (фаза 2, прод).
 
 ## P1 — архитектурные дефекты
 

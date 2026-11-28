@@ -61,26 +61,26 @@ OMR_ATLAS_DEV_URL=postgres://user:***@localhost:5432/dieza_omr_dev?sslmode=disab
 ## 4. План работ
 
 Фаза 0 — предусловия
-- [ ] Установить Atlas CLI (Windows: `winget install ariga.atlas`; macOS: `brew install ariga/tap/atlas`; Linux: официальный скрипт).
-- [ ] Создать dev-базу `dieza_omr_dev` на локальном PostgreSQL 18 (docker не обязателен).
+- [x] Установить Atlas CLI (Windows: `winget install ariga.atlas`; macOS: `brew install ariga/tap/atlas`; Linux: официальный скрипт).
+- [x] Создать dev-базу `dieza_omr_dev` на локальном PostgreSQL 18 (docker не обязателен).
 - [ ] Убедиться, что на целевой базе известен фактический fingerprint схемы (`pg_dump --schema-only`) — это вход для baseline.
 
 Фаза 1 — версионированный каталог
-- [ ] Добавить `atlas.hcl` (env `local` и `prod`, одинаковый `dir`, разные `url`).
-- [ ] Пропустить существующие `001`–`005` через `atlas migrate hash`, получить `atlas.sum`.
-- [ ] Проверить, что `atlas migrate lint --dir file://migrations --dev-url "$OMR_ATLAS_DEV_URL"` проходит (или фиксирует осознанные замечания).
-- [ ] Переименований файлов не делать: имена остаются, меняется только учёт.
+- [x] Добавить `atlas.hcl` (env `local` и `prod`, одинаковый `dir`, разные `url`).
+- [x] Пропустить существующие `001`–`005` через `atlas migrate hash`, получить `atlas.sum`.
+- [ ] ~~`atlas migrate lint`~~ недоступен в бесплатной версии Atlas (>= 0.38, только Pro); вместо него `make migrate mode=check` (ожидающие файлы + дрейф).
+- [x] Переименований файлов не делать: имена остаются, меняется только учёт.
 
 Фаза 2 — baseline существующих баз
-- [ ] Чистая база: `atlas migrate apply` с нуля, затем `atlas migrate status` — все ревизии applied.
+- [x] Чистая база: `atlas migrate apply` с нуля, затем `atlas migrate status` — все ревизии applied.
 - [ ] Существующая база (production и staging): `atlas migrate apply --baseline 005` после сверки `pg_dump`.
   Baseline фиксирует «до 005 уже применено», не выполняя DDL; данные не трогаются.
 - [ ] Для баз, где `004`/`005` применялись вручную: сверить колонки `score.composer/lyricist/tempo` и `run.engine` и выбрать версию baseline по факту (`004` или `005`).
 
 Фаза 3 — вывод самописного runner
-- [ ] `make migrate` превращается в обёртку: `status` → `atlas migrate status`, `apply` → `atlas migrate apply`, `check` → `status` + `lint`.
-- [ ] `deploy/migrate.sh` удаляется, `deploy/runtime-check.sh` переводится на `atlas migrate status`.
-- [ ] `tests/migrate.sh` переписывается на Atlas (одноразовый кластер тот же; проверять apply, повторный apply, baseline, отказ при дрейфе).
+- [x] `make migrate` превращается в обёртку: `status` → `atlas migrate status`, `apply` → `atlas migrate apply`, `check` → `status` + `lint`.
+- [x] `deploy/migrate.sh` удаляется, `deploy/runtime-check.sh` переводится на `atlas migrate status`.
+- [x] `tests/migrate.sh` переписывается на Atlas (одноразовый кластер тот же; проверять apply, повторный apply, baseline, отказ при дрейфе).
 - [ ] `make migration name=NNN_foo` → `atlas migrate diff NNN_foo --dir file://migrations --to file://schema.sql --dev-url "$OMR_ATLAS_DEV_URL"` (либо ручной файл + `atlas migrate hash`).
 
 Фаза 4 — документация и правила

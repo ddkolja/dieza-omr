@@ -3,16 +3,15 @@
 > Вынесено из [ARCHITECTURE.md](ARCHITECTURE.md). Источник правды по DDL —
 > файлы `migrations/*.sql`; код, который их использует, — `go/internal/db` и
 > прямые запросы в `go/internal/api`. Файлы применяются только через
-> `deploy/migrate.sh`.
+> `make migrate` (Atlas, `deploy/atlas-migrate.sh`).
 
 > **Состояние на main:** файлов миграций пять — `001_initial.sql`,
 > `002_support_promo.sql`, `003_edit_table.sql`, `004_score_passport.sql`,
 > `005_run_engine.sql`. Ниже подробно разобраны `001`–`003` (это состояние
 > исходной ветки); `004` добавила паспорт партитуры, `005` — поля запуска.
 > Рекомендация «добавить `004_stripe_appstore.sql`» устарела: следующий
-> свободный номер — `006`. Отдельная проблема: `deploy/migrate.sh` до сих пор
-> перечисляет только `001`–`003`, поэтому `004`/`005` не применяются runner'ом
-> и требуют согласованного обновления manifest (см. `migrations/AGENTS.md`).
+> свободный номер — `006`. С переходом на Atlas (28.11.2026) `004`/`005` применяются
+> наравне с `001`–`003`; проблема P0-8 закрыта (см. раздел 2).
 
 ## 1. Общее
 
@@ -25,50 +24,40 @@
   дублируются (`score.source_sha256`).
 - Соединения: `pgxpool`, `MaxConns=20`, `MinConns=2` (`go/internal/db/db.go:22-25`).
 
-## 2. Механика миграций (`deploy/migrate.sh`)
+## 2. Механика миграций (Atlas)
 
-> **Решение от 28.11.2026: переходим на Atlas CLI.** План и параметры
-> подключения — в [MIGRATIONS-PLAN.md](MIGRATIONS-PLAN.md). Раздел ниже
-> описывает действующий до завершения перехода самописный runner.
+> **Решение от 28.11.2026, исполнено:** схема ведётся через Atlas CLI
+> ([MIGRATIONS-PLAN.md](MIGRATIONS-PLAN.md)). Самописный `deploy/migrate.sh` и
+> ledger `omr_schema_migrations` — исторические; в репозитории скрипта больше нет
+> (см. git-историю).
 
-Скрипт — единственный поддерживаемый способ менять схему. Режимы:
+Единственный поддерживаемый способ менять схему — `make migrate`, обёртка
+`deploy/atlas-migrate.sh` над `atlas` (конфиг — `atlas.hcl`, env `local`/`prod`;
+URL берутся из `OMR_ATLAS_DATABASE_URL` и `OMR_ATLAS_DEV_URL`). Режимы:
 
 | Режим | Что делает |
 |---|---|
-| `status` | READ ONLY, печатает `applied` / `pending` / `untracked` по каждому файлу |
-| `check` | READ ONLY, падает, если есть `pending`/`untracked` или дрейф (используется `make check` и `runtime-check.sh`) |
-| `apply` | применяет отсутствующие миграции в транзакции (`pg_advisory_xact_lock`), записывает в ledger |
-| `baseline 001\|002\|003` | помечает миграции как применённые **без выполнения** (для существующей базы) |
+| `status` | READ ONLY, `atlas migrate status`: текущая версия, выполненные и ожидающие файлы |
+| `check` | READ ONLY, падает, если есть ожидающие файлы; при заданном `OMR_ATLAS_DEV_URL` дополнительно сверяет схему БД с `migrations/` (`atlas schema diff`, дрейф → ошибка) |
+| `apply` | применяет недостающие файлы, каждый — в своей транзакции, и записывает ревизии |
+| `baseline NNN` | помечает версии до `NNN` применёнными **без выполнения DDL** (для существующей базы после сверки схемы) |
 
-Ledger — таблица `public.omr_schema_migrations(filename, checksum, fingerprint,
-recorded_at)`, создаётся самим скриптом, в файлах `migrations/` её нет.
+Ledger — таблица `atlas_schema_revisions.atlas_schema_revisions` (отдельная схема
+`atlas_schema_revisions`, создаётся Atlas). Контрольные суммы файлов — в
+`migrations/atlas.sum`; изменить применённый файл без пересчёта `atlas.sum`
+нельзя, а сам пересчёт (`atlas migrate hash`) — осознанное действие.
 
-Проверки, которые скрипт выполняет на каждом запуске:
+Важно:
 
-1. **Manifest закрыт.** Исполняемый список файлов и их «отпечаток таблиц» зашит в
-   скрипт (`migrate.sh:16-19`). Запись в ledger с незнакомым именем →
-   `unrecognized migration in ledger`.
-2. **Непрерывность.** Применение файла при наличии в ledger более позднего →
-   `non-contiguous migration ledger`.
-3. **Никаких «чужих» объектов.** Если таблицы из footprint уже существуют, а
-   файл не отмечен в ledger → `refusing existing tables; review schema before
-   explicit baseline` (защита от применения поверх ручных изменений).
-4. **Checksum.** sha256 файла фиксируется при применении.
-5. **Fingerprint схемы.** md5 от объединённого описания колонок, constraints и
-   индексов всех таблиц файла (`pg_attribute`, `pg_constraint`, `pg_index`).
-   Расхождение с записанным → `migration verification failed`. То есть
-   ручная правка колонки/индекса в обход миграции ломает `check` и выкладку.
-   Важно: fingerprint строится **только по таблицам из manifest** — посторонние
-   таблицы и колонки в других таблицах он не видит и не отвергает.
-
-Следствия, важные для разработки:
-
-- Новая миграция — это **файл + правка manifest в `migrate.sh`** (иначе он не
-  применится и будет отвергнут как неизвестный).
-- `baseline` допускает только `001`, `002`, `003`; для новых наборов его надо
-  расширять осознанно.
-- `release.sh` доставляет каталог `migrations` в релиз, но исполняет только
-  manifest — забыть внести файл в скрипт и «потерять» миграцию реально.
+- На непустой базе без ledger `apply` отказывается работать
+  («connected database is not clean») — нужен `baseline` по фактической схеме.
+- `atlas migrate lint` в Atlas ≥ 0.38 — только Pro (`atlas login`), в
+  бесплатной версии недоступен; вместо него гейтом служит `check` (ожидающие
+  файлы + дрейф) и ревью SQL.
+- Новая миграция — это файл `NNN_name.sql` + обновлённый `atlas.sum`
+  (`make migration name=NNN_name` делает оба шага).
+- `release.sh` доставляет `migrations/`, `atlas.hcl` и `atlas-migrate.sh` в
+  релиз; бинарь `atlas` на сервере должен быть в `PATH`.
 
 ## 3. DDL по файлам
 
@@ -165,7 +154,7 @@ gold|silver|pseudo|none`, `split in train|val|test`), `sample` (`piece_id`,
 | `eval_result` | — | **не используется** |
 | `stripe_subscription` | `billing.go` | **нет в миграциях** |
 | `appstore_receipt` | `billing.go` | **нет в миграциях** |
-| `omr_schema_migrations` | `deploy/migrate.sh` | создаётся скриптом |
+| `atlas_schema_revisions.atlas_schema_revisions` | Atlas (`make migrate`) | создаётся Atlas; старая `omr_schema_migrations` — историческая |
 
 ## 5. Реальные переходы статусов `run`
 
@@ -195,15 +184,15 @@ queued ──DequeueRun──► running ──worker──► done
 | `appstore_receipt(account_id, original_transaction_id)` | `billing.go:295-298`, `363-366` | покупки App Store не привязываются |
 | `account.email` | `admin.go:71-74` (поиск пользователя) | админка не находит пользователей по почте (ошибка запроса не показывается) |
 
-Одновременно `migrate.sh check` требует точного совпадения fingerprint с файлами,
-но fingerprint считается **только по таблицам из manifest**, поэтому лишние
-объекты проверкой не обнаруживаются: расхождение проявляется на чистой базе
-(или при чтении кода), а не при `check`. Пока эти объекты не описаны отдельной
+Одновременно `make migrate mode=check` сверяет схему БД с `migrations/` и
+сообщит о расхождении на базе, созданной вручную; код, обращающийся к объектам
+вне миграций, проверкой не обнаруживается: расхождение проявляется на чистой базе
+(или при чтении кода). Пока эти объекты не описаны отдельной
 миграцией, окружение не воспроизводимо.
 
 Рекомендация: добавить `004_stripe_appstore.sql` с идемпотентным
-`CREATE TABLE IF NOT EXISTS` для трёх объектов, добавить файл в manifest
-`migrate.sh` и в `runtime-check`; либо удалить соответствующий код до появления
+`CREATE TABLE IF NOT EXISTS` для трёх объектов, пересчитать `atlas.sum`
+(`atlas migrate hash`); либо удалить соответствующий код до появления
 миграций.
 
 ## 7. Как добавить миграцию
@@ -212,12 +201,11 @@ queued ──DequeueRun──► running ──worker──► done
 2. Написать DDL вперёд-совместимо: `CREATE TABLE IF NOT EXISTS`, индексы
    `CREATE INDEX IF NOT EXISTS`; не удалять/не переименовывать существующее без
    отдельного плана (fingerprint ломается намеренно — это защита).
-3. Добавить файл в manifest `deploy/migrate.sh:13-19`: sha256-переменную,
-   аргумент `имя checksum 'таблица1,таблица2'` (полный footprint таблиц файла).
-4. Расширить допустимые `baseline:N` в проверке режима, если нужен baseline для
-   существующей базы.
-5. Прогнать `sh deploy/migrate.sh status` на тестовой БД, затем `check`, затем
-   `apply`; `check` на базе приложения — обязательный шаг перед выкладкой
+3. Пересчитать `atlas.sum` (`make migration` делает это сам; для файла,
+   созданного вручную — `atlas migrate hash --dir file://migrations`).
+4. Для существующей базы без ledger — `make migrate mode=baseline through=NNN`
+   по фактической схеме.
+5. Прогнать `make migrate mode=status` на тестовой БД, затем `apply`, затем `check`; `check` на базе приложения — обязательный шаг перед выкладкой
    (`make check`).
 
 ## 8. Диагностические запросы
@@ -225,7 +213,7 @@ queued ──DequeueRun──► running ──worker──► done
 - Очередь и зависшие задачи:
   - `SELECT id, status, locked_by, locked_at, queued_at, started_at FROM run
     WHERE status IN ('queued','running') ORDER BY queued_at;`
-- Дрейф: `sh deploy/migrate.sh check` (всегда предпочтительнее ручного SQL).
+- Дрейф: `make migrate mode=check` (с `OMR_ATLAS_DEV_URL`) (всегда предпочтительнее ручного SQL).
 - Хранилище vs база: `SELECT id, source_path FROM score WHERE deleted_at IS NULL;`
   — сверять с содержимым `OMR_STORAGE_PATH/sources`.
 - Права: `SELECT a.id, a.dieza_uid, e.source, e.valid_until FROM account a
@@ -280,10 +268,10 @@ queued ──DequeueRun──► running ──worker──► done
 
 ### 9.3. Применение схемы и проверка
 
-1. `OMR_DATABASE_URL=<строка> sh deploy/migrate.sh status` — на новой базе все
-   три миграции будут `pending`.
-2. `... apply` — применит `001`–`003` и создаст ledger `omr_schema_migrations`.
-3. `... check` — должен пройти без `pending`/`untracked`.
+1. `OMR_ATLAS_DATABASE_URL=<строка> make migrate mode=status` — на новой базе все
+   пять миграций будут `PENDING`.
+2. `make migrate mode=apply` — применит `001`–`005` и создаст ledger Atlas.
+3. `make migrate mode=check` — должен пройти без ожидающих файлов.
 4. Проверка приложением:
    - `make test` (unit, без БД) и `make check` (нужен
      `OMR_TEST_DATABASE_URL` — используйте отдельную тестовую базу Neon, не

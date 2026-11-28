@@ -18,7 +18,7 @@
 
 Go-модуль (`go.mod`, `go.sum`) находится в `go/` — это корень всех go-команд.
 Из корня репозитория работают только обёртки `make build` / `make test` (они делают `cd go`).
-`tests/` в корне — shell-скрипты `deploy.sh` / `migrate.sh`, а не Go-тесты.
+`tests/` в корне — shell-скрипты `deploy.sh` / `migrate.sh`, а не Go-тесты (`migrate.sh` проверяет Atlas на одноразовом PostgreSQL).
 
 ## Ключевые пакеты (пути от корня репозитория)
 

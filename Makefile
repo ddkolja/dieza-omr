@@ -19,10 +19,11 @@ clean:
 
 # Explicit migration mode and connection; see docs/release-readiness.md.
 migrate:
-	@sh deploy/migrate.sh "$${mode:-}" "$${through:-}"
+	@sh deploy/atlas-migrate.sh "$${mode:-}" "$${through:-}"
 
 # Создание новой миграции (usage: make migration name=004_add_foo)
 migration:
 	@touch migrations/$(name).sql
 	@echo "-- Migration $(name)" > migrations/$(name).sql
+	@atlas migrate hash --dir file://migrations
 	@echo "Created migrations/$(name).sql"

@@ -61,7 +61,7 @@ else
     cp -R "$stage/static" "$stage/migrations" "$candidate/"
     find "$candidate/static" "$candidate/migrations" -type d -exec chmod 0755 {} +
     find "$candidate/static" "$candidate/migrations" -type f -exec chmod 0644 {} +
-    install -m 0644 "$stage/migrate.sh" "$stage/runtime-check.sh" "$candidate/"
+    install -m 0644 "$stage/atlas-migrate.sh" "$stage/atlas.hcl" "$stage/runtime-check.sh" "$candidate/"
 fi
 for bundle in "$old" "$candidate"; do
     [ -s "$bundle/static/ui.js" ] && [ -s "$bundle/static/index.html" ] || fail "missing frontend: $bundle"

@@ -41,5 +41,5 @@ git archive -o "$package/static.tar" HEAD app/static
 mkdir "$package/tree"
 tar -xf "$package/static.tar" -C "$package/tree"
 scp -q -o BatchMode=yes -o StrictHostKeyChecking=yes -r "$package/tree/app/static" "$bins/api" "$bins/worker" "$bins/omr-bars" \
-    deploy/release.sh deploy/rollback-server.sh deploy/migrate.sh deploy/runtime-check.sh migrations "$host:$stage/"
+    deploy/release.sh deploy/rollback-server.sh deploy/atlas-migrate.sh deploy/runtime-check.sh atlas.hcl migrations "$host:$stage/"
 ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$host" "sh '$stage/release.sh' '$root' '$stage'"

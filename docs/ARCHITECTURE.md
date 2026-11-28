@@ -178,8 +178,8 @@ JWT сверяется с JWKS `https://appleid.apple.com/auth/keys`, `aud` =
 
 ### 5.5. PostgreSQL
 
-`pgxpool`: `MaxConns=20`, `MinConns=2` (`db.go:22-25`). Миграции — `deploy/migrate.sh`
-(psql, ledger `omr_schema_migrations`, sha256 + fingerprint). Подробно — в
+`pgxpool`: `MaxConns=20`, `MinConns=2` (`db.go:22-25`). Миграции — Atlas (`make migrate`, `deploy/atlas-migrate.sh`,
+`atlas.hcl`, `migrations/atlas.sum`, ревизии в `atlas_schema_revisions`). Подробно — в
 [DATABASE.md](DATABASE.md).
 
 ### 5.6. Файловое хранилище (`OMR_STORAGE_PATH`)
