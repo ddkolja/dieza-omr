@@ -53,32 +53,88 @@ func ExtFor(filename string, head []byte) string {
 	return SniffExt(head)
 }
 
-// EnsureFile домигрирует файл старого формата (<sha256> без расширения) в
-// <sha256><ext> и возвращает рабочий путь. Идемпотентна.
-func EnsureFile(path string) (string, error) {
+// TargetPath возвращает путь, в который должен быть переименован файл
+// старого формата (<sha256> без расширения). rename=false означает, что файл
+// уже в нужном виде. На диске ничего не меняет — используется для -dry-run.
+func TargetPath(path string) (target string, rename bool, err error) {
 	base := filepath.Base(path)
 	if ext := filepath.Ext(base); ext != "" && len(base) > len(ext) {
-		return path, nil // уже <sha256><ext>
+		return path, false, nil // уже <sha256><ext>
 	}
+	ext, err := detectExt(path)
+	if err != nil {
+		return "", false, err
+	}
+	if ext == "" {
+		return "", false, fmt.Errorf("неизвестный формат файла %s", base)
+	}
+	target = path + ext
+	if _, err := os.Stat(target); err == nil {
+		return target, false, nil // уже мигрирован ранее
+	}
+	return target, true, nil
+}
+
+// detectExt читает первые байты файла и определяет расширение.
+func detectExt(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
+	defer f.Close()
 	head := make([]byte, sniffLen)
 	n, _ := io.ReadFull(f, head)
-	f.Close()
-	ext := SniffExt(head[:n])
-	if ext == "" {
-		return "", fmt.Errorf("неизвестный формат файла %s", base)
-	}
-	target := path + ext
-	if _, err := os.Stat(target); err == nil {
-		return target, nil // уже мигрирован ранее
+	return SniffExt(head[:n]), nil
+}
+
+// EnsureFile домигрирует файл старого формата (<sha256> без расширения) в
+// <sha256><ext> и возвращает рабочий путь. Идемпотентна.
+func EnsureFile(path string) (string, error) {
+	target, rename, err := TargetPath(path)
+	if err != nil || !rename {
+		return target, err
 	}
 	if err := os.Rename(path, target); err != nil {
-		return "", fmt.Errorf("переименование %s: %w", base, err)
+		return "", fmt.Errorf("переименование %s: %w", filepath.Base(path), err)
 	}
 	return target, nil
+}
+
+// Migrate прогоняет пути источников через Ensure. При dry=true только печатает
+// план. Возвращает число переименованных, неизменённых и неудачных файлов;
+// проход не прерывается на первой ошибке.
+func Migrate(ctx context.Context, db execer, paths []string, dry bool, out io.Writer) (migrated, unchanged, failed int) {
+	for _, path := range paths {
+		if ctx.Err() != nil {
+			return migrated, unchanged, failed
+		}
+		if dry {
+			target, rename, err := TargetPath(path)
+			switch {
+			case err != nil:
+				failed++
+				fmt.Fprintf(out, "ERROR %s: %v\n", path, err)
+			case rename:
+				migrated++
+				fmt.Fprintf(out, "%s -> %s\n", path, target)
+			default:
+				unchanged++
+			}
+			continue
+		}
+		next, err := Ensure(ctx, db, path)
+		switch {
+		case err != nil:
+			failed++
+			fmt.Fprintf(out, "ERROR %s: %v\n", path, err)
+		case next != path:
+			migrated++
+			fmt.Fprintf(out, "%s -> %s\n", path, next)
+		default:
+			unchanged++
+		}
+	}
+	return migrated, unchanged, failed
 }
 
 // execer — минимальная зависимость от БД, чтобы домиграцию можно было
