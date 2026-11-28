@@ -18,7 +18,7 @@
 | P0-7 | P0 | `OMR_SECRET` не валидируется; два формата токена | open |
 | P0-8 | P0 | Manifest `migrate.sh` не знает `004`–`005` | open |
 | P1-1 | P1 | SQL размазан по HTTP-хендлерам | open |
-| P1-2 | P1 | Второй (мёртвый) движок `internal/engine` | закрыт: пакет удалён в `a021868` |
+| P1-2 | P1 | Второй (мёртвый) движок `internal/engine` | исправлено: пакет удалён в `a021868` |
 | P1-3 | P1 | Дубли: PDF-детект, рендер, ORT-обёртки, путь модели | open |
 | P1-4 | P1 | Этап «паспорт» (`confirm`) недостижим | open |
 | P1-5 | P1 | `tiff`/`webp` принимаются, но не декодируются; `cp` | open |
@@ -167,6 +167,11 @@
   (`go/internal/engine/engine.go:27,162,188`). Внутри — эвристика «каждые 4 ноты
   = такт» (`engine.go:71-99`). Реальный движок — `internal/dieza` + `internal/ml`.
 - **Последствие:** два конвейера с одинаковыми именами модулей; правки не туда.
+- **Исправлено:** пакет `go/internal/engine` и каталог `engine/{ingest,layout,reader,
+  theory,assemble,export}` удалены в `a021868` вместе с прочим мёртвым кодом. В
+  `go/internal/` остались `engines` (внешние движки по `OMR_ENGINE_*_CMD`), `dieza`
+  и `ml` — продуктовый путь один, дублей `layout`/`reader`/`export` нет (проверено
+  по дереву `go/internal` и CodeGraph). Статус в реестре — закрыт.
 - **Критерий закрытия:** `internal/engine` удалён или вынесен в
   `internal/engineprototype` без сборки в процессы; grep/CodeGraph не находит
   двух `layout`/`reader`/`export` в продуктовом пути.
