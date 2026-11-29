@@ -32,6 +32,7 @@ go/cmd/evaluate    # сравнение MusicXML (метрики качеств�
 go/cmd/train       # проверка данных обучения (не обучение)
 go/cmd/omr-*       # диагностика и эксперименты (bars, check, col, cover, debug, prof)
 go/cmd/dieza-*     # импорт/дамп данных Dieza
+go/cmd/probev36    # воркер-путь без БД: сравнение моделей v3/v6 на одних и тех же PNG (probev36 out.musicxml page1.png ...)
 go/internal/api    # HTTP handlers, роутинг, аутентификация
 go/internal/db     # PostgreSQL: подключение и запросы
 go/internal/config # конфигурация из переменных окружения
