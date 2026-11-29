@@ -2,11 +2,10 @@ package db_test
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 
-	"dieza-omr/internal/db"
+	"dieza-omr/internal/dbtest"
 
 	"github.com/go-juicedev/juice"
 )
@@ -23,18 +22,8 @@ type juiceAccount struct {
 
 // TestJuiceSpike — W0: доказать, что juice работает с нашим PostgreSQL и мапперами.
 func TestJuiceSpike(t *testing.T) {
-	dsn := os.Getenv("OMR_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("OMR_TEST_DATABASE_URL не задан")
-	}
-	// Конфиг juice читает OMR_DATABASE_URL через provider=env.
-	t.Setenv("OMR_DATABASE_URL", dsn)
-
-	d, err := db.Connect(dsn)
-	if err != nil {
-		t.Fatalf("open juice: %v", err)
-	}
-	defer d.Close()
+	// изолированная мигрированная схема (как в остальных тестах), а не пустая public
+	d := dbtest.Open(t)
 
 	ctx := context.Background()
 	base := int64(900000) + time.Now().UnixNano()%100000
