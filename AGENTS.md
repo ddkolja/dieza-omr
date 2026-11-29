@@ -8,7 +8,8 @@
 |---|---|
 | `docs/ARCHITECTURE.md` | Единый источник правды: надо актуализировать |
 | `docs/MIGRATIONS-PLAN.md` | Переход миграций БД на Atlas: параметры, фазы, риски |
-| `docs/GOBATIS-MIGRATION.md` | План миграции слоя БД на gobatis: волны, детальные задания, решения D1–D7 |
+| `docs/GOBATIS-MIGRATION.md` | План миграции слоя БД на gobatis (выполнен 2026-11-29): волны, решения D1–D8, итоги и найденные дефекты |
+| `docs/quality-log.md` | Журнал качества; раздел «Базовая линия на проде» — что нельзя ломать |
 | `.env.example` / `config.yaml` | Шаблон окружения / несекретные параметры |
 
 ## Размещение md-файлов (конвенция)
@@ -90,3 +91,12 @@ go/internal/dbtest  # одноразовая схема в dieza_omr_test для
 - Точные версии в `go.mod`; `go mod tidy` перед коммитом.
 - main — стабильная ветка; feat/<name> — фичи; Conventional commits.
 - Pre-commit из `go/`: `go fmt ./... && go vet ./... && go test ./...` (из корня — `make test`; полный гейт — `make check`).
+
+## Базовая линия и прод (не ломать сделанное)
+
+- **«Сосна» (движок `go`) на `omr.dieza.net` распознаётся хорошо** — подтверждено владельцем 2026-11-29 (`docs/quality-log.md`). Любое изменение движка, просмотрщика (`app/static/score.js`) или слоя БД не должно ухудшить «Сосну». Результаты не на проде не считаются результатами: проверять на проде.
+- Перед правкой просмотрщика: `go test ./test/viewer_check` (Chrome headless; `VIEWER_XML=путь.musicxml go run ./test/viewer_check` — на выводе движка с прода). Не упрощать правила `breakWordsOverRests`, `dashChains`, единый размер шапки (`pageHead`) без замера на фикстурах «Сосна» и «Ныне отпущаеши».
+- **БД:** SQL только в `go/internal/db`, правила — `docs/DATABASE.md`, раздел 10. `go/third_party/gobatis` — патч-форк, не обновлять целиком; после любых правок `go test ./internal/db/`.
+- **Прод-сервер** (ssh-алиас `sniper`, PostgreSQL 19 на `:5433`, база `dieza_omr`): выкладка ручная, `deploy/deploy.sh` не используется. Бинарники — `/opt/dieza-omr/bin/{api,worker}` (собирать на сервере: `GOTOOLCHAIN=auto CGO_ENABLED=1 go build -trimpath ./cmd/api ./cmd/worker` из `git archive HEAD go`), перед заменой копировать в `*.pre-<метка>`; статика — `/home/ubuntu/dieza-omr/app/static` (при смене `score.js` увеличивать `?v=` в `index.html`). Сервисы `dieza-omr-api`, `dieza-omr-worker` (systemd, пользователь `ubuntu`). Перед записью в боевую БД — `pg_dump` (бинарник `/usr/lib/postgresql/19/bin/pg_dump`, по умолчанию стоит 17) в `/var/backups/dieza-omr/`. Откат: вернуть `api.pre-gobatis`/`worker.pre-gobatis`.
+- Подписывать cookie сессии боевым секретом и действовать от имени реальных аккаунтов нельзя; проверки на проде — в браузере владельца или по логам и БД (чтение).
+
