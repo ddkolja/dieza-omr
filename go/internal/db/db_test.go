@@ -307,6 +307,23 @@ func TestConcurrentDequeueGivesEachRunOnce(t *testing.T) {
 	}
 }
 
+func TestOpenAccessEntitlesEveryone(t *testing.T) {
+	d := dbtest.Open(t)
+	ctx := context.Background()
+	acc := dbtest.Account(t, d, 9402)
+	if ok, err := d.Entitled(ctx, acc.ID); err != nil || ok {
+		t.Fatalf("closed by default: %v, %v", ok, err)
+	}
+	d.SetOpenAccess(true)
+	if ok, err := d.Entitled(ctx, acc.ID); err != nil || !ok {
+		t.Fatalf("open access must entitle any account: %v, %v", ok, err)
+	}
+	d.SetOpenAccess(false)
+	if ok, _ := d.Entitled(ctx, acc.ID); ok {
+		t.Fatal("closing must restore the normal check")
+	}
+}
+
 func TestEntitled(t *testing.T) {
 	d := dbtest.Open(t)
 	ctx := context.Background()

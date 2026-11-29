@@ -10,6 +10,9 @@ import (
 
 // Entitled сообщает, открыто ли распознавание: администратор или действующее право (подписка, выдача, промокод).
 func (d *DB) Entitled(ctx context.Context, accountID int64) (bool, error) {
+	if d.openAccess.Load() {
+		return true, nil
+	}
 	return Scalar[bool](ctx, d, `
 		SELECT COALESCE((SELECT is_admin FROM account WHERE id = #{id}), false)
 		    OR EXISTS (SELECT 1 FROM entitlement WHERE account_id = #{id} AND valid_from <= now() AND valid_until > now()) AS v`,

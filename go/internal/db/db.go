@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	batis "github.com/gobatis/gobatis"
@@ -13,8 +14,13 @@ import (
 
 // DB — доступ к данным: единственный слой, который знает о SQL и движке запросов (gobatis поверх pgx/stdlib).
 type DB struct {
-	b *batis.DB
+	b          *batis.DB
+	openAccess atomic.Bool // временный режим «распознавание открыто всем» (OMR_OPEN_ACCESS=1)
 }
+
+// SetOpenAccess включает или выключает режим, при котором право на распознавание есть у любого аккаунта.
+// Данные о правах (entitlement) режим не меняет: после выключения всё работает как раньше.
+func (d *DB) SetOpenAccess(on bool) { d.openAccess.Store(on) }
 
 // Connect открывает пул соединений и проверяет, что база отвечает.
 func Connect(databaseURL string) (*DB, error) {

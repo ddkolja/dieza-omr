@@ -31,6 +31,12 @@ func main() {
 
 	log.Printf("connected to database: %s", cfg.DatabaseURL[:20]+"...")
 
+	// Временное открытие распознавания всем аккаунтам; закрыть — убрать переменную и перезапустить api.
+	if os.Getenv("OMR_OPEN_ACCESS") == "1" {
+		database.SetOpenAccess(true)
+		log.Printf("WARNING: OMR_OPEN_ACCESS=1 — recognition is open to every account")
+	}
+
 	// Создание API сервера
 	server := api.New(cfg, database)
 
