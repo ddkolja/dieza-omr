@@ -257,6 +257,9 @@ func AttachLyrics(gray, cls *Grid8, res *Result, lang *LangState) {
 				if len(L.Words) >= 3 || float64(len(L.Words)) >= 0.4*float64(topWords) {
 					v++
 					L.Verse = v
+					if os.Getenv("DIEZA_DEBUG") == "7" {
+						fmt.Printf("verse-line staff=%d cy=%.0f words=%d dashes=%d verse=%d\n", stRef.ID, L.Cy, len(L.Words), len(L.Dashes), v)
+					}
 				} else {
 					L.Verse = 99
 				}

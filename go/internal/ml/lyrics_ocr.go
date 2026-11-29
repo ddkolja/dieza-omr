@@ -376,7 +376,7 @@ func textLinesOf(words []textWord) []*textLine {
 		l.Ya, l.Yb = ya, yb
 		out = append(out, l)
 	}
-	return out
+	return mergeSplitRows(out)
 }
 
 // ------------------------------------------------------------------ _grow / _line_boxes
@@ -607,4 +607,43 @@ func joinedWords(linesTexts []struct {
 type ocrResult struct {
 	Text string
 	Conf float64
+}
+
+// mergeSplitRows склеивает «две строки», которые на самом деле одна напечатанная: центры по высоте
+// различаются меньше 0.6 интервала, а слова чередуются по горизонтали и не перекрываются. Без этого
+// строка слогов делилась на два куплета, и у второго рисовались тире до конца системы.
+func mergeSplitRows(lines []*textLine) []*textLine {
+	overlapsX := func(a, b *textLine) bool {
+		for _, w := range a.Words {
+			for _, q := range b.Words {
+				if w.X0 < q.X1 && q.X0 < w.X1 {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for i := 0; i < len(lines); i++ {
+		for j := i + 1; j < len(lines); j++ {
+			a, b := lines[i], lines[j]
+			if absf(a.Cy-b.Cy) >= 0.6*IL || overlapsX(a, b) {
+				continue
+			}
+			a.Words = append(a.Words, b.Words...)
+			a.Dashes = append(a.Dashes, b.Dashes...)
+			sort.Slice(a.Words, func(x, y int) bool { return a.Words[x].X0 < a.Words[y].X0 })
+			ys := make([]float64, len(a.Words))
+			ts := make([]float64, len(a.Words))
+			bs := make([]float64, len(a.Words))
+			ya, yb := a.Words[0].Y0, a.Words[0].Y1
+			for k, w := range a.Words {
+				ys[k], ts[k], bs[k] = (w.Y0+w.Y1)/2, w.Y0, w.Y1
+				ya, yb = minF(ya, w.Y0), maxF(yb, w.Y1)
+			}
+			a.Cy, a.Top, a.Bot, a.Ya, a.Yb = MedianF(ys), MedianF(ts), MedianF(bs), ya, yb
+			lines = append(lines[:j], lines[j+1:]...)
+			j--
+		}
+	}
+	return lines
 }
