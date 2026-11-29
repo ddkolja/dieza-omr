@@ -12,7 +12,7 @@ push → [test: shellcheck, migration-lint, gofmt, build, vet, go test + PG]
      → [notify: Telegram]
 ```
 
-Pull request и push в другие ветки проходят только `test` и `smoke`: на прод не выкладываются.
+Pull request и push в другие ветки проходят только `test` и `smoke`: на прод не выкладываются. Коммиты, меняющие только `docs/**`, `**/*.md` или `reference/**`, пайплайн не запускают.
 
 ## Что где лежит
 

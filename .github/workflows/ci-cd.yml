@@ -6,6 +6,11 @@ name: ci-cd
 on:
   push:
     branches: ['**']
+    # правки только документации и эталонов не запускают тесты и не перевыкладывают прод
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'reference/**'
   pull_request:
   workflow_dispatch:
 
