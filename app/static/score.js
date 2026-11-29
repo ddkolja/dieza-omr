@@ -231,12 +231,12 @@
     }
     return head + '<pgHead func="all"><rend halign="right" valign="top" fontsize="110%"><num label="page">2</num></rend></pgHead>';
   }
-  // Слово не продолжается через такт, где у партии одни паузы: слог «ма» в конце такта, затем такт пауз и слог
-  // в следующем такте — разные слова (иначе Verovio тянет тире через пустой такт, а в оригинале там пусто).
-  // Распевы (ноты без текста между слогами) слово не рвут.
+  // Слово не продолжается через такт, в котором у партии нет ни одного слога этой строки текста (одни паузы
+  // или ноты без текста): в оригинале там пусто, а Verovio тянет через такт цепочку тире. Слог «ма» в конце
+  // такта и следующий слог через такт без текста — разные слова. Внутри такта (распев на одном такте) и
+  // между соседними тактами слово не рвётся.
   function breakWordsOverRests(part) {
     const measures = [...part.getElementsByTagName('measure')];
-    const pitched = measures.map(m => m.getElementsByTagName('pitch').length > 0);
     const byNum = new Map();
     measures.forEach((m, mi) => {
       for (const l of m.getElementsByTagName('lyric')) {
@@ -251,9 +251,7 @@
       for (let i = 0; i + 1 < items.length; i++) {
         const a = items[i], b = items[i + 1], va = val(a.l), vb = val(b.l);
         if (!((va === 'begin' || va === 'middle') && (vb === 'middle' || vb === 'end'))) continue;
-        let gap = false;
-        for (let mi = a.mi + 1; mi < b.mi; mi++) if (!pitched[mi]) gap = true;
-        if (!gap) continue;
+        if (b.mi - a.mi < 2) continue; // между слогами нет целого такта без текста
         set(a.l, va === 'begin' ? 'single' : 'end');
         set(b.l, vb === 'middle' ? 'begin' : 'single');
       }
@@ -333,6 +331,25 @@
       text.setAttribute('transform', `translate(0 ${-unit * 1.3})`);
     }
   }
+  // Verovio между далёкими слогами одного слова рисует цепочку дефисов через весь распев. Оставляем один
+  // дефис сразу после слога: цепочка в пустом месте (где в оригинале нет текста) — лишняя.
+  function dashChains(svg) {
+    for (const sys of svg.querySelectorAll('g.system')) {
+      const rows = new Map();
+      sys.querySelectorAll('g.measure').forEach(m => m.querySelectorAll('g.staff').forEach((st, si) => {
+        [...st.querySelectorAll('g.verse')].forEach((v, vi) => {
+          const key = si + ':' + vi;
+          const items = rows.get(key) || rows.set(key, []).get(key);
+          for (const el of v.querySelectorAll('g.syl tspan, g.syl rect')) items.push({ el, dash: el.tagName === 'rect', x: el.getBBox().x });
+        });
+      }));
+      for (const items of rows.values()) {
+        items.sort((a, b) => a.x - b.x);
+        let prevDash = false;
+        for (const it of items) { if (it.dash && prevDash) it.el.remove(); prevDash = it.dash; }
+      }
+    }
+  }
   function showPage() {
     const svgText = tk.renderToSVG(S.page);
     const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml');
@@ -341,6 +358,7 @@
     S.paper.replaceChildren(svg);
     systemNumbers(svg);
     tempoAir(svg);
+    dashChains(svg);
     for (const g of svg.querySelectorAll('g.note, g.rest')) g.classList.add('selectable-note');
     if (S.sel) mark(S.sel);
     Player.repaint();

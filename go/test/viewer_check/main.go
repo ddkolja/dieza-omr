@@ -33,14 +33,34 @@ window.fetch = async (u, o) => String(u).includes('/score')
   : _f(u, o);
 </script>
 <script src="/static/score.js"></script>
-<script>(async () => { try {
+<script>const si2 = sys => [...sys.parentNode.querySelectorAll('g.system')].indexOf(sys) + 1;(async () => { try {
   const r = await DiezaScore.open({ job: { id: 1 }, source: 'engine', paper: document.getElementById('paper'), toast: () => {} });
-  const out = { pages: r.pages, spans: [], numbers: [], heads: [] };
+  const out = { pages: r.pages, spans: [], numbers: [], heads: [], lone: 0, loneInfo: [] };
   for (let p = 1; p <= r.pages; p++) {
     DiezaScore.page(p);
     const svg = document.querySelector('#paper svg');
     for (const g of svg.querySelectorAll('g.syl.spanning')) out.spans.push(Math.round(g.getBBox().width));
     for (const t of svg.querySelectorAll('text.measure-number, g.mNum')) out.numbers.push(t.textContent.trim());
+    // Дефис без слога по обе стороны в строке текста — звено цепочки тире через такты без текста.
+    for (const sys of svg.querySelectorAll('g.system')) {
+      const rows = new Map();
+      sys.querySelectorAll('g.measure').forEach(m => m.querySelectorAll('g.staff').forEach((st, si) => {
+        [...st.querySelectorAll('g.verse')].forEach((v, vi) => {
+          const items = rows.get(si + ':' + vi) || rows.set(si + ':' + vi, []).get(si + ':' + vi);
+          for (const el of v.querySelectorAll('g.syl tspan, g.syl rect')) items.push({ dash: el.tagName === 'rect', x: el.getBBox().x, t: el.textContent.trim() });
+        });
+      }));
+      for (const items of rows.values()) {
+        items.sort((a, b) => a.x - b.x);
+        items.forEach((it, i) => {
+          if (it.dash && !(i > 0 && !items[i - 1].dash) && !(i + 1 < items.length && !items[i + 1].dash)) {
+            out.lone++;
+            const left = items.slice(0, i).reverse().find(x => !x.dash), right = items.slice(i + 1).find(x => !x.dash);
+            if (out.loneInfo.length < 400) out.loneInfo.push('стр' + p + ' сист' + (si2(sys)) + ' x=' + Math.round(it.x) + ' слева «' + (left?.t || '—') + '» справа «' + (right?.t || '—') + '»');
+          }
+        });
+      }
+    }
     if (p === 1) for (const t of svg.querySelectorAll('g.pgHead text')) {
       const txt = t.textContent.trim();
       if (txt) out.heads.push({ txt, h: Math.round(t.getBBox().height) });
@@ -53,11 +73,13 @@ window.fetch = async (u, o) => String(u).includes('/score')
 
 // Result — то, что страница отдаёт наружу.
 type Result struct {
-	Pages   int      `json:"pages"`
-	Spans   []int    `json:"spans"`
-	Numbers []string `json:"numbers"`
-	Leipzig bool     `json:"leipzig"`
-	Heads   []Head   `json:"heads"`
+	Pages    int      `json:"pages"`
+	Spans    []int    `json:"spans"`
+	Numbers  []string `json:"numbers"`
+	Leipzig  bool     `json:"leipzig"`
+	Heads    []Head   `json:"heads"`
+	Lone     int      `json:"lone"`
+	LoneInfo []string `json:"loneInfo"`
 }
 
 // Head — строка шапки первой страницы и высота её текста в единицах SVG.
@@ -186,7 +208,13 @@ func check(res *Result) []finding {
 	}
 	add("номера систем: затакт — такт 1 (6 и 10)", has["6"] && has["10"], "найдены номера %v", res.Numbers)
 	add("шрифт ноты метронома загружен", res.Leipzig, "document.fonts.check(Leipzig) = %v", res.Leipzig)
-	add("композитор и автор слов одного размера", sameAuthorSize(res.Heads), "шапка %v", res.Heads)
+	add("нет цепочек тире без слогов", res.Lone == 0, "дефисов без слога по обе стороны: %d %v", res.Lone, firstN(res.LoneInfo, 400))
+	for _, h := range res.Heads { // проверка применима, только если в шапке есть оба автора «Сосны»
+		if strings.Contains(h.Txt, "Танеев") || strings.Contains(h.Txt, "Лермонтов") {
+			add("композитор и автор слов одного размера", sameAuthorSize(res.Heads), "шапка %v", res.Heads)
+			break
+		}
+	}
 	return fs
 }
 
@@ -247,4 +275,11 @@ func main() {
 	if len(failed(fs)) > 0 {
 		os.Exit(1)
 	}
+}
+
+func firstN(s []string, n int) []string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
 }

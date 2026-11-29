@@ -75,3 +75,16 @@ func TestAuthorsSameSizeWhenSourceDiffers(t *testing.T) {
 		t.Fatalf("авторы разного размера: %+v", res.Heads)
 	}
 }
+
+// Регрессия: слово тянется через целые такты, где у партии есть ноты, но нет слога («Ныне отпущаеши»,
+// партия 3: «го» в такте 18 и «свет» в такте 22). В оригинале там пусто, Verovio рисует цепочку тире.
+func TestNoDashChainsOverMeasuresWithoutText(t *testing.T) {
+	skipWithoutChrome(t)
+	res, err := run(staticDir, filepath.Join("testdata", "nyne-engine.musicxml"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Lone != 0 {
+		t.Fatalf("цепочки тире без текста: %d дефисов без слога по обе стороны", res.Lone)
+	}
+}
