@@ -9,14 +9,14 @@
 
 | ID | Приоритет | Тема | Статус |
 |---|---|---|---|
-| P0-1 | P0 | Схема БД в миграциях не совпадает с кодом | open |
+| P0-1 | P0 | ~~Схема БД в миграциях не совпадает с кодом~~ | closed 29.11.2026 (`4486e15`) |
 | P0-2 | P0 | Apple-вход: «зомби-аккаунт», склейка пользователей | open |
 | P0-3 | P0 | Telegram Login: недетерминированная подпись | open |
 | P0-4 | P0 | Мобильный клиент и сервер разошлись по контракту | open |
 | P0-5 | P0 | Очередь без reclaim, одинаковый `workerID` | open |
-| P0-6 | P0 | Ошибки БД в worker = «нет задач» | open |
-| P0-7 | P0 | `OMR_SECRET` не валидируется; два формата токена | open |
-| P0-8 | P0 | Manifest `migrate.sh` не знает `004`–`005` | решение принято: переход на Atlas |
+| P0-6 | P0 | ~~Ошибки БД в worker = «нет задач»~~ | closed 29.11.2026 |
+| P0-7 | P0 | `OMR_SECRET` не валидируется; два формата токена | частично: `verifySession` удалён, секрет не проверяется |
+| P0-8 | P0 | ~~Manifest `migrate.sh` не знает `004`–`005`~~ | closed в репозитории (Atlas), ждёт baseline на проде |
 | P1-3 | P1 | Дубли: PDF-детект, рендер, ORT-обёртки, путь модели | open |
 | P1-4 | P1 | Этап «паспорт» (`confirm`) недостижим | open |
 | P1-5 | P1 | `tiff`/`webp` принимаются, но не декодируются; `cp` | open |
@@ -25,7 +25,7 @@
 | P1-8 | P1 | Неполный контракт окружения (`.env.example`) | open |
 | P1-9 | P1 | App Store webhook без проверки JWS | open |
 | P1-10 | P1 | Сборка и выкладка рассинхронизированы | open |
-| P1-11 | P1 | Мёртвые таблицы/поля, фиктивные метрики | open |
+| P1-11 | P1 | Мёртвые таблицы/поля, фиктивные метрики | частично: `piece/sample/dataset` используются, `bad_measures` не пишется |
 | P1-12 | P1 | Кроссплатформенность: симлинки, temp-пути, `cp` | частично закрыт: симлинки и `/tmp` убраны |
 | P2-1 | P2 | Загрузка целиком в память, нет atomic rename/fsync | open |
 | P2-2 | P2 | Download `OFFSET` по всем runs скора | open |
@@ -33,12 +33,12 @@
 | P2-4 | P2 | Логи `log.Printf` вместо `slog` | open |
 | P2-5 | P2 | `verifyToken`: горутина на каждый запрос | open |
 | P2-6 | P2 | nginx rate-limit 6 r/m на загрузку | open |
-| P2-7 | P2 | `config.yaml` пуст, `.dockerignore` без Dockerfile | open |
+| P2-7 | P2 | `config.yaml` пуст, `.dockerignore` без Dockerfile | частично: `config.yaml` заполнен, Dockerfile нет |
 | P2-8 | P2 | CORS шире необходимого | open |
 
 ## P0 — ломают корректность или безопасность
 
-### P0-1. Схема БД в миграциях не совпадает с кодом
+### ~~P0-1. Схема БД в миграциях не совпадает с кодом~~ — закрыт 29.11.2026
 
 - **Факты:** код обращается к `stripe_subscription` (`go/internal/api/billing.go:144-151`,
   `157-170`, `202-204`), `appstore_receipt` (`billing.go:295-298`, `363-366`),
@@ -52,6 +52,11 @@
   (идемпотентно), файл внесён в manifest `migrate.sh`; `migrate.sh check` на
   чистой базе проходит; `/billing/checkout` и `/admin/access` возвращают 200.
 - **Решение:** отдельная миграция + запись в [DATABASE.md](DATABASE.md).
+- **Закрыт 29.11.2026 (`4486e15`):** `migrations/006_billing.sql` создаёт
+  `stripe_subscription` и `appstore_receipt` идемпотентно (`IF NOT EXISTS`);
+  `account.email` код не использует — `go/internal/db/admin.go:48` прямо
+  фиксирует, что колонки нет; manifest `migrate.sh` заменён реестром Atlas
+  (`migrations/atlas.sum`), сам `migrate.sh` удалён.
 
 ### P0-2. Apple-вход: «зомби-аккаунт», склейка пользователей
 
@@ -104,22 +109,26 @@
   задачу в `queued`; `workerID` уникален (hostname+pid); тест с «убитым» worker
   проходит; в `locked_by` видны разные экземпляры.
 
-### P0-6. Ошибки БД в worker = «нет задач»
+### ~~P0-6. Ошибки БД в worker = «нет задач»~~ — закрыт 29.11.2026
 
 - **Факты:** `processNext` возвращает `nil` на любую ошибку `DequeueRun`
   (`go/internal/worker/worker.go:67-71`); вызывающий только логирует и спит 1 с.
 - **Последствие:** при потере БД worker деградирует молча, алертинга нет.
 - **Критерий закрытия:** различаются «нет задач» (`pgx.ErrNoRows`) и ошибка
   (возвращается/логируется как ошибка, с backoff); тест с закрытым пулом.
+- **Закрыт 29.11.2026:** `processNext` (`go/internal/worker/worker.go:67-79`)
+  возвращает `nil` только на `errors.Is(err, db.ErrNotFound)`, остальные ошибки
+  оборачивает `fmt.Errorf("dequeue run: %w", err)` — цикл их логирует и
+  продолжает с паузой.
 
 ### P0-7. `OMR_SECRET` не валидируется; два формата токена
 
-- **Факты:** `config.Load` требует `OMR_SESSION_KEY` (`go/internal/config/config.go:45-47`),
-  но ключ используется только мёртвым `verifySession` (`go/internal/api/auth.go:46`,
-  0 вызовов). Cookie подписывается `OMR_SECRET` (`auth_handlers.go:540`) без
-  проверки на пустоту. `newToken` — stateless HMAC (`auth_handlers.go:348`),
-  `verifyToken` ищет `sha256(token)` в `api_token` (`auth.go:86`), куда никто не
-  пишет.
+- **Факты (сверено 29.11.2026):** `config.Load` требует `OMR_SESSION_KEY`
+  (`go/internal/config/config.go:45-47`), но ключ больше нигде не нужен:
+  `verifySession` удалён. Cookie подписывается `OMR_SECRET`
+  (`auth_handlers.go:540`) без проверки на пустоту. `newToken` — stateless HMAC
+  (`auth_handlers.go:348`), `verifyToken` ищет `sha256(token)` в `api_token`
+  (`auth.go:86`), куда никто не пишет.
 - **Последствие:** при отсутствии `OMR_SECRET` HMAC считается с пустым ключом —
   подделка cookie для любого `accID`, включая администратора; Bearer-вход не
   работает.
@@ -127,7 +136,7 @@
   один формат токена (stateless HMAC **или** `api_token` с записью при выдаче);
   `verifySession` удалён; тест «пустой секрет → процесс не стартует».
 
-### P0-8. Manifest `migrate.sh` не знает `004`–`005`
+### ~~P0-8. Manifest `migrate.sh` не знает `004`–`005`~~ — закрыт в репозитории 29.11.2026
 
 - **Факты:** в `migrations/` пять файлов — `001_initial.sql`, `002_support_promo.sql`,
   `003_edit_table.sql`, `004_score_passport.sql`, `005_run_engine.sql`; а
@@ -232,19 +241,22 @@
 
 ### P1-10. Сборка и выкладка рассинхронизированы
 
-- **Факты:** `deploy/deploy.sh:16-18` требует `api`, `worker`, `omr-bars`;
-  `release.sh:60` ставит те же три; `Makefile:5-6` собирает только `api` и
-  `worker`. `stripe-go`/`onnxruntime_go` помечены `// indirect` в `go.mod`.
+- **Факты (сверено 29.11.2026):** `deploy/deploy.sh:16-18` требует `api`,
+  `worker`, `omr-bars`; `release.sh:60` ставит те же три; `Makefile` собирает
+  только `api` и `worker`. Ложные `// indirect` у `stripe-go`/`onnxruntime_go`
+  после `go mod tidy` исчезли (проверено в `go/go.mod`).
 - **Последствие:** собранный «по инструкции» комплект не проходит выкладку.
 - **Критерий закрытия:** `make build` собирает ровно `api worker omr-bars`;
   `go.mod` после `go mod tidy` без ложных `// indirect`.
 
 ### P1-11. Мёртвые таблицы/поля, фиктивные метрики
 
-- **Факты:** `correction`, `piece`, `sample`, `dataset`, `model`, `model_set`,
-  `eval_result` не используются запросами; `api_token` только читается;
-  `run_page.bad_measures` всегда `0` (`worker.go:213,235`); `audit_log` пишется
-  только при загрузке (`upload.go:163`).
+- **Факты (сверено 29.11.2026):** запросов нет к `correction`, `model`,
+  `model_set`, `eval_result`; `piece`, `sample`, `dataset` используются
+  (`dataset.xml`: `upsert_piece`, `add_sample`, `list_source_paths`);
+  `api_token` только читается; `run_page.bad_measures` код больше не пишет
+  (остался только в `db/worker_test.go`); `audit_log` пишется одним местом —
+  при загрузке (`dataset.audit` из `upload.go`).
 - **Последствие:** схема вводит в заблуждение, метрика бесполезна.
 - **Критерий закрытия:** неиспользуемое удалено или помечено как «на будущее» в
   отдельной миграции; `bad_measures` либо считается, либо удалён.
@@ -259,9 +271,10 @@
   `<sha256><ext>` (расширение по сигнатуре), домиграция ленивая плюс разовая
   команда (`a1ac4a8`, `d7af4a9`, `3f78a6c`); вызовов `os.Symlink`/`os.Readlink`
   в `go/` не осталось ни на одной платформе. Temp-пути — через `os.TempDir()`
-  (`37cd7a6`). Тесты: `internal/testutil.ExeSuffix`, helper-process через
-  `os.Executable` вместо shell-скрипта, версионированная фикстура
-  `testsets/fixtures/three-pages.pdf` (`cf811f9`).
+  (`37cd7a6`); литералы `/tmp` остались только в тестах. Тесты:
+  `internal/testutil.ExeSuffix`, helper-process через `os.Executable` вместо
+  shell-скрипта, версионированная фикстура `testsets/fixtures/three-pages.pdf`
+  (`cf811f9`).
 - **Остаток:** для не-PDF worker по-прежнему вызывает `cp`
   (`go/internal/worker/worker.go:386`); на хосте без POSIX-утилит это ломается
   (см. P1-5). macOS-совместимость подтверждена по конструкции, реального прогона
@@ -309,8 +322,9 @@ statement `export_path_by_index`) —
 
 ### P2-7. `config.yaml` пуст, `.dockerignore` без Dockerfile
 
-Пустой `config.yaml`, `.dockerignore` при отсутствии `Dockerfile`. Критерий:
-либо наполнить/удалить файлы, либо добавить Dockerfile.
+`config.yaml` уже заполнен несекретными параметрами (724 байта); `.dockerignore`
+есть при отсутствии `Dockerfile`. Критерий: добавить Dockerfile либо удалить
+`.dockerignore`.
 
 ### P2-8. CORS шире необходимого
 
@@ -321,11 +335,8 @@ statement `export_path_by_index`) —
 
 1. P0-7, P0-2, P0-3 — аутентификация (один секрет, `apple_sub`, сортировка
    Telegram, единый формат токена).
-2. P0-1 — миграции для `stripe_subscription`, `appstore_receipt`,
-   `account.email` (или удалить использующий их код).
-3. P0-5, P0-6 — reclaim очереди, уникальный `workerID`, различение ошибок БД,
-   backoff.
-4. P0-4 — канонический контракт клиент↔сервер.
-5. P1-3 — свести ORT и резолв модели.
-6. P1-4, P1-11 — достроить или удалить паспорт и неиспользуемые таблицы.
-7. P1-10 — синхронизировать `make build` и `release.sh`, `go mod tidy`.
+2. P0-5 — reclaim очереди (по `locked_at`), уникальный `workerID`.
+3. P0-4 — канонический контракт клиент↔сервер.
+4. P1-3 — свести ORT и резолв модели.
+5. P1-4, P1-11 — достроить или удалить паспорт и неиспользуемые таблицы.
+6. P1-10 — синхронизировать `make build` и `release.sh`, `go mod tidy`.
