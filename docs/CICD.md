@@ -1,0 +1,109 @@
+# CI/CD: GitHub Actions → production (OMR)
+
+Автоматическая цепочка: `git push origin main` → тесты и линтинг → smoke → сборка → выкладка на сервер → health-check → при сбое автоматический откат → уведомление в Telegram. Ручной путь (`deploy/prod-deploy.sh`) остаётся только как аварийный запасной.
+
+## Схема
+
+```
+push → [test: shellcheck, migration-lint, gofmt, build, vet, go test + PG]
+     → [smoke: реальные API + worker + модель на пустой БД]
+     → [build: linux/amd64, CGO, пакет omr-bundle.tgz + MANIFEST]   (только main)
+     → [deploy: ssh omr-deploy → ci-entry.sh → sudo ci-deploy.sh]   (только main, одна выкладка за раз)
+     → [notify: Telegram]
+```
+
+Pull request и push в другие ветки проходят только `test` и `smoke`: на прод не выкладываются.
+
+## Что где лежит
+
+| Что | Где |
+|---|---|
+| Пайплайн | `.github/workflows/ci-cd.yml`, откат вручную — `.github/workflows/rollback.yml` |
+| Серверная часть | `deploy/ci/ci-deploy.sh`, `deploy/ci/ci-entry.sh`, одноразовая настройка `deploy/ci/setup-server.sh` |
+| Проверка миграций | `deploy/ci/migration-lint.sh` |
+| На сервере | `/opt/dieza-omr/deploy/{ci-deploy.sh,ci-entry.sh}` (root), `/opt/dieza-omr/deployed.log`, `/opt/dieza-omr/rollback.state`, резервные копии `/var/backups/dieza-omr/predeploy-<sha7>-<время>.dump` |
+| Аварийный ручной путь | `deploy/prod-deploy.sh` (с машины владельца, тот же результат) |
+
+## Безопасность доступа
+
+- Отдельный пользователь **`omr-deploy`** без пароля. Его ключ в `~omr-deploy/.ssh/authorized_keys` принадлежит root и записан с `restrict,command="/opt/dieza-omr/deploy/ci-entry.sh"`: ни оболочки, ни проброса портов, ни произвольных команд.
+- `ci-entry.sh` разбирает `SSH_ORIGINAL_COMMAND` по белому списку: `status`, `rollback`, `deploy <sha40>`.
+- `sudo` для `omr-deploy` разрешён **только** на `/opt/dieza-omr/deploy/ci-deploy.sh deploy *|rollback|status` (`/etc/sudoers.d/omr-deploy`, проверен `visudo`).
+- Скрипты на сервере принадлежат root: пользователь `omr-deploy` не может их изменить. Изменение серверных скриптов — только администратором (`setup-server.sh`, шаг ниже).
+- Пакет передаётся по stdin того же ssh-соединения; на сервере проверяются: размер, отсутствие ссылок и путей с `..`, `VERSION == sha`, `sha256sum -c MANIFEST`, тип файлов (Linux x86-64 ELF).
+- Хост сервера закреплён секретом `DEPLOY_KNOWN_HOSTS` (`StrictHostKeyChecking=yes`).
+
+### Секреты GitHub (Settings → Secrets and variables → Actions)
+
+| Секрет | Значение |
+|---|---|
+| `DEPLOY_HOST` | адрес сервера |
+| `DEPLOY_USER` | `omr-deploy` |
+| `DEPLOY_SSH_KEY` | приватный ключ ed25519 (пара публичному ключу в `authorized_keys` omr-deploy) |
+| `DEPLOY_KNOWN_HOSTS` | строка `host ssh-ed25519 AAAA…` — открытый ключ хоста сервера |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | бот и чат уведомлений; если не заданы — шаг уведомления пропускается |
+
+Ротация ключа: сгенерировать новую пару, `sudo sh deploy/ci/setup-server.sh НОВЫЙ.pub` на сервере, обновить `DEPLOY_SSH_KEY`.
+Секреты в логи не попадают: URL БД маскируется, токены передаются только через `env`.
+
+## Что делает выкладка на сервере (`ci-deploy.sh deploy <sha>`)
+
+1. Блокировка `flock /var/lock/omr-deploy.lock`: **две выкладки одновременно невозможны** (в Actions то же через `concurrency: omr-production-deploy`, новая ждёт предыдущую).
+2. Проверка пакета (см. выше) и свободного места (> 2 ГБ).
+3. Ожидание завершения запусков распознавания (`run.status='running'`, до 10 минут; иначе выкладка отменяется, ничего не тронуто).
+4. **Резервная копия БД всегда:** `pg_dump -Fc dieza_omr` → `/var/backups/dieza-omr/predeploy-<sha7>-<время>.dump` (хранятся последние 30).
+5. Миграции Atlas (`migrate status`, затем `apply`, только вперёд).
+6. Резервные копии бинарников `<имя>.pre-<sha7>` и статики `app/static.pre-<sha7>` (последние 3), запись точки отката в `rollback.state`.
+7. Атомарная замена бинарников (`install` + `mv`), статика `rsync --delete`, перезапуск **только** `dieza-omr-api` и `dieza-omr-worker`. Остальные сервисы сервера (sellbuy, cheki, avito, WordPress, docker-проекты, MariaDB, второй PostgreSQL) не затрагиваются.
+8. **Health-check:** локальный `127.0.0.1:8142/health` = 200, публичный `https://omr.dieza.net/health` = 200, оба сервиса `active`, в журналах нет `panic`/`fatal error` с момента перезапуска (до 90 с).
+9. **Автоматический откат при неудаче:** возвращаются бинарники и статика из `.pre-<sha7>`, сервисы перезапускаются, health проверяется снова; запись `auto-rollback` в `deployed.log`; выкладка помечается как провалившаяся (job `deploy` красный, Telegram: «выкладка НЕ прошла»).
+
+## Миграции и откат
+
+Откат возвращает **код**, схема БД остаётся новой. Поэтому каждая миграция обязана быть обратно совместимой с предыдущей версией кода (expand/contract):
+- одно изменение схемы — одна миграция; **добавлять** таблицы/колонки (nullable или с DEFAULT), индексы;
+- **удаление/переименование/смена типа/`SET NOT NULL`/`TRUNCATE`/`DELETE`** — только двумя выкладками: сначала код перестаёт использовать, потом отдельная миграция удаляет;
+- `deploy/ci/migration-lint.sh` в CI блокирует правку/удаление применённых миграций и разрушающие операции в новых; исключение — строка `-- ci:allow-destructive <причина>` в самом файле.
+- Полное восстановление БД из дампа — **ручное** действие (потеряет данные, записанные после выкладки): `pg_restore` из `predeploy-*.dump`, только по решению владельца.
+
+## Потеря данных и конфигураций
+
+Выкладка не трогает: `/opt/dieza-omr/.env*`, `/var/lib/dieza-omr` (загрузки, результаты), `/opt/dieza-omr/models`, `/opt/dieza-omr/engines`, nginx и systemd-юниты, БД (кроме применения миграций). Заменяются только `bin/{api,worker,omr-bars}` и `app/static`; перед этим всегда есть `.pre-<sha7>` и дамп БД.
+
+## Тестовое окружение
+
+- В CI: одноразовый PostgreSQL 19 (сервис-контейнер), пустая БД на каждый запуск; тесты не знают адреса прода и не имеют секретов (`test`/`smoke` работают без доступа к секретам деплоя).
+- Smoke: реальные API и worker с моделью и ONNX Runtime на этой БД (`TestSmoke`), Verovio собирается из исходников и кэшируется.
+- Локально: `OMR_TEST_DATABASE_URL=… make check` (см. `docs/TESTING.md`), тестовая БД отдельная, не боевая.
+- Отдельного staging-сервера нет: изоляция — на уровне CI; после выкладки результат проверяется на проде (`docs/trouble.md`, «Как проверять»).
+
+## Уведомления
+
+Job `notify` пишет в Telegram на каждый push в `main`: успех, провал выкладки (с пометкой об откате) или «не выполнена» (тесты/сборка красные). Ссылка на запуск Actions прилагается. Настройка бота: создать бота у `@BotFather`, добавить в чат, положить `TELEGRAM_BOT_TOKEN` и `TELEGRAM_CHAT_ID` в секреты.
+
+## Первичная настройка сервера (один раз, администратор)
+
+```sh
+# ключ сгенерирован отдельно; публичный — на сервер, приватный — в секрет DEPLOY_SSH_KEY
+scp deploy/ci/{ci-deploy.sh,ci-entry.sh,setup-server.sh} KEY.pub ubuntu@СЕРВЕР:/tmp/omr-ci-setup/
+ssh ubuntu@СЕРВЕР 'cd /tmp/omr-ci-setup && sudo sh setup-server.sh KEY.pub'
+```
+
+Скрипт идемпотентен и меняет только: пользователя `omr-deploy`, `/etc/sudoers.d/omr-deploy`, `/opt/dieza-omr/deploy/`, `/var/backups/dieza-omr` (права 700).
+
+**Изменение серверных скриптов** (`deploy/ci/*.sh`): сначала коммит и merge, затем администратор повторяет команды выше — скрипт на сервере обновляется только так (автодеплой его не перезаписывает, это намеренно).
+
+## Ручные операции
+
+| Что | Как |
+|---|---|
+| Откат на предыдущую версию | Actions → `rollback` → Run workflow (или `ssh omr-deploy@СЕРВЕР rollback`) |
+| Что на проде | `ssh omr-deploy@СЕРВЕР status`, `/opt/dieza-omr/deployed.log` |
+| Аварийная выкладка с машины | `deploy/prod-deploy.sh api\|worker\|all\|static` (правила в `AGENTS.md`) |
+| Разбор падения | вкладка Actions, лог шага «Выкладка»; на сервере `journalctl -u dieza-omr-api -u dieza-omr-worker` |
+
+## Известные ограничения
+
+- Защита ветки `main` (обязательные проверки, запрет force-push) на бесплатном тарифе приватного репозитория недоступна: дисциплина держится правилами `AGENTS.md`/`CLAUDE.md`.
+- Deploy идёт без ручного подтверждения (environment с reviewers недоступен на бесплатном тарифе): любой push в `main` с зелёными проверками уходит на прод.
+- Откат схемы БД автоматически не выполняется (см. «Миграции и откат»).

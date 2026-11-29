@@ -9,6 +9,7 @@
 | `docs/ARCHITECTURE.md` | Единый источник правды: надо актуализировать |
 | `docs/DATABASE.md` | Слой данных: juice, XML-мапперы по модулям, сервисный слой, правила SQL, миграции Atlas |
 | `docs/trouble.md` | **Единственный реестр проблем и багов** (сводка, открытые, закрытые, статусы, проверка на проде), включая архитектурные пункты `tarable.md`. Любой новый баг — сюда сразу |
+| `docs/CICD.md` | CI/CD: GitHub Actions → прод, безопасность доступа, откат, миграции, секреты, ручные операции |
 | `docs/worklog.md` | **Журнал хода работ**: что сделано, коммиты, выкладки, запуски. Проблемы туда не писать |
 | `docs/quality-log.md` | Журнал качества; раздел «Базовая линия на проде» — что нельзя ломать |
 | `.env.example` / `config.yaml` | Шаблон окружения / несекретные параметры |
@@ -103,22 +104,19 @@ go/internal/dbtest  # одноразовая схема в dieza_omr_test для
 - **БД:** SQL только в `go/internal/db/queries/mappers/*.xml` (juice), HTTP-слой — через `go/internal/service`; правила — `docs/DATABASE.md`, раздел 10. После любых правок слоя данных — `go test ./internal/db/`.
 - **Прод-сервер** (ssh-алиас `sniper`, PostgreSQL 19 на `:5433`, база `dieza_omr`). Бинарники — `/opt/dieza-omr/bin/{api,worker}`, статика — `/home/ubuntu/dieza-omr/app/static`, сервисы `dieza-omr-api`, `dieza-omr-worker` (systemd, пользователь `ubuntu`). Перед записью в боевую БД — `pg_dump` (`/usr/lib/postgresql/19/bin/pg_dump`, по умолчанию стоит 17) в `/var/backups/dieza-omr/`. `deploy/deploy.sh` (предсобранные бинарники, root) не используется — только `deploy/prod-deploy.sh`.
 
-## Выкладка на прод (ОБЯЗАТЕЛЬНЫЙ процесс: GitHub → сервер)
+## CI/CD и выкладка на прод (ОБЯЗАТЕЛЬНЫЙ процесс: GitHub Actions → сервер)
 
-Источник правды — `origin/main` на GitHub. Прод получает только то, что там лежит; сервер к приватному репозиторию доступа не имеет и не должен (ключи GitHub на сервер не ставить без решения владельца).
+Подробности — `docs/CICD.md`. Прод получает только то, что лежит в `origin/main` и прошло проверки в GitHub Actions. Сервер к репозиторию доступа не имеет.
 
-1. Работа ведётся на `main`, каждое изменение — коммит и **`git push origin main`**. Незапушенное и незакоммиченное на прод не выкладывается.
-2. Тесты зелёные: `OMR_TEST_DATABASE_URL=… make check` (тестовая БД `dieza_omr_test` на `:5433`, не боевая; URL — `docs/TESTING.md`). «Сосна» побайтно равна эталону.
-3. Выкладка — **только скриптом** `deploy/prod-deploy.sh [--dry-run] [--no-check] [--migrated] api|worker|all|static`. Руками собирать и копировать бинарники нельзя. Скрипт: `git fetch`; требует ветку `main`, чистое дерево и `HEAD == origin/main`; запускает `make check` (или `--no-check`, если уже зелёный на этом коммите); смотрит версию на проде (`/opt/dieza-omr/deployed.log`) и отказывает, если менялись `migrations/`, пока они не применены; отказывает при активных запусках (`run.status='running'`); собирает на сервере из `git archive origin/main`, кладёт бэкап `<имя>.pre-<sha7>`, заменяет, перезапускает сервисы, проверяет `active`, публичный `/health` = 200 и отсутствие `panic/fatal` в логах, дописывает строку в `deployed.log`.
-4. Сначала `--dry-run`, затем выкладка. Менялся только воркер — цель `worker`; только статика — `static` (при смене `score.js` увеличить `?v=` в `index.html`).
-5. **Миграции** скрипт не применяет: сначала `pg_dump`, затем Atlas по `docs/DATABASE.md`, затем выкладка с `--migrated`. Новый код с новой схемой не выкладывать до применения миграции.
-6. **Результат считается только по проду:** после выкладки поставить в очередь запуск того же скора, дождаться `done`, сверить вывод с печатью и «Сосной» (`docs/trouble.md`, раздел «Как проверять»). Результат записать в `docs/trouble.md`.
-7. **Откат:** `sudo cp /opt/dieza-omr/bin/<имя>.pre-<sha7> /opt/dieza-omr/bin/<имя>` и `systemctl restart dieza-omr-<имя>` (статика — вернуть `app/static.pre-<sha7>`). Версии на проде видны в `/opt/dieza-omr/deployed.log`.
-8. Изменение самого процесса выкладки — только через правку `deploy/prod-deploy.sh` и этого раздела в одном коммите.
-- **Миграции на проде** (проверено 2026-11-29, схема на версии 006): `OMR_ATLAS_DATABASE_URL` в `/opt/dieza-omr/.env` нет — берётся из `OMR_DATABASE_URL`. Файлы миграций копировать в `/opt/dieza-omr/db/migrations/` (вместе с `atlas.sum`), затем: `sudo sh -c 'set -a; . /opt/dieza-omr/.env; export PATH=/opt/dieza-omr/bin:$PATH; export OMR_ATLAS_DATABASE_URL=$OMR_DATABASE_URL; /opt/dieza-omr/db/atlas-migrate.sh status|apply'`.
-- **Бэкап на проде:** `pg_dump -f` в `/var/backups/dieza-omr/` падает с Permission denied (пишет пользователь postgres). Рабочий вариант: `sudo -u postgres /usr/lib/postgresql/19/bin/pg_dump -p 5433 -Fc dieza_omr | sudo tee /var/backups/dieza-omr/dieza_omr-pre-<метка>.dump >/dev/null`, проверка — `pg_restore -l`.
-- **Открытый доступ (временно):** `OMR_OPEN_ACCESS=1` в `/opt/dieza-omr/.env` делает `Entitled` истинным для любого аккаунта (права в БД не меняются). Включён на проде 2026-11-29 по просьбе владельца «пока доводим до ума». **Закрыть:** убрать строку из `.env` (есть `.env.pre-openaccess`) и `systemctl restart dieza-omr-api`.
-- **Перед перезапуском воркера** проверить, что нет активных запусков (`run.status` в `queued`/`running`).
-- **Локальный `make check`:** нужен ONNX Runtime (`brew install onnxruntime`, `ORT_SHARED_LIBRARY_PATH=/opt/homebrew/lib/libonnxruntime.dylib`), см. `docs/TESTING.md`. Фикстура `three-pages.pdf` пустая (для смоука — `smoke-score.pdf`).
-- Подписывать cookie сессии боевым секретом и действовать от имени реальных аккаунтов нельзя; проверки на проде — в браузере владельца или по логам и БД (чтение).
-
+1. **Рабочий цикл ИИ после правки:** `make check` локально (с `OMR_TEST_DATABASE_URL`, тестовая БД, не боевая) → коммит → `git push origin main` → **дождаться результата Actions и проверить прод** (`gh run watch`, `gh run list`; затем прогон на проде по `docs/trouble.md`). Считать задачу сделанной можно только когда job `deploy` зелёный и проверка на проде выполнена.
+2. Пайплайн `.github/workflows/ci-cd.yml`: shellcheck, проверка миграций, gofmt изменённых файлов, `go build/vet/test` на одноразовом PostgreSQL, smoke (реальные API+worker+модель), сборка linux/amd64, выкладка, health-check, **автоматический откат при неудаче**, уведомление в Telegram. PR и ветки кроме `main` на прод не выкладываются.
+3. **Прод руками не менять и бинарники руками не копировать.** Исключение — авария при недоступном GitHub Actions: `deploy/prod-deploy.sh [--dry-run] [--no-check] [--migrated] api|worker|all|static` (требует `HEAD == origin/main`, чистое дерево), и затем записать причину в `docs/worklog.md`.
+4. Одна выкладка за раз: `concurrency: omr-production-deploy` в Actions и `flock` на сервере. Не запускать выкладку, пока идёт другая; не перезапускать упавший deploy вслепую — сначала прочитать лог.
+5. **Миграции** — только вперёд и **обратно совместимые** с предыдущей версией кода (expand/contract): не удалять/переименовывать/менять тип/`SET NOT NULL` за одну выкладку (`deploy/ci/migration-lint.sh` это блокирует; исключение — `-- ci:allow-destructive <причина>`). Применённые миграции не править. Перед миграцией сервер сам делает `pg_dump` (`/var/backups/dieza-omr/predeploy-*.dump`); восстановление БД из дампа — только по решению владельца.
+6. **Откат:** автоматический при провале health-check; вручную — Actions → `rollback` или `ssh omr-deploy@СЕРВЕР rollback`. Схему БД откат не меняет.
+7. **Секреты** (`DEPLOY_*`, `TELEGRAM_*`) — только в GitHub Secrets; в репозиторий, логи, коммиты, чат не попадают. Ключ деплоя — отдельный пользователь `omr-deploy` с ограниченной командой; не расширять его права.
+8. **Сервер общий:** на нём работают чужие проекты (sellbuy, cheki, avito, WordPress-сайты, docker, MariaDB, второй PostgreSQL). Выкладка трогает только `dieza-omr-{api,worker}`, `/opt/dieza-omr`, `app/static` OMR и БД `dieza_omr`. Не останавливать другие сервисы, не менять nginx/systemd/`.env` без отдельного решения владельца и аудита.
+9. **SSH на сервер:** не делать серию неудачных попыток входа — `fail2ban` блокирует IP (ban ≈ 10 минут, блокируется и владелец). Команды с опциями ssh в zsh собирать массивом или запускать через `bash -c`.
+10. **Результат считается только по проду** (`omr.dieza.net`): после выкладки поставить в очередь запуск того же скора, дождаться `done`, сверить с печатью и «Сосной»; итог записать в `docs/trouble.md`, ход работ — в `docs/worklog.md`.
+11. Изменение самого процесса — одним коммитом: `.github/workflows/*`, `deploy/ci/*`, `docs/CICD.md` и этот раздел. Серверные скрипты `deploy/ci/*.sh` обновляются на сервере администратором (`setup-server.sh`), автодеплой их не перезаписывает.
+12. **Откат/Health-check — что считается провалом:** `/health` не 200, сервис не `active`, `panic`/`fatal error` в журнале. Провал — это красный deploy; сообщить владельцу (Telegram уже уведомит), записать в `docs/trouble.md` причину.

@@ -1,0 +1,224 @@
+# CI/CD OMR: тесты и сборка на каждый push/PR; на push в main — выкладка на прод (после зелёных проверок).
+# Правила и устройство: docs/CICD.md. Секреты: DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS,
+# TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (Settings → Secrets and variables → Actions).
+name: ci-cd
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ORT_VERSION: '1.32.0'
+  VEROVIO_REF: 'version-6.4.1'
+
+jobs:
+  test:
+    name: lint + test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:19-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: dieza_omr_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      OMR_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/dieza_omr_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: Системные пакеты
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils shellcheck
+      - name: Линтинг скриптов (shellcheck)
+        run: shellcheck -s sh -S warning deploy/ci/*.sh deploy/prod-deploy.sh
+      - name: 'Миграции: обратная совместимость'
+        run: |
+          base=${{ github.event.pull_request.base.sha || github.event.before }}
+          [ -n "$base" ] && [ "$base" != 0000000000000000000000000000000000000000 ] || base=$(git rev-parse HEAD~1 2>/dev/null || git rev-parse HEAD)
+          sh deploy/ci/migration-lint.sh "$base"
+      - name: gofmt (изменённые файлы)
+        run: |
+          base=${{ github.event.pull_request.base.sha || github.event.before }}
+          [ -n "$base" ] && [ "$base" != 0000000000000000000000000000000000000000 ] || base=$(git rev-parse HEAD~1 2>/dev/null || git rev-parse HEAD)
+          files=$(git diff --name-only --diff-filter=AM "$base" HEAD -- 'go/*.go' | grep -v third_party || true)
+          [ -z "$files" ] || { out=$(gofmt -l $files); [ -z "$out" ] || { echo "Не отформатированы (gofmt):"; echo "$out"; exit 1; }; }
+      - name: go build / vet
+        working-directory: go
+        run: |
+          go build ./...
+          go vet ./...
+      - name: go test
+        working-directory: go
+        env:
+          OMR_RUN_SMOKE: '0'
+        run: go test -count=1 ./...
+
+  smoke:
+    name: smoke (реальные API + worker + модель)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:19-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: dieza_omr_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      OMR_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/dieza_omr_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: Системные пакеты
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils cmake build-essential
+      - name: ONNX Runtime
+        run: |
+          curl -fsSL -o ort.tgz "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-x64-${ORT_VERSION}.tgz"
+          mkdir -p "$HOME/ort" && tar -xzf ort.tgz -C "$HOME/ort" --strip-components=1
+          echo "ORT_SHARED_LIBRARY_PATH=$HOME/ort/lib/libonnxruntime.so" >> "$GITHUB_ENV"
+      - name: Verovio (кэш)
+        id: verovio-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/verovio-bin
+          key: verovio-${{ env.VEROVIO_REF }}-${{ runner.os }}
+      - name: Verovio (сборка из исходников)
+        if: steps.verovio-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$VEROVIO_REF" https://github.com/rism-digital/verovio.git "$HOME/verovio-src"
+          cd "$HOME/verovio-src/tools"
+          cmake . && make -j"$(nproc)"
+          mkdir -p "$HOME/verovio-bin"
+          cp verovio "$HOME/verovio-bin/"
+          [ -d ../data ] && cp -r ../data "$HOME/verovio-bin/data" || true
+      - name: Smoke
+        working-directory: go
+        env:
+          OMR_RUN_SMOKE: '1'
+        run: |
+          export PATH="$HOME/verovio-bin:$PATH"
+          verovio --version
+          go test -count=1 -timeout=10m -run '^TestSmoke$' -v ./internal/api
+
+  build:
+    name: сборка (linux/amd64)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: Сборка бинарников и пакета
+        run: |
+          set -eu
+          mkdir -p bundle/bin
+          cd go
+          for n in api worker omr-bars; do
+            GOOS=linux GOARCH=amd64 CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "../bundle/bin/$n" "./cmd/$n"
+          done
+          cd ..
+          mkdir -p bundle/static
+          cp -r app/static/. bundle/static/
+          cp -r migrations bundle/migrations
+          cp atlas.hcl bundle/atlas.hcl
+          printf '%s' "$GITHUB_SHA" > bundle/VERSION
+          (cd bundle && find . -type f ! -name MANIFEST | sort | xargs sha256sum > MANIFEST)
+          tar -czf omr-bundle.tgz -C bundle .
+          ls -la omr-bundle.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omr-bundle
+          path: omr-bundle.tgz
+          retention-days: 14
+
+  deploy:
+    name: выкладка на прод
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Одновременно — только одна выкладка; новая ждёт предыдущую и не отменяет её.
+    concurrency:
+      group: omr-production-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: omr-bundle
+      - name: SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -eu
+          [ -n "$DEPLOY_SSH_KEY" ] && [ -n "$DEPLOY_KNOWN_HOSTS" ] || { echo 'нет секретов DEPLOY_SSH_KEY / DEPLOY_KNOWN_HOSTS'; exit 1; }
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Выкладка (пакет → сервер; на сервере health-check и откат при сбое)
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          set -eu
+          ssh -i ~/.ssh/id_deploy -o BatchMode=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
+            "$DEPLOY_USER@$DEPLOY_HOST" "deploy $GITHUB_SHA" < omr-bundle.tgz
+      - name: Публичный health-check
+        run: |
+          for i in 1 2 3 4 5 6; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://omr.dieza.net/health || true)
+            [ "$code" = 200 ] && { echo "health 200"; exit 0; }
+            sleep 5
+          done
+          echo "публичный /health не 200"; exit 1
+
+  notify:
+    name: уведомление в Telegram
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, smoke, build, deploy]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Telegram
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+          T: ${{ needs.test.result }}
+          S: ${{ needs.smoke.result }}
+          B: ${{ needs.build.result }}
+          D: ${{ needs.deploy.result }}
+          SHA: ${{ github.sha }}
+          AUTHOR: ${{ github.event.head_commit.author.name }}
+          MSG: ${{ github.event.head_commit.message }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -n "${TG_TOKEN:-}" ] && [ -n "${TG_CHAT:-}" ] || { echo 'Telegram не настроен, пропуск'; exit 0; }
+          if [ "$D" = success ]; then head="✅ OMR: выкладка прошла"
+          elif [ "$D" = failure ]; then head="❌ OMR: выкладка НЕ прошла (сервер откатил версию)"
+          else head="⚠️ OMR: выкладка не выполнена (тесты=$T smoke=$S сборка=$B)"; fi
+          first=$(printf '%s' "$MSG" | head -n 1)
+          text=$(printf '%s\n%s\n%s: %s\n%s' "$head" "$(printf '%s' "$SHA" | cut -c1-7) — $first" "автор" "$AUTHOR" "$URL")
+          curl -s -o /dev/null -w 'telegram http %{http_code}\n' --max-time 20 \
+            "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TG_CHAT}" --data-urlencode "text=${text}" --data-urlencode "disable_web_page_preview=true"
