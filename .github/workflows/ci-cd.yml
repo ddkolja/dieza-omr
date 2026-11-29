@@ -89,11 +89,13 @@ jobs:
           cache-dependency-path: go/go.sum
       - name: Системные пакеты
         run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils cmake build-essential
-      - name: ONNX Runtime
+      - name: ONNX Runtime (из PyPI, версия как на проде)
         run: |
-          curl -fsSL -o ort.tgz "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-x64-${ORT_VERSION}.tgz"
-          mkdir -p "$HOME/ort" && tar -xzf ort.tgz -C "$HOME/ort" --strip-components=1
-          echo "ORT_SHARED_LIBRARY_PATH=$HOME/ort/lib/libonnxruntime.so" >> "$GITHUB_ENV"
+          set -eu
+          python3 -m pip install --quiet --target "$HOME/ort-py" "onnxruntime==${ORT_VERSION}"
+          lib=$(ls "$HOME"/ort-py/onnxruntime/capi/libonnxruntime.so.* | head -1)
+          echo "ORT_SHARED_LIBRARY_PATH=$lib" >> "$GITHUB_ENV"
+          echo "ORT: $lib"
       - name: Verovio (кэш)
         id: verovio-cache
         uses: actions/cache@v4

@@ -93,6 +93,7 @@ if [ "$cmd" = rollback ]; then
     say 'ручной откат на предыдущую версию'
     restore_from_state
     health 60 || fail 'после отката сервис не здоров: нужен ручной разбор'
+    # shellcheck disable=SC1090
     . "$STATE"
     echo "$(date -Is) $PREV rollback (с $NEW)" >>"$LOG"
     say "откат выполнен: на проде снова ${PREV:-неизвестно}"
