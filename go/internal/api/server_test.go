@@ -31,6 +31,10 @@ import (
 
 const repoRoot = "../../.."
 const scorePDF = "testsets/fixtures/three-pages.pdf"
+
+// smokePDF — страница с настоящими нотами для TestSmoke. three-pages.pdf состоит из пустых страниц
+// (нет нотоносцев), распознавание на нём всегда даёт «не найдено систем».
+const smokePDF = "testsets/fixtures/smoke-score.pdf"
 const selectPages = `{"pages":[1,3],"language":"auto","layout":"original"}`
 
 type testStack struct {
@@ -188,13 +192,19 @@ type jobCard struct {
 
 func (h testHTTP) uploadPDF(t *testing.T, cookie *http.Cookie) jobCard {
 	t.Helper()
-	pdf, err := os.ReadFile(filepath.Join(repoRoot, scorePDF))
+	return h.uploadFixture(t, cookie, scorePDF, 3)
+}
+
+// uploadFixture загружает PDF из репозитория и проверяет карточку задачи (имя, число страниц).
+func (h testHTTP) uploadFixture(t *testing.T, cookie *http.Cookie, path string, pages int) jobCard {
+	t.Helper()
+	pdf, err := os.ReadFile(filepath.Join(repoRoot, path))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var job jobCard
-	h.upload(t, cookie, scorePDF, pdf).want(t, 201).decode(t, &job)
-	if job.ID == "" || job.Name != strings.TrimSuffix(filepath.Base(scorePDF), ".pdf") || job.PageCount != 3 || job.Status != "ready" || job.Exports == nil {
+	h.upload(t, cookie, path, pdf).want(t, 201).decode(t, &job)
+	if job.ID == "" || job.Name != strings.TrimSuffix(filepath.Base(path), ".pdf") || job.PageCount != pages || job.Status != "ready" || job.Exports == nil {
 		t.Fatalf("unexpected upload card: %+v", job)
 	}
 	return job

@@ -350,6 +350,6 @@ W0 → W1 → W2 → W3–W6 последовательным одним исп�
 
 Исправлены после миграции (2026-11-29): переключатель промокода (форма шлёт `true/false`), миграция `006_billing.sql` для `stripe_subscription`/`appstore_receipt` (на прод ещё не применена — через `make migrate`, после `pg_dump`), ошибки `CompleteRun` в воркере теперь логируются (`Worker.complete`).
 
-Не исправлено:
+Окружение:
 
-- `make check`: полный смоук (`TestSmoke`) упирается в отсутствие ONNX Runtime на этой машине (`ORT_SHARED_LIBRARY_PATH`); часть до ML-этапа (загрузка, очередь, воркер, карточка) через реальные процессы проходит.
+- `make check` на этой машине упирался в отсутствие ONNX Runtime — решено: `brew install onnxruntime` + `ORT_SHARED_LIBRARY_PATH` (см. `docs/TESTING.md`). После этого смоук падал на «не найдено систем»: фикстура `three-pages.pdf` пустая; для смоука добавлен `smoke-score.pdf`. `make check` — `CHECK OK`.

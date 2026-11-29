@@ -88,7 +88,7 @@ func TestSmoke(t *testing.T) {
 	if !me.Entitled {
 		t.Fatal("smoke account's grant not visible")
 	}
-	job := h.uploadPDF(t, owner)
+	job := h.uploadFixture(t, owner, smokePDF, 1)
 	path := "/api/jobs/" + job.ID
 	assertJPEG(t, h.request(t, "GET", path+"/preview/1?thumbnail=true", owner, "", nil))
 	h.start(t, owner, job.ID, `{"pages":"all"}`).want(t, 202)

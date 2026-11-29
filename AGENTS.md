@@ -77,7 +77,7 @@ go/internal/dbtest  # одноразовая схема в dieza_omr_test для
 - URL целевой и dev-базы — только в `.env` (`OMR_ATLAS_DATABASE_URL`, `OMR_ATLAS_DEV_URL`); несекретные настройки — в `config.yaml` (`OMR_ATLAS_DIALECT`, `OMR_ATLAS_SCHEMA`, `OMR_ATLAS_MIGRATIONS_DIR`, `OMR_ATLAS_DEV_DATABASE`).
 - Применять схему только через `atlas migrate apply` (обёртка `make migrate`); SQL-файлы вручную не запускать, применённые миграции не править.
 - Новый DDL: `atlas migrate diff <name>` либо новый файл + `atlas migrate hash`, затем `atlas migrate lint`.
-- До завершения фазы 3 плана действует текущий runner, и `004`/`005` через него не применяются (P0-8 в `docs/tarable.md`).
+- Atlas — единственный runner: на проде baseline и миграции до `006` применены через `atlas-migrate.sh` (самописный `migrate.sh` удалён).
 
 ## Тестирование
 
@@ -98,5 +98,9 @@ go/internal/dbtest  # одноразовая схема в dieza_omr_test для
 - Перед правкой просмотрщика: `go test ./test/viewer_check` (Chrome headless; `VIEWER_XML=путь.musicxml go run ./test/viewer_check` — на выводе движка с прода). Не упрощать правила `breakWordsOverRests`, `dashChains`, единый размер шапки (`pageHead`) без замера на фикстурах «Сосна» и «Ныне отпущаеши».
 - **БД:** SQL только в `go/internal/db`, правила — `docs/DATABASE.md`, раздел 10. `go/third_party/gobatis` — патч-форк, не обновлять целиком; после любых правок `go test ./internal/db/`.
 - **Прод-сервер** (ssh-алиас `sniper`, PostgreSQL 19 на `:5433`, база `dieza_omr`): выкладка ручная, `deploy/deploy.sh` не используется. Бинарники — `/opt/dieza-omr/bin/{api,worker}` (собирать на сервере: `GOTOOLCHAIN=auto CGO_ENABLED=1 go build -trimpath ./cmd/api ./cmd/worker` из `git archive HEAD go`), перед заменой копировать в `*.pre-<метка>`; статика — `/home/ubuntu/dieza-omr/app/static` (при смене `score.js` увеличивать `?v=` в `index.html`). Сервисы `dieza-omr-api`, `dieza-omr-worker` (systemd, пользователь `ubuntu`). Перед записью в боевую БД — `pg_dump` (бинарник `/usr/lib/postgresql/19/bin/pg_dump`, по умолчанию стоит 17) в `/var/backups/dieza-omr/`. Откат: вернуть `api.pre-gobatis`/`worker.pre-gobatis`.
+- **Миграции на проде** (проверено 2026-11-29, схема на версии 006): `OMR_ATLAS_DATABASE_URL` в `/opt/dieza-omr/.env` нет — берётся из `OMR_DATABASE_URL`. Файлы миграций копировать в `/opt/dieza-omr/db/migrations/` (вместе с `atlas.sum`), затем: `sudo sh -c 'set -a; . /opt/dieza-omr/.env; export PATH=/opt/dieza-omr/bin:$PATH; export OMR_ATLAS_DATABASE_URL=$OMR_DATABASE_URL; /opt/dieza-omr/db/atlas-migrate.sh status|apply'`.
+- **Бэкап на проде:** `pg_dump -f` в `/var/backups/dieza-omr/` падает с Permission denied (пишет пользователь postgres). Рабочий вариант: `sudo -u postgres /usr/lib/postgresql/19/bin/pg_dump -p 5433 -Fc dieza_omr | sudo tee /var/backups/dieza-omr/dieza_omr-pre-<метка>.dump >/dev/null`, проверка — `pg_restore -l`.
+- **Перед перезапуском воркера** проверить, что нет активных запусков (`run.status` в `queued`/`running`).
+- **Локальный `make check`:** нужен ONNX Runtime (`brew install onnxruntime`, `ORT_SHARED_LIBRARY_PATH=/opt/homebrew/lib/libonnxruntime.dylib`), см. `docs/TESTING.md`. Фикстура `three-pages.pdf` пустая (для смоука — `smoke-score.pdf`).
 - Подписывать cookie сессии боевым секретом и действовать от имени реальных аккаунтов нельзя; проверки на проде — в браузере владельца или по логам и БД (чтение).
 
