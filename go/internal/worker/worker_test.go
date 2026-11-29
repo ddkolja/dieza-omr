@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"dieza-omr/internal/db"
 	"dieza-omr/internal/dbtest"
 )
 
@@ -45,8 +46,8 @@ func TestProcessNextMigratesLegacySource(t *testing.T) {
 		t.Fatal("unconfigured external engine must fail")
 	}
 
-	var stored string
-	if err := d.Pool().QueryRow(ctx, `SELECT source_path FROM score WHERE id = $1`, scoreID).Scan(&stored); err != nil {
+	stored, err := db.Scalar[string](ctx, d, `SELECT source_path AS v FROM score WHERE id = #{id}`, db.P("id", scoreID))
+	if err != nil {
 		t.Fatal(err)
 	}
 	if stored != legacy+".pdf" {
@@ -80,14 +81,35 @@ func TestProcessNextRejectsUnknownSourceFormat(t *testing.T) {
 	if _, err := os.Stat(legacy); err != nil {
 		t.Fatalf("unknown source must stay untouched: %v", err)
 	}
-	var status string
-	var msg *string
-	if err := d.Pool().QueryRow(ctx,
-		`SELECT status, error FROM run WHERE score_id = $1`, scoreID).Scan(&status, &msg); err != nil {
-		t.Fatal(err)
+	type runState struct {
+		Status string  `db:"status"`
+		Error  *string `db:"error"`
 	}
-	if status != "error" || msg == nil || !strings.Contains(*msg, "неизвестный формат") {
-		t.Fatalf("run not marked with the source error: status=%q error=%v", status, msg)
+	states, err := db.Query[runState](ctx, d, `SELECT status, error FROM run WHERE score_id = #{id}`, db.P("id", scoreID))
+	if err != nil || len(states) != 1 {
+		t.Fatalf("read run: %v %v", states, err)
+	}
+	if st := states[0]; st.Status != "error" || st.Error == nil || !strings.Contains(*st.Error, "неизвестный формат") {
+		t.Fatalf("run not marked with the source error: %+v", st)
+	}
+}
+
+func TestProcessNextEmptyQueueIsNotAnError(t *testing.T) {
+	d := dbtest.Open(t)
+	w := New(d, "worker-test", t.TempDir())
+	if err := w.processNext(context.Background()); err != nil {
+		t.Fatalf("empty queue must be quiet, got %v", err)
+	}
+}
+
+// Регрессия: любая ошибка очереди раньше выглядела как «нет задач».
+func TestProcessNextReportsDatabaseErrors(t *testing.T) {
+	d := dbtest.Open(t)
+	w := New(d, "worker-test", t.TempDir())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := w.processNext(ctx); err == nil {
+		t.Fatal("a database failure must not be reported as an empty queue")
 	}
 }
 

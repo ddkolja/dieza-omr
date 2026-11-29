@@ -28,12 +28,7 @@ func (w *Worker) fillScorePassport(ctx context.Context, scoreID string, p map[st
 	if tempo != "" && bpm > 0 {
 		tempo += fmt.Sprintf(" ♩=%d", bpm)
 	}
-	if _, err := w.db.Pool().Exec(ctx,
-		`UPDATE score SET
-		   composer = COALESCE(NULLIF(composer, ''), NULLIF($2, '')),
-		   lyricist = COALESCE(NULLIF(lyricist, ''), NULLIF($3, '')),
-		   tempo    = COALESCE(NULLIF(tempo, ''),    NULLIF($4, ''))
-		 WHERE id = $1`, scoreID, str("composer"), str("lyricist"), tempo); err != nil {
+	if err := w.db.FillScorePassport(ctx, scoreID, str("composer"), str("lyricist"), tempo); err != nil {
 		log.Printf("score %s: save recognised passport: %v", scoreID, err)
 	}
 }
@@ -44,8 +39,9 @@ func (w *Worker) applyScoreHeader(ctx context.Context, scoreID string, results [
 	if len(results) == 0 {
 		return
 	}
-	var composer, lyricist *string
-	if err := w.db.Pool().QueryRow(ctx, `SELECT composer, lyricist FROM score WHERE id = $1`, scoreID).Scan(&composer, &lyricist); err != nil {
+	composer, lyricist, err := w.db.GetScoreAuthors(ctx, scoreID)
+	if err != nil {
+		log.Printf("score %s: load authors for the header: %v", scoreID, err)
 		return
 	}
 	r := results[0]

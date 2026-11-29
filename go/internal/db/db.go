@@ -3,158 +3,162 @@ package db
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"log/slog"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	batis "github.com/gobatis/gobatis"
+	"github.com/gobatis/gobatis/driver/postgres"
 )
 
+// DB — доступ к данным: единственный слой, который знает о SQL и движке запросов (gobatis поверх pgx/stdlib).
 type DB struct {
-	pool *pgxpool.Pool
+	b *batis.DB
 }
 
+// Connect открывает пул соединений и проверяет, что база отвечает.
 func Connect(databaseURL string) (*DB, error) {
-	cfg, err := pgxpool.ParseConfig(databaseURL)
+	b, err := batis.Open(postgres.Open(databaseURL))
 	if err != nil {
-		return nil, fmt.Errorf("parse database url: %w", err)
+		return nil, fmt.Errorf("open database: %w", err)
 	}
-
-	cfg.MaxConns = 20
-	cfg.MinConns = 2
-	cfg.MaxConnLifetime = 30 * time.Minute
-	cfg.MaxConnIdleTime = 5 * time.Minute
+	b.Logger = newQuietLogger()
+	// MinConns в database/sql нет — держим 2 простаивающих соединения.
+	sqlDB := b.DB()
+	sqlDB.SetMaxOpenConns(20)
+	sqlDB.SetMaxIdleConns(2)
+	sqlDB.SetConnMaxLifetime(30 * time.Minute)
+	sqlDB.SetConnMaxIdleTime(5 * time.Minute)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
+	if err := sqlDB.PingContext(ctx); err != nil {
+		_ = b.Close()
 		return nil, fmt.Errorf("connect to database: %w", err)
 	}
+	return &DB{b: b}, nil
+}
 
-	// Проверка подключения
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("ping database: %w", err)
+// Ping проверяет, что база отвечает.
+func (d *DB) Ping(ctx context.Context) error {
+	if err := d.b.DB().PingContext(ctx); err != nil {
+		return fmt.Errorf("ping database: %w", err)
 	}
-
-	return &DB{pool: pool}, nil
+	return nil
 }
 
 func (d *DB) Close() {
-	d.pool.Close()
-}
-
-func (d *DB) Pool() *pgxpool.Pool {
-	return d.pool
+	if err := d.b.Close(); err != nil {
+		slog.Error("close database", "err", err)
+	}
 }
 
 // Account представляет пользователя.
 type Account struct {
-	ID          int64
-	DiezaUID    int64
-	DisplayName *string
-	IsAdmin     bool
-	CreatedAt   time.Time
-	DeletedAt   *time.Time
+	ID          int64      `db:"id"`
+	DiezaUID    int64      `db:"dieza_uid"`
+	DisplayName *string    `db:"display_name"`
+	IsAdmin     bool       `db:"is_admin"`
+	CreatedAt   time.Time  `db:"created_at"`
+	DeletedAt   *time.Time `db:"deleted_at"`
 }
 
-// GetAccountByDiezaUID находит пользователя по ID единого входа.
+const accountColumns = `id, dieza_uid, display_name, is_admin, created_at, deleted_at`
+
+// GetAccountByDiezaUID находит пользователя по ID единого входа; ErrNotFound, если его нет.
 func (d *DB) GetAccountByDiezaUID(ctx context.Context, diezaUID int64) (*Account, error) {
-	var a Account
-	err := d.pool.QueryRow(ctx,
-		`SELECT id, dieza_uid, display_name, is_admin, created_at, deleted_at
-		 FROM account WHERE dieza_uid = $1 AND deleted_at IS NULL`,
-		diezaUID).Scan(&a.ID, &a.DiezaUID, &a.DisplayName, &a.IsAdmin, &a.CreatedAt, &a.DeletedAt)
-	if err != nil {
-		return nil, err
-	}
-	return &a, nil
+	return queryOne[Account](ctx, d,
+		`SELECT `+accountColumns+` FROM account WHERE dieza_uid = #{uid} AND deleted_at IS NULL`,
+		P("uid", diezaUID))
 }
 
-// GetAccountByID находит пользователя по ID аккаунта.
+// GetAccountByID находит пользователя по ID аккаунта; ErrNotFound, если его нет.
 func (d *DB) GetAccountByID(ctx context.Context, accountID int64) (*Account, error) {
-	var a Account
-	err := d.pool.QueryRow(ctx,
-		`SELECT id, dieza_uid, display_name, is_admin, created_at, deleted_at
-		 FROM account WHERE id = $1 AND deleted_at IS NULL`,
-		accountID).Scan(&a.ID, &a.DiezaUID, &a.DisplayName, &a.IsAdmin, &a.CreatedAt, &a.DeletedAt)
-	if err != nil {
-		return nil, err
-	}
-	return &a, nil
+	return queryOne[Account](ctx, d,
+		`SELECT `+accountColumns+` FROM account WHERE id = #{id} AND deleted_at IS NULL`,
+		P("id", accountID))
 }
 
 // CreateAccount создаёт нового пользователя.
 func (d *DB) CreateAccount(ctx context.Context, diezaUID int64, displayName string) (*Account, error) {
-	var a Account
-	err := d.pool.QueryRow(ctx,
-		`INSERT INTO account (dieza_uid, display_name)
-		 VALUES ($1, $2)
-		 RETURNING id, dieza_uid, display_name, is_admin, created_at, deleted_at`,
-		diezaUID, displayName).Scan(&a.ID, &a.DiezaUID, &a.DisplayName, &a.IsAdmin, &a.CreatedAt, &a.DeletedAt)
-	if err != nil {
-		return nil, err
-	}
-	return &a, nil
+	return queryOne[Account](ctx, d,
+		`INSERT INTO account (dieza_uid, display_name) VALUES (#{uid}, #{name}) RETURNING `+accountColumns,
+		P("uid", diezaUID), P("name", displayName))
+}
+
+// GetAccountByAPIToken находит аккаунт по sha256 токена приложения (hex); ErrNotFound, если токена нет.
+func (d *DB) GetAccountByAPIToken(ctx context.Context, tokenHashHex string) (*Account, error) {
+	return queryOne[Account](ctx, d,
+		`SELECT a.id, a.dieza_uid, a.display_name, a.is_admin, a.created_at, a.deleted_at
+		 FROM api_token t
+		 JOIN account a ON a.id = t.account_id
+		 WHERE t.token_hash = decode(#{hash}, 'hex') AND a.deleted_at IS NULL`,
+		P("hash", tokenHashHex))
+}
+
+// TouchAPIToken отмечает время последнего использования токена.
+func (d *DB) TouchAPIToken(ctx context.Context, tokenHashHex string) error {
+	_, err := d.Exec(ctx, `UPDATE api_token SET last_used = now() WHERE token_hash = decode(#{hash}, 'hex')`, P("hash", tokenHashHex))
+	return err
+}
+
+// SetAccountDiezaUID записывает внешний идентификатор аккаунта (вход через Apple).
+func (d *DB) SetAccountDiezaUID(ctx context.Context, accountID, diezaUID int64) error {
+	_, err := d.Exec(ctx, `UPDATE account SET dieza_uid = #{uid} WHERE id = #{id}`, P("id", accountID), P("uid", diezaUID))
+	return err
 }
 
 // Score представляет загруженную партитуру.
 type Score struct {
-	ID           string
-	AccountID    int64
-	Title        string
-	SourcePath   string
-	SourceSHA256 []byte
-	PageCount    int
-	TrainConsent bool
-	CreatedAt    time.Time
-	DeletedAt    *time.Time
+	ID           string     `db:"id"`
+	AccountID    int64      `db:"account_id"`
+	Title        string     `db:"title"`
+	SourcePath   string     `db:"source_path"`
+	SourceSHA256 Bytea      `db:"source_sha256"`
+	PageCount    int        `db:"page_count"`
+	TrainConsent bool       `db:"train_consent"`
+	CreatedAt    time.Time  `db:"created_at"`
+	DeletedAt    *time.Time `db:"deleted_at"`
 }
 
-// ListScores возвращает партитуры пользователя.
+// ListScores возвращает партитуры пользователя (nil, если их нет).
 func (d *DB) ListScores(ctx context.Context, accountID int64, limit, offset int) ([]*Score, error) {
-	rows, err := d.pool.Query(ctx,
+	rows, err := queryAll[Score](ctx, d,
 		`SELECT id, account_id, title, source_path, source_sha256, page_count, train_consent, created_at, deleted_at
 		 FROM score
-		 WHERE account_id = $1 AND deleted_at IS NULL
+		 WHERE account_id = #{account} AND deleted_at IS NULL
 		 ORDER BY created_at DESC
-		 LIMIT $2 OFFSET $3`,
-		accountID, limit, offset)
+		 LIMIT #{limit} OFFSET #{offset}`,
+		P("account", accountID), P("limit", limit), P("offset", offset))
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
 	var scores []*Score
-	for rows.Next() {
-		s := &Score{}
-		if err := rows.Scan(&s.ID, &s.AccountID, &s.Title, &s.SourcePath, &s.SourceSHA256, &s.PageCount, &s.TrainConsent, &s.CreatedAt, &s.DeletedAt); err != nil {
-			return nil, err
-		}
-		scores = append(scores, s)
+	for i := range rows {
+		scores = append(scores, &rows[i])
 	}
 	return scores, nil
 }
 
 // Run представляет запуск распознавания.
 type Run struct {
-	ID            int64
-	ScoreID       string
-	Status        string
-	Pages         []int
-	EngineVersion string
-	Engine        string
-	ModelSetID    *int64
-	Progress      int16
-	Error         *string
-	LockedBy      *string
-	LockedAt      *time.Time
-	QueuedAt      time.Time
-	StartedAt     *time.Time
-	FinishedAt    *time.Time
+	ID            int64      `db:"id"`
+	ScoreID       string     `db:"score_id"`
+	Status        string     `db:"status"`
+	Pages         IntArray   `db:"pages"`
+	EngineVersion string     `db:"engine_version"`
+	Engine        string     `db:"engine"`
+	ModelSetID    *int64     `db:"model_set_id"`
+	Progress      int16      `db:"progress"`
+	Error         *string    `db:"error"`
+	LockedBy      *string    `db:"locked_by"`
+	LockedAt      *time.Time `db:"locked_at"`
+	QueuedAt      time.Time  `db:"queued_at"`
+	StartedAt     *time.Time `db:"started_at"`
+	FinishedAt    *time.Time `db:"finished_at"`
 }
+
+const runColumns = `id, score_id, status, pages, engine_version, engine, model_set_id, progress, error, locked_by, locked_at, queued_at, started_at, finished_at`
 
 // Overrides — ручные переопределения паспорта партитуры (nil поле = как распозналось).
 type Overrides struct {
@@ -165,62 +169,56 @@ type Overrides struct {
 
 // EnqueueRun добавляет задачу в очередь; overrides пишутся в passport_confirmed.
 func (d *DB) EnqueueRun(ctx context.Context, scoreID string, pages []int, engineVersion, engine string, overrides *Overrides) (*Run, error) {
-	var passport any
+	var passport *string // nil → NULL
 	if overrides != nil && (overrides.Time != nil || overrides.Key != nil || overrides.Clef != nil) {
-		passport = overrides
+		raw, err := MarshalJSONParam(overrides)
+		if err != nil {
+			return nil, err
+		}
+		passport = &raw
 	}
-	var r Run
-	err := d.pool.QueryRow(ctx,
+	return queryOne[Run](ctx, d,
 		`INSERT INTO run (score_id, status, pages, engine_version, engine, passport_confirmed)
-		 VALUES ($1, 'queued', $2, $3, $4, $5)
-		 RETURNING id, score_id, status, pages, engine_version, engine, model_set_id, progress, error, locked_by, locked_at, queued_at, started_at, finished_at`,
-		scoreID, pages, engineVersion, engine, passport).Scan(&r.ID, &r.ScoreID, &r.Status, &r.Pages, &r.EngineVersion, &r.Engine, &r.ModelSetID, &r.Progress, &r.Error, &r.LockedBy, &r.LockedAt, &r.QueuedAt, &r.StartedAt, &r.FinishedAt)
-	if err != nil {
-		return nil, err
-	}
-	return &r, nil
+		 VALUES (#{score}, 'queued', #{pages}::int4[], #{version}, #{engine}, #{passport}::jsonb)
+		 RETURNING `+runColumns,
+		P("score", scoreID), P("pages", IntArray(pages).Literal()), P("version", engineVersion), P("engine", engine), P("passport", passport))
 }
 
-// GetRunOverrides возвращает ручные переопределения запуска.
+// GetRunOverrides возвращает ручные переопределения запуска (nil, если не заданы); ErrNotFound, если запуска нет.
 func (d *DB) GetRunOverrides(ctx context.Context, runID int64) (*Overrides, error) {
-	var raw []byte
-	err := d.pool.QueryRow(ctx,
-		`SELECT passport_confirmed FROM run WHERE id = $1`, runID).Scan(&raw)
+	type row struct {
+		Passport JSONText `db:"passport_confirmed"`
+	}
+	r, err := queryOne[row](ctx, d, `SELECT passport_confirmed FROM run WHERE id = #{id}`, P("id", runID))
 	if err != nil {
 		return nil, err
 	}
-	if len(raw) == 0 {
+	if r.Passport.Empty() {
 		return nil, nil
 	}
 	var o Overrides
-	if err := json.Unmarshal(raw, &o); err != nil {
-		return nil, err
+	if err := r.Passport.Unmarshal(&o); err != nil {
+		return nil, fmt.Errorf("decode passport_confirmed of run %d: %w", runID, err)
 	}
 	return &o, nil
 }
 
-// DequeueRun берёт задачу из очереди (для worker).
+// DequeueRun берёт задачу из очереди (для worker); ErrNotFound, если очередь пуста.
 func (d *DB) DequeueRun(ctx context.Context, workerID string) (*Run, error) {
-	var r Run
-	err := d.pool.QueryRow(ctx,
+	return queryOne[Run](ctx, d,
 		`UPDATE run
-		 SET status = 'running', locked_by = $1, locked_at = now(), started_at = now()
+		 SET status = 'running', locked_by = #{worker}, locked_at = now(), started_at = now()
 		 WHERE id = (
 		   SELECT id FROM run WHERE status = 'queued' ORDER BY queued_at LIMIT 1 FOR UPDATE SKIP LOCKED
 		 )
-		 RETURNING id, score_id, status, pages, engine_version, engine, model_set_id, progress, error, locked_by, locked_at, queued_at, started_at, finished_at`,
-		workerID).Scan(&r.ID, &r.ScoreID, &r.Status, &r.Pages, &r.EngineVersion, &r.Engine, &r.ModelSetID, &r.Progress, &r.Error, &r.LockedBy, &r.LockedAt, &r.QueuedAt, &r.StartedAt, &r.FinishedAt)
-	if err != nil {
-		return nil, err
-	}
-	return &r, nil
+		 RETURNING `+runColumns,
+		P("worker", workerID))
 }
 
 // CompleteRun отмечает задачу как выполненную.
 func (d *DB) CompleteRun(ctx context.Context, runID int64, status string, errMsg *string) error {
-	_, err := d.pool.Exec(ctx,
-		`UPDATE run SET status = $2, error = $3, finished_at = now(), locked_by = NULL
-		 WHERE id = $1`,
-		runID, status, errMsg)
+	_, err := d.Exec(ctx,
+		`UPDATE run SET status = #{status}, error = #{err}, finished_at = now(), locked_by = NULL WHERE id = #{id}`,
+		P("id", runID), P("status", status), P("err", errMsg))
 	return err
 }

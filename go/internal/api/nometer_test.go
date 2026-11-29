@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/xml"
 	"io"
 	"mime"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"dieza-omr/internal/db"
 )
 
 const meteredScore = `<?xml version="1.0" encoding="UTF-8"?>
@@ -58,11 +61,8 @@ func TestNoMeterDownload(t *testing.T) {
 			t.Fatal(err)
 		}
 		digest := sha256.Sum256([]byte(contents))
-		var id int64
-		if err := s.database.Pool().QueryRow(ctx, `INSERT INTO export (run_id, kind, path, sha256) VALUES ($1, $2, $3, $4) RETURNING id`, runID, kind, file, digest[:]).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
-		return id
+		return scalar[int64](t, s, `INSERT INTO export (run_id, kind, path, sha256) VALUES (#{run}, #{kind}, #{path}, decode(#{sha}, 'hex')) RETURNING id AS v`,
+			db.P("run", runID), db.P("kind", kind), db.P("path", file), db.P("sha", hex.EncodeToString(digest[:])))
 	}
 	base := "/api/jobs/" + job.ID
 	assertCard := func(want bool) {

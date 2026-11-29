@@ -18,7 +18,6 @@ import (
 
 	"dieza-omr/internal/db"
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
 )
 
 // handleResume возобновляет прерванное распознавание.
@@ -35,32 +34,23 @@ func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
 		// Это run ID — найдём score
 		var err error
 		scoreID, err = s.scoreIDFromRunID(ctx, idParam, account.ID)
-		if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
 			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			log.Printf("resume: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
 	}
 
-	// Находим последний незавершённый run
-	var runID int64
-	var status string
-	var err error
-	if scoreID != "" {
-		err = s.db.Pool().QueryRow(ctx,
-			`SELECT id, status FROM run WHERE score_id = $1 AND status IN ('error', 'canceled')
-			 ORDER BY queued_at DESC LIMIT 1`,
-			scoreID).Scan(&runID, &status)
-	}
-	if err != nil {
+	// Возвращаем в очередь последний прерванный run (проверка владельца — в самом запросе)
+	if err := s.db.ResumeRun(ctx, account.ID, scoreID); errors.Is(err, db.ErrNotFound) {
 		http.Error(w, "нет прерванной обработки", http.StatusNotFound)
 		return
-	}
-
-	// Сброс статуса
-	_, err = s.db.Pool().Exec(ctx,
-		`UPDATE run SET status = 'queued', error = NULL, progress = 0, locked_by = NULL, locked_at = NULL WHERE id = $1`,
-		runID)
-	if err != nil {
+	} else if err != nil {
+		log.Printf("resume: %v", err)
 		http.Error(w, "failed to resume", http.StatusInternalServerError)
 		return
 	}
@@ -81,26 +71,30 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 	scoreID := idParam
 	if rid, err := strconv.ParseInt(idParam, 10, 64); err == nil {
 		runID = rid
-		err := s.db.Pool().QueryRow(ctx,
-			`SELECT r.status, r.score_id FROM run r JOIN score s ON s.id = r.score_id
-			 WHERE r.id = $1 AND s.account_id = $2 AND s.deleted_at IS NULL`,
-			runID, account.ID).Scan(&status, &scoreID)
-		if err != nil {
+		ref, err := s.db.GetRunRef(ctx, account.ID, runID)
+		if errors.Is(err, db.ErrNotFound) {
 			http.Error(w, "run not found", http.StatusNotFound)
 			return
 		}
-	} else {
-		err := s.db.Pool().QueryRow(ctx,
-			`SELECT r.id, r.status FROM run r JOIN score s ON s.id = r.score_id
-			 WHERE s.id = $1 AND s.account_id = $2 AND s.deleted_at IS NULL
-			 AND r.status IN ('queued', 'running', 'confirm')
-			 ORDER BY r.queued_at DESC LIMIT 1`,
-			idParam, account.ID).Scan(&runID, &status)
 		if err != nil {
+			log.Printf("cancel: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		status, scoreID = ref.Status, ref.ScoreID
+	} else {
+		active, err := s.db.LatestActiveRun(ctx, account.ID, idParam)
+		if errors.Is(err, db.ErrNotFound) {
 			// Нечего останавливать — отдаём текущую карточку задания
 			s.writeJobCard(w, r, account, idParam)
 			return
 		}
+		if err != nil {
+			log.Printf("cancel: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		runID, status = active.ID, active.Status
 	}
 
 	if status != "queued" && status != "running" && status != "confirm" {
@@ -108,9 +102,11 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, _ = s.db.Pool().Exec(ctx,
-		`UPDATE run SET status = 'canceled', error = 'Распознавание остановлено', finished_at = now(), locked_by = NULL WHERE id = $1`,
-		runID)
+	if _, err := s.db.CancelRun(ctx, runID, "Распознавание остановлено"); err != nil {
+		log.Printf("cancel: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 
 	s.writeJobCard(w, r, account, scoreID)
 }
@@ -126,28 +122,30 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 	if _, err := strconv.ParseInt(idParam, 10, 64); err == nil {
 		runID, _ = strconv.ParseInt(idParam, 10, 64)
 	} else {
-		err := s.db.Pool().QueryRow(ctx,
-			`SELECT r.id FROM run r JOIN score s ON s.id = r.score_id
-			 WHERE s.id = $1 AND s.account_id = $2 AND s.deleted_at IS NULL
-			 AND r.status = 'confirm'
-			 ORDER BY r.queued_at DESC LIMIT 1`,
-			idParam, account.ID).Scan(&runID)
-		if err != nil {
+		var err error
+		runID, err = s.db.LatestRunIDInStatus(ctx, account.ID, idParam, "confirm")
+		if errors.Is(err, db.ErrNotFound) {
 			http.Error(w, "паспорт не нужен", http.StatusConflict)
+			return
+		}
+		if err != nil {
+			log.Printf("confirm: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
 	}
 
-	var status string
-	var confirmScoreID string
-	err := s.db.Pool().QueryRow(ctx,
-		`SELECT r.status, r.score_id FROM run r JOIN score s ON s.id = r.score_id
-		 WHERE r.id = $1 AND s.account_id = $2 AND s.deleted_at IS NULL`,
-		runID, account.ID).Scan(&status, &confirmScoreID)
-	if err != nil {
+	ref, err := s.db.GetRunRef(ctx, account.ID, runID)
+	if errors.Is(err, db.ErrNotFound) {
 		http.Error(w, "run not found", http.StatusNotFound)
 		return
 	}
+	if err != nil {
+		log.Printf("confirm: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	status, confirmScoreID := ref.Status, ref.ScoreID
 
 	if status != "confirm" {
 		http.Error(w, "паспорт уже подтверждён или распознавание не запущено", http.StatusConflict)
@@ -173,10 +171,11 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 
 	passportJSON, _ := json.Marshal(body)
-	_, err = s.db.Pool().Exec(ctx,
-		`UPDATE run SET passport_confirmed = $2, status = 'queued', progress = 0, error = NULL, locked_by = NULL, locked_at = NULL WHERE id = $1`,
-		runID, passportJSON)
-	if err != nil {
+	if err := s.db.ConfirmRun(ctx, runID, string(passportJSON)); errors.Is(err, db.ErrNotFound) {
+		http.Error(w, "паспорт уже подтверждён или распознавание не запущено", http.StatusConflict)
+		return
+	} else if err != nil {
+		log.Printf("confirm: %v", err)
 		http.Error(w, "failed to confirm", http.StatusInternalServerError)
 		return
 	}
@@ -243,7 +242,7 @@ func (s *Server) handleSaveEdit(w http.ResponseWriter, r *http.Request) {
 
 	job, err := s.jobResponse(ctx, account, idParam)
 	if err != nil {
-		http.Error(w, "not found", http.StatusNotFound)
+		jobError(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -282,25 +281,11 @@ func (s *Server) persistPitchEdit(ctx context.Context, runID int64, source, id s
 	editID := fmt.Sprintf("%d_%s", runID, strings.TrimSuffix(filepath.Base(f.Name()), ".musicxml"))
 
 	// Serialize only version assignment and publication, not source reads or XML work.
-	tx, err := s.db.Pool().Begin(ctx)
+	number, err := s.db.AddPitchEdit(ctx, db.NewPitchEdit{
+		ID: editID, RunID: runID, Source: source, SourceSHA256: sourceHash, SHA256: outputHash, Path: f.Name(),
+		ChangeJSON: mustJSON(map[string]string{"type": "note_pitch", "note_id": id}), NoteID: id, PitchJSON: mustJSON(pitch),
+	})
 	if err != nil {
-		return "", 0, err
-	}
-	defer tx.Rollback(context.WithoutCancel(ctx))
-	var lockedID int64
-	if err := tx.QueryRow(ctx, `SELECT id FROM run WHERE id=$1 FOR NO KEY UPDATE`, runID).Scan(&lockedID); err != nil {
-		return "", 0, err
-	}
-	var number int
-	err = tx.QueryRow(ctx, `
-		INSERT INTO edit (id,run_id,source,source_sha256,sha256,path,change,note_id,pitch,number,finished_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,(SELECT COALESCE(MAX(number),0)+1 FROM edit WHERE run_id=$2),
-		        (SELECT finished_at FROM run WHERE id=$2)) RETURNING number`,
-		editID, runID, source, sourceHash[:], outputHash[:], f.Name(), mustJSON(map[string]string{"type": "note_pitch", "note_id": id}), id, mustJSON(pitch)).Scan(&number)
-	if err != nil {
-		return "", 0, err
-	}
-	if err := tx.Commit(ctx); err != nil {
 		return "", 0, err
 	}
 	keep = true
@@ -321,13 +306,10 @@ func (s *Server) handleReadScore(w http.ResponseWriter, r *http.Request) {
 func (s *Server) readScoreSource(w http.ResponseWriter, r *http.Request, account *db.Account, source string, allowSaved bool) (int64, []byte, bool) {
 	ctx := r.Context()
 	scoreID := chi.URLParam(r, "id")
-	var runID int64
-	var path *string
+	var ref *db.SourceRef
 	var err error
 	if source == "saved" && allowSaved {
-		err = s.db.Pool().QueryRow(ctx, `SELECT e.run_id,e.path FROM saved_result sr JOIN score s ON s.id=sr.score_id
-			JOIN export e ON e.id=sr.export_id JOIN run r ON r.id=e.run_id AND r.score_id=s.id
-			WHERE s.id::text=$1 AND s.account_id=$2 AND s.deleted_at IS NULL`, scoreID, account.ID).Scan(&runID, &path)
+		ref, err = s.db.SavedScoreSource(ctx, account.ID, scoreID)
 	} else {
 		kind, key, found := strings.Cut(source, ":")
 		idx, idxErr := strconv.Atoi(key)
@@ -335,15 +317,13 @@ func (s *Server) readScoreSource(w http.ResponseWriter, r *http.Request, account
 			http.Error(w, "bad source", http.StatusBadRequest)
 			return 0, nil, false
 		}
-		const latest = `WITH latest AS (SELECT r.id FROM run r JOIN score s ON s.id=r.score_id
-			WHERE s.id::text=$1 AND s.account_id=$2 AND s.deleted_at IS NULL ORDER BY r.queued_at DESC,r.id DESC LIMIT 1) `
 		if kind == "export" {
-			err = s.db.Pool().QueryRow(ctx, latest+`SELECT e.run_id,e.path FROM export e JOIN latest l ON l.id=e.run_id ORDER BY e.id LIMIT 1 OFFSET $3`, scoreID, account.ID, idx).Scan(&runID, &path)
+			ref, err = s.db.LatestExportSource(ctx, account.ID, scoreID, idx)
 		} else {
-			err = s.db.Pool().QueryRow(ctx, latest+`SELECT e.run_id,e.path FROM edit e JOIN latest l ON l.id=e.run_id WHERE e.id=$3`, scoreID, account.ID, key).Scan(&runID, &path)
+			ref, err = s.db.LatestEditSource(ctx, account.ID, scoreID, key)
 		}
 	}
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (path == nil || *path == "")) {
+	if errors.Is(err, db.ErrNotFound) || (err == nil && (ref.Path == nil || *ref.Path == "")) {
 		http.Error(w, "score source not found", http.StatusNotFound)
 		return 0, nil, false
 	}
@@ -352,6 +332,7 @@ func (s *Server) readScoreSource(w http.ResponseWriter, r *http.Request, account
 		http.Error(w, "failed to find score source", http.StatusInternalServerError)
 		return 0, nil, false
 	}
+	runID, path := ref.RunID, ref.Path
 	if strings.ToLower(filepath.Ext(*path)) != ".musicxml" {
 		http.Error(w, "score source must be MusicXML", http.StatusUnsupportedMediaType)
 		return 0, nil, false
@@ -386,13 +367,8 @@ func mustJSON(v any) string {
 	return string(b)
 }
 
-// scoreIDFromRunID находит score ID по run ID.
+// scoreIDFromRunID находит score ID по run ID; db.ErrNotFound, если запуска нет или он чужой.
 func (s *Server) scoreIDFromRunID(ctx context.Context, runIDStr string, accountID int64) (string, error) {
 	runID, _ := strconv.ParseInt(runIDStr, 10, 64)
-	var scoreID string
-	err := s.db.Pool().QueryRow(ctx,
-		`SELECT r.score_id FROM run r JOIN score s ON s.id = r.score_id
-		 WHERE r.id = $1 AND s.account_id = $2 AND s.deleted_at IS NULL`,
-		runID, accountID).Scan(&scoreID)
-	return scoreID, err
+	return s.db.ScoreIDForRun(ctx, accountID, runID)
 }

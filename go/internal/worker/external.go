@@ -49,9 +49,7 @@ func (w *Worker) processExternal(ctx context.Context, run *db.Run, engine, sourc
 		w.db.CompleteRun(ctx, run.ID, "error", ptr(err.Error()))
 		return err
 	}
-	if _, err := w.db.Pool().Exec(ctx,
-		`INSERT INTO export (run_id, kind, path, sha256) VALUES ($1, 'musicxml', $2, decode($3, 'hex'))`,
-		run.ID, outPath, hash); err != nil {
+	if err := w.db.AddExport(ctx, run.ID, "musicxml", outPath, hash); err != nil {
 		w.db.CompleteRun(ctx, run.ID, "error", ptr(err.Error()))
 		return err
 	}

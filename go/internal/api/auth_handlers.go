@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -200,7 +201,9 @@ func (s *Server) handleAuthApple(w http.ResponseWriter, r *http.Request) {
 	// Обновляем apple_sub если есть
 	if acc.DiezaUID == 0 {
 		// Для Apple используем sub как уникальный ID (храним в dieza_uid или отдельно)
-		_, _ = s.db.Pool().Exec(ctx, `UPDATE account SET dieza_uid = $1 WHERE id = $2`, hashString(sub), acc.ID)
+		if err := s.db.SetAccountDiezaUID(ctx, acc.ID, hashString(sub)); err != nil {
+			log.Printf("set apple uid: %v", err)
+		}
 	}
 
 	// Ставим cookie
@@ -525,14 +528,12 @@ func (s *Server) getOrCreateAccount(ctx context.Context, uid int64, name, provid
 	if err == nil {
 		return acc, nil
 	}
-
-	// Создаём новый
-	acc, err = s.db.CreateAccount(ctx, uid, name)
-	if err != nil {
+	if !errors.Is(err, db.ErrNotFound) {
 		return nil, err
 	}
 
-	return acc, nil
+	// Создаём новый
+	return s.db.CreateAccount(ctx, uid, name)
 }
 
 // cookieValue создаёт подписанное значение cookie

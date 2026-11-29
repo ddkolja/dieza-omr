@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -12,10 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"dieza-omr/internal/db"
 	"github.com/stripe/stripe-go/v78"
 	"github.com/stripe/stripe-go/v78/checkout/session"
 	"github.com/stripe/stripe-go/v78/webhook"
-	"dieza-omr/internal/db"
 )
 
 func (s *Server) handleBillingCheckout(w http.ResponseWriter, r *http.Request) {
@@ -51,8 +52,8 @@ func (s *Server) handleBillingCheckout(w http.ResponseWriter, r *http.Request) {
 					ProductData: &stripe.CheckoutSessionLineItemPriceDataProductDataParams{
 						Name: stripe.String("Dieza ScoreOMR — распознавание нот"),
 					},
-					UnitAmount:   stripe.Int64(500), // 5.00 EUR в центах
-					Recurring:    &stripe.CheckoutSessionLineItemPriceDataRecurringParams{Interval: stripe.String("month")},
+					UnitAmount: stripe.Int64(500), // 5.00 EUR в центах
+					Recurring:  &stripe.CheckoutSessionLineItemPriceDataRecurringParams{Interval: stripe.String("month")},
 				},
 				Quantity: stripe.Int64(1),
 			},
@@ -139,49 +140,41 @@ func (s *Server) handleCheckoutCompleted(ctx context.Context, sess *stripe.Check
 		return
 	}
 
-	// Сохраняем mapping account -> stripe subscription
-	_, _ = s.db.Pool().Exec(ctx, `
-		INSERT INTO stripe_subscription (account_id, stripe_subscription_id, status, current_period_end)
-		VALUES ($1, $2, 'active', to_timestamp($3))
-		ON CONFLICT (account_id) DO UPDATE SET
-			stripe_subscription_id = EXCLUDED.stripe_subscription_id,
-			status = EXCLUDED.status,
-			current_period_end = EXCLUDED.current_period_end,
-			updated_at = now()
-	`, accountID, subID, sess.Subscription.CurrentPeriodEnd)
+	// Сохраняем mapping account -> stripe subscription.
+	// Ошибки БД в обработчиках вебхуков логируются, ответ Stripe остаётся 200 (как раньше).
+	if err := s.db.UpsertStripeSubscription(ctx, accountID, subID, time.Unix(sess.Subscription.CurrentPeriodEnd, 0)); err != nil {
+		log.Printf("stripe checkout: account %d: %v", accountID, err)
+	}
 }
 
 func (s *Server) handleSubscriptionChanged(ctx context.Context, sub *stripe.Subscription) {
 	// Находим аккаунт по subscription ID
-	var accountID int64
-	err := s.db.Pool().QueryRow(ctx,
-		`SELECT account_id FROM stripe_subscription WHERE stripe_subscription_id = $1`,
-		sub.ID).Scan(&accountID)
+	accountID, err := s.db.StripeSubscriptionAccount(ctx, sub.ID)
+	if errors.Is(err, db.ErrNotFound) {
+		return
+	}
 	if err != nil {
+		log.Printf("stripe subscription %s: find account: %v", sub.ID, err)
 		return
 	}
 
 	status := string(sub.Status)
 	currentPeriodEnd := time.Unix(sub.CurrentPeriodEnd, 0)
 
-	_, _ = s.db.Pool().Exec(ctx, `
-		UPDATE stripe_subscription SET status = $2, current_period_end = $3, updated_at = now()
-		WHERE account_id = $1
-	`, accountID, status, currentPeriodEnd)
+	if err := s.db.UpdateStripeSubscription(ctx, accountID, status, currentPeriodEnd); err != nil {
+		log.Printf("stripe subscription %s: %v", sub.ID, err)
+	}
 
 	// Если статус active — выдаём право
 	if status == "active" || status == "trialing" {
-		_, _ = s.db.Pool().Exec(ctx, `
-			INSERT INTO entitlement (account_id, source, external_id, valid_from, valid_until, note)
-			VALUES ($1, 'stripe', $2, now(), $3, 'Stripe subscription')
-			ON CONFLICT (account_id, source, external_id) DO UPDATE SET
-				valid_until = EXCLUDED.valid_until
-		`, accountID, sub.ID, currentPeriodEnd)
+		if err := s.db.GrantEntitlement(ctx, accountID, "stripe", sub.ID, currentPeriodEnd, "Stripe subscription"); err != nil {
+			log.Printf("stripe subscription %s: %v", sub.ID, err)
+		}
 	} else if status == "canceled" || status == "past_due" {
 		// Убираем право
-		_, _ = s.db.Pool().Exec(ctx, `
-			DELETE FROM entitlement WHERE account_id = $1 AND source = 'stripe' AND external_id = $2
-		`, accountID, sub.ID)
+		if err := s.db.RevokeStripeEntitlement(ctx, accountID, sub.ID); err != nil {
+			log.Printf("stripe subscription %s: %v", sub.ID, err)
+		}
 	}
 }
 
@@ -190,18 +183,19 @@ func (s *Server) handlePaymentFailed(ctx context.Context, inv *stripe.Invoice) {
 	if inv.Subscription == nil || inv.Subscription.ID == "" {
 		return
 	}
-	var accountID int64
-	err := s.db.Pool().QueryRow(ctx,
-		`SELECT account_id FROM stripe_subscription WHERE stripe_subscription_id = $1`,
-		inv.Subscription.ID).Scan(&accountID)
+	accountID, err := s.db.StripeSubscriptionAccount(ctx, inv.Subscription.ID)
+	if errors.Is(err, db.ErrNotFound) {
+		return
+	}
 	if err != nil {
+		log.Printf("stripe invoice: find account of %s: %v", inv.Subscription.ID, err)
 		return
 	}
 
 	// Ставим past_due
-	_, _ = s.db.Pool().Exec(ctx, `
-		UPDATE stripe_subscription SET status = 'past_due', updated_at = now() WHERE account_id = $1
-	`, accountID)
+	if err := s.db.MarkStripePastDue(ctx, accountID); err != nil {
+		log.Printf("stripe invoice: %v", err)
+	}
 }
 
 func (s *Server) handleAppStoreNotify(w http.ResponseWriter, r *http.Request) {
@@ -288,21 +282,15 @@ func (s *Server) handleAppStoreNotify(w http.ResponseWriter, r *http.Request) {
 		// Активная подписка
 		if expiresDateMs > 0 {
 			expiresAt := time.UnixMilli(int64(expiresDateMs))
-			_, _ = s.db.Pool().Exec(ctx, `
-				INSERT INTO entitlement (account_id, source, external_id, valid_from, valid_until, note)
-				SELECT a.id, 'appstore', $1, now(), $2, 'App Store subscription'
-				FROM account a
-				JOIN appstore_receipt ar ON ar.account_id = a.id
-				WHERE ar.original_transaction_id = $1
-				ON CONFLICT (account_id, source, external_id) DO UPDATE SET
-					valid_until = EXCLUDED.valid_until
-			`, originalTransactionID, expiresAt)
+			if err := s.db.GrantAppStoreEntitlementByReceipt(ctx, originalTransactionID, expiresAt); err != nil {
+				log.Printf("appstore notify %s: %v", notifType, err)
+			}
 		}
 	case "DID_CHANGE_RENEWAL_STATUS", "EXPIRED", "CANCEL", "GRACE_PERIOD_EXPIRED":
 		// Подписка отменена/истекла
-		_, _ = s.db.Pool().Exec(ctx, `
-			DELETE FROM entitlement WHERE source = 'appstore' AND external_id = $1
-		`, originalTransactionID)
+		if err := s.db.RevokeAppStoreEntitlement(ctx, originalTransactionID); err != nil {
+			log.Printf("appstore notify %s: %v", notifType, err)
+		}
 	}
 
 	w.WriteHeader(http.StatusOK)
@@ -318,8 +306,8 @@ func (s *Server) verifyAppStoreReceipt(ctx context.Context, receiptData string) 
 		Password    string `json:"password,omitempty"` // shared secret
 	}
 	type verifyResp struct {
-		Status            int                    `json:"status"`
-		Receipt           map[string]interface{} `json:"receipt"`
+		Status            int                      `json:"status"`
+		Receipt           map[string]interface{}   `json:"receipt"`
 		LatestReceiptInfo []map[string]interface{} `json:"latest_receipt_info"`
 	}
 
@@ -359,24 +347,20 @@ func (s *Server) verifyAppStoreReceipt(ctx context.Context, receiptData string) 
 		if latestExpires > 0 && originalTxID != "" {
 			expiresAt := time.UnixMilli(latestExpires)
 			// Находим аккаунт по original_transaction_id или создаём связь
-			var accountID int64
-			err := s.db.Pool().QueryRow(ctx, `
-				SELECT account_id FROM appstore_receipt WHERE original_transaction_id = $1
-			`, originalTxID).Scan(&accountID)
-
-			if err != nil {
+			accountID, err := s.db.AppStoreReceiptAccount(ctx, originalTxID)
+			if errors.Is(err, db.ErrNotFound) {
 				// Не нашли — возможно пользователь входит впервые с этим чеком
 				// Нужно привязать к текущему аккаунту (из контекста)
 				return nil, fmt.Errorf("receipt not linked to account")
 			}
+			if err != nil {
+				return nil, fmt.Errorf("find receipt account: %w", err)
+			}
 
 			// Обновляем право
-			_, _ = s.db.Pool().Exec(ctx, `
-				INSERT INTO entitlement (account_id, source, external_id, valid_from, valid_until, note)
-				VALUES ($1, 'appstore', $2, now(), $3, 'App Store receipt')
-				ON CONFLICT (account_id, source, external_id) DO UPDATE SET
-					valid_until = EXCLUDED.valid_until
-			`, accountID, originalTxID, expiresAt)
+			if err := s.db.GrantEntitlement(ctx, accountID, "appstore", originalTxID, expiresAt, "App Store receipt"); err != nil {
+				log.Printf("appstore receipt %s: %v", originalTxID, err)
+			}
 
 			return s.db.GetAccountByID(ctx, accountID)
 		}

@@ -3,10 +3,11 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"log"
+	"errors"
 	"image"
 	_ "image/jpeg"
 	"image/png"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -125,9 +126,9 @@ func (s *Server) ocrScoreHeader(ctx context.Context, scoreID, sourcePath string,
 	if composer == "" && lyricist == "" && tempo == "" {
 		return
 	}
-	_, _ = s.db.Pool().Exec(ctx,
-		`UPDATE score SET composer = NULLIF($2,''), lyricist = NULLIF($3,''), tempo = NULLIF($4,'') WHERE id = $1`,
-		scoreID, composer, lyricist, tempo)
+	if err := s.db.SetScoreHeader(ctx, scoreID, composer, lyricist, tempo); err != nil {
+		log.Printf("passport %s: save header: %v", scoreID, err)
+	}
 }
 
 // parseHeaderOCR достаёт композитора, автора слов и темп из текста шапки.
@@ -206,40 +207,17 @@ func (s *Server) handlePassportSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var exists bool
-	if err := s.db.Pool().QueryRow(r.Context(),
-		`SELECT EXISTS(SELECT 1 FROM score WHERE id = $1 AND account_id = $2 AND deleted_at IS NULL)`,
-		scoreID, account.ID).Scan(&exists); err != nil || !exists {
+	err := s.db.PatchScore(r.Context(), account.ID, scoreID, db.ScorePatch{
+		Title: body.Title, Composer: body.Composer, Lyricist: body.Lyricist, Tempo: body.Tempo,
+	})
+	if errors.Is(err, db.ErrNotFound) {
 		http.Error(w, "score not found", http.StatusNotFound)
 		return
 	}
-	if body.Title != nil {
-		if _, err := s.db.Pool().Exec(r.Context(),
-			`UPDATE score SET title = $2 WHERE id = $1`, scoreID, *body.Title); err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-	}
-	if body.Composer != nil {
-		if _, err := s.db.Pool().Exec(r.Context(),
-			`UPDATE score SET composer = NULLIF($2,'') WHERE id = $1`, scoreID, *body.Composer); err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-	}
-	if body.Lyricist != nil {
-		if _, err := s.db.Pool().Exec(r.Context(),
-			`UPDATE score SET lyricist = NULLIF($2,'') WHERE id = $1`, scoreID, *body.Lyricist); err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-	}
-	if body.Tempo != nil {
-		if _, err := s.db.Pool().Exec(r.Context(),
-			`UPDATE score SET tempo = NULLIF($2,'') WHERE id = $1`, scoreID, *body.Tempo); err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
+	if err != nil {
+		log.Printf("patch score: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]bool{"ok": true})

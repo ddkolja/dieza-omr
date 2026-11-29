@@ -132,7 +132,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	if err := s.db.Pool().Ping(ctx); err != nil {
+	if err := s.db.Ping(ctx); err != nil {
 		http.Error(w, "database unhealthy", http.StatusServiceUnavailable)
 		return
 	}

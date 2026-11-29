@@ -1,13 +1,13 @@
 package api
 
 import (
-	"context"
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -97,18 +97,22 @@ func (s *Server) handleUploadScore(w http.ResponseWriter, r *http.Request) {
 	sha256Hex := hex.EncodeToString(hasher.Sum(nil))
 
 	// Проверка дубликата
-	var existingScoreID string
-	err = s.db.Pool().QueryRow(ctx,
-		`SELECT id FROM score WHERE source_sha256 = decode($1, 'hex') AND account_id = $2 AND deleted_at IS NULL`,
-		sha256Hex, account.ID).Scan(&existingScoreID)
+	existingScoreID, err := s.db.FindScoreIDByHash(ctx, account.ID, sha256Hex)
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		log.Printf("find duplicate score: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 	if err == nil {
 		// Дубликат — возвращаем существующий; если паспорт не заполнен, досознаём OCR
 		var passportEmpty bool
 		var existingPath string
-		_ = s.db.Pool().QueryRow(ctx,
-			`SELECT composer IS NULL AND lyricist IS NULL AND tempo IS NULL, source_path FROM score WHERE id = $1`,
-			existingScoreID).Scan(&passportEmpty, &existingPath)
-		if migrated, err := filestore.Ensure(ctx, s.db.Pool(), existingPath); err != nil {
+		if state, err := s.db.GetScorePassportState(ctx, existingScoreID); err != nil {
+			log.Printf("load duplicate score state: %v", err)
+		} else {
+			passportEmpty, existingPath = state.PassportEmpty, state.SourcePath
+		}
+		if migrated, err := filestore.Ensure(ctx, s.db, existingPath); err != nil {
 			log.Printf("migrate duplicate source: %v", err)
 		} else {
 			existingPath = migrated
@@ -171,13 +175,14 @@ func (s *Server) handleUploadScore(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Создание записи в БД
-	var score db.Score
-	err = s.db.Pool().QueryRow(ctx,
-		`INSERT INTO score (account_id, title, source_path, source_sha256, page_count, train_consent)
-		 VALUES ($1, $2, $3, decode($4, 'hex'), $5, $6)
-		 RETURNING id, account_id, title, source_path, encode(source_sha256, 'hex'), page_count, train_consent, created_at, deleted_at`,
-		account.ID, title, filePath, sha256Hex, pageCount, trainConsent).Scan(
-		&score.ID, &score.AccountID, &score.Title, &score.SourcePath, &score.SourceSHA256, &score.PageCount, &score.TrainConsent, &score.CreatedAt, &score.DeletedAt)
+	score, err := s.db.CreateScore(ctx, db.NewScore{
+		AccountID:    account.ID,
+		Title:        title,
+		SourcePath:   filePath,
+		SHA256Hex:    sha256Hex,
+		PageCount:    pageCount,
+		TrainConsent: trainConsent,
+	})
 	if err != nil {
 		log.Printf("insert score: %v", err)
 		http.Error(w, "failed to create score", http.StatusInternalServerError)
@@ -185,10 +190,9 @@ func (s *Server) handleUploadScore(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Логирование
-	s.db.Pool().Exec(ctx,
-		`INSERT INTO audit_log (account_id, action, target_type, target_id, details)
-		 VALUES ($1, 'upload', 'score', $2, $3)`,
-		account.ID, score.ID, fmt.Sprintf(`{"title": %q, "size": %d}`, title, len(fileBytes)))
+	if err := s.db.Audit(ctx, account.ID, "upload", "score", score.ID, map[string]any{"title": title, "size": len(fileBytes)}); err != nil {
+		log.Printf("audit upload: %v", err)
+	}
 
 	// Предраспознавание шапки: название уже из файла, авторов и темп читает OCR
 	log.Printf("passport: hook reached score=%s", score.ID)

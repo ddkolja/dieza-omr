@@ -16,7 +16,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,7 +26,7 @@ import (
 
 	"dieza-omr/internal/config"
 	"dieza-omr/internal/db"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"dieza-omr/internal/dbtest"
 )
 
 const repoRoot = "../../.."
@@ -41,68 +40,27 @@ type testStack struct {
 
 func newTestStack(t *testing.T) testStack {
 	t.Helper()
-	raw := os.Getenv("OMR_TEST_DATABASE_URL")
-	if raw == "" {
-		t.Skip("set OMR_TEST_DATABASE_URL to run PostgreSQL integration tests")
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "postgres" && u.Scheme != "postgresql" || u.Path != "/dieza_omr_test" || u.Query().Has("dbname") || u.Query().Has("service") {
-		t.Fatal("OMR_TEST_DATABASE_URL must be a PostgreSQL URL for dieza_omr_test")
-	}
-	cfg, err := pgxpool.ParseConfig(raw)
-	if err != nil || cfg.ConnConfig.Database != "dieza_omr_test" {
-		t.Fatal("invalid test database configuration")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	admin, err := db.Connect(raw)
-	if err != nil {
-		t.Fatal("cannot connect to dieza_omr_test (check URL, role and server)")
-	}
-	t.Cleanup(admin.Close)
-	var name string
-	if err := admin.Pool().QueryRow(ctx, `SELECT current_database()`).Scan(&name); err != nil || name != "dieza_omr_test" {
-		t.Fatal("refusing to migrate outside dieza_omr_test")
-	}
-	// The generated identifier is lowercase ASCII plus hex; never use a caller-supplied schema.
-	schema := fmt.Sprintf("omr_check_%x", randomBytes(t, 16))
-	if _, err := admin.Pool().Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+	d, dsn := dbtest.OpenDSN(t)
+	secret := hex.EncodeToString(randomBytes(t, 32))
+	return testStack{d, dsn, t.TempDir(), secret}
+}
+
+// exec выполняет SQL-фикстуру.
+func (s testStack) exec(t *testing.T, sql string, params ...db.Param) {
+	t.Helper()
+	if _, err := s.database.Exec(context.Background(), sql, params...); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if _, err := admin.Pool().Exec(ctx, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
-			t.Errorf("clean test schema: %v", err)
-		}
-	})
-	q := u.Query()
-	q.Set("search_path", schema)
-	u.RawQuery = q.Encode()
-	d, err := db.Connect(u.String())
+}
+
+// scalar читает колонку v первой строки запроса.
+func scalar[T any](t *testing.T, s testStack, sql string, params ...db.Param) T {
+	t.Helper()
+	v, err := db.Scalar[T](context.Background(), s.database, sql, params...)
 	if err != nil {
-		t.Fatal("cannot connect to isolated test schema")
+		t.Fatal(err)
 	}
-	t.Cleanup(d.Close)
-	var activeSchema, activeDB string
-	if err := d.Pool().QueryRow(ctx, `SELECT current_schema(), current_database()`).Scan(&activeSchema, &activeDB); err != nil || activeSchema != schema || activeDB != name {
-		t.Fatal("refusing to migrate outside the disposable test schema")
-	}
-	files, err := filepath.Glob(filepath.Join(repoRoot, "migrations", "*.sql"))
-	if err != nil || len(files) == 0 {
-		t.Fatalf("find migrations: %v", err)
-	}
-	for _, path := range files {
-		sql, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := d.Pool().Exec(ctx, string(sql)); err != nil {
-			t.Fatalf("migration %s: %v", path, err)
-		}
-	}
-	secret := hex.EncodeToString(randomBytes(t, 32))
-	return testStack{d, u.String(), t.TempDir(), secret}
+	return v
 }
 
 func randomBytes(t *testing.T, n int) []byte {
@@ -125,9 +83,7 @@ func (s testStack) account(t *testing.T, uid int64) *db.Account {
 
 func (s testStack) grant(t *testing.T, a *db.Account) {
 	t.Helper()
-	if _, err := s.database.Pool().Exec(context.Background(), `INSERT INTO entitlement (account_id, source, valid_until) VALUES ($1, 'grant', now() + interval '1 hour')`, a.ID); err != nil {
-		t.Fatal(err)
-	}
+	s.exec(t, `INSERT INTO entitlement (account_id, source, valid_until) VALUES (#{id}, 'grant', now() + interval '1 hour')`, db.P("id", a.ID))
 }
 
 func (s testStack) cookie(a *db.Account) *http.Cookie {
@@ -250,11 +206,7 @@ func TestUploadStoresSourceWithExtension(t *testing.T) {
 	cookie := s.cookie(s.account(t, 1))
 	job := h.uploadPDF(t, cookie)
 
-	var sourcePath string
-	if err := s.database.Pool().QueryRow(context.Background(),
-		`SELECT source_path FROM score WHERE id = $1`, job.ID).Scan(&sourcePath); err != nil {
-		t.Fatal(err)
-	}
+	sourcePath := scalar[string](t, s, `SELECT source_path AS v FROM score WHERE id = #{id}`, db.P("id", job.ID))
 	if !strings.HasSuffix(sourcePath, ".pdf") {
 		t.Fatalf("source_path = %q, must end with .pdf", sourcePath)
 	}
@@ -269,11 +221,7 @@ func TestDuplicateUploadMigratesLegacySource(t *testing.T) {
 	cookie := s.cookie(s.account(t, 1))
 	job := h.uploadPDF(t, cookie)
 
-	var stored string
-	if err := s.database.Pool().QueryRow(context.Background(),
-		`SELECT source_path FROM score WHERE id = $1`, job.ID).Scan(&stored); err != nil {
-		t.Fatal(err)
-	}
+	stored := scalar[string](t, s, `SELECT source_path AS v FROM score WHERE id = #{id}`, db.P("id", job.ID))
 	// Сымитировать хранилище старого формата: <sha256> без расширения.
 	legacy := strings.TrimSuffix(stored, ".pdf")
 	if legacy == stored {
@@ -282,10 +230,7 @@ func TestDuplicateUploadMigratesLegacySource(t *testing.T) {
 	if err := os.Rename(stored, legacy); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.database.Pool().Exec(context.Background(),
-		`UPDATE score SET source_path = $1 WHERE id = $2`, legacy, job.ID); err != nil {
-		t.Fatal(err)
-	}
+	s.exec(t, `UPDATE score SET source_path = #{path} WHERE id = #{id}`, db.P("path", legacy), db.P("id", job.ID))
 
 	pdf, err := os.ReadFile(filepath.Join(repoRoot, scorePDF))
 	if err != nil {
@@ -293,11 +238,7 @@ func TestDuplicateUploadMigratesLegacySource(t *testing.T) {
 	}
 	h.upload(t, cookie, scorePDF, pdf).want(t, 200)
 
-	var migrated string
-	if err := s.database.Pool().QueryRow(context.Background(),
-		`SELECT source_path FROM score WHERE id = $1`, job.ID).Scan(&migrated); err != nil {
-		t.Fatal(err)
-	}
+	migrated := scalar[string](t, s, `SELECT source_path AS v FROM score WHERE id = #{id}`, db.P("id", job.ID))
 	if migrated != stored {
 		t.Fatalf("source_path = %q, want migrated %q", migrated, stored)
 	}
@@ -376,9 +317,8 @@ func TestEditRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256([]byte(fixture))
-	if _, err := s.database.Pool().Exec(ctx, `INSERT INTO export (run_id, kind, path, sha256) VALUES ($1, 'musicxml', $2, $3)`, run.ID, file, digest[:]); err != nil {
-		t.Fatal(err)
-	}
+	s.exec(t, `INSERT INTO export (run_id, kind, path, sha256) VALUES (#{run}, 'musicxml', #{path}, decode(#{sha}, 'hex'))`,
+		db.P("run", run.ID), db.P("path", file), db.P("sha", hex.EncodeToString(digest[:])))
 	edits := "/api/jobs/" + job.ID + "/edits"
 	for _, tc := range []struct {
 		name, source, id, pitch, fileContent, extension string
@@ -404,18 +344,15 @@ func TestEditRoundTrip(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := s.database.Pool().Exec(ctx, `UPDATE export SET path=$1 WHERE run_id=$2`, p, run.ID); err != nil {
-				t.Fatal(err)
-			}
+			s.exec(t, `UPDATE export SET path = #{path} WHERE run_id = #{run}`, db.P("path", p), db.P("run", run.ID))
 			hash := sha256.Sum256([]byte(tc.fileContent))
 			if tc.status == 409 {
 				hash = digest
 			}
 			payload := fmt.Sprintf(`{"source":%q,"sha256":"%x","note_id":%q,"pitch":%s}`, tc.source, hash, tc.id, tc.pitch)
 			h.request(t, "POST", edits, owner, "application/json", strings.NewReader(payload)).want(t, tc.status)
-			var count int
-			if err := s.database.Pool().QueryRow(ctx, `SELECT count(*) FROM edit WHERE run_id=$1`, run.ID).Scan(&count); err != nil || count != 0 {
-				t.Fatalf("invalid edit persisted: %d, %v", count, err)
+			if count := scalar[int](t, s, `SELECT count(*) AS v FROM edit WHERE run_id = #{run}`, db.P("run", run.ID)); count != 0 {
+				t.Fatalf("invalid edit persisted: %d", count)
 			}
 			matches, err := filepath.Glob(filepath.Join(s.storage, "edits", "*", "*"))
 			if err != nil || len(matches) != 0 {
@@ -424,9 +361,7 @@ func TestEditRoundTrip(t *testing.T) {
 		})
 	}
 
-	if _, err := s.database.Pool().Exec(ctx, `UPDATE export SET path=$1 WHERE run_id=$2`, file, run.ID); err != nil {
-		t.Fatal(err)
-	}
+	s.exec(t, `UPDATE export SET path = #{path} WHERE run_id = #{run}`, db.P("path", file), db.P("run", run.ID))
 	payload := fmt.Sprintf(`{"source":"export:0","sha256":"%x","note_id":"dz2","pitch":{"step":"F","alter":0,"octave":5}}`, digest)
 	// A file where the derivative directory should be forces a storage failure.
 	block := filepath.Join(s.storage, "edits", fmt.Sprintf("run_%d", run.ID))
@@ -438,7 +373,7 @@ func TestEditRoundTrip(t *testing.T) {
 	}
 	h.request(t, "POST", edits, owner, "application/json", strings.NewReader(payload)).want(t, 500)
 	var count int
-	if err := s.database.Pool().QueryRow(ctx, `SELECT count(*) FROM edit WHERE run_id=$1`, run.ID).Scan(&count); err != nil || count != 0 {
+	if count = scalar[int](t, s, `SELECT count(*) AS v FROM edit WHERE run_id = #{run}`, db.P("run", run.ID)); count != 0 {
 		t.Fatalf("failed write persisted %d edits: %v", count, err)
 	}
 	if err := os.Remove(block); err != nil {
@@ -544,9 +479,8 @@ func TestStartWithGrant(t *testing.T) {
 	if denied.Error != "no_access" || denied.URL != "/subscribe" {
 		t.Fatalf("unexpected denial: %+v", denied)
 	}
-	var count int
-	if err := s.database.Pool().QueryRow(context.Background(), `SELECT count(*) FROM run WHERE score_id=$1`, job.ID).Scan(&count); err != nil || count != 0 {
-		t.Fatalf("denied start queued %d runs, error: %v", count, err)
+	if count := scalar[int](t, s, `SELECT count(*) AS v FROM run WHERE score_id = #{id}`, db.P("id", job.ID)); count != 0 {
+		t.Fatalf("denied start queued %d runs", count)
 	}
 	s.grant(t, a)
 	var queued jobCard

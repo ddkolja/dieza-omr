@@ -11,8 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const sniffLen = 16
@@ -103,7 +101,7 @@ func EnsureFile(path string) (string, error) {
 // Migrate прогоняет пути источников через Ensure. При dry=true только печатает
 // план. Возвращает число переименованных, неизменённых и неудачных файлов;
 // проход не прерывается на первой ошибке.
-func Migrate(ctx context.Context, db execer, paths []string, dry bool, out io.Writer) (migrated, unchanged, failed int) {
+func Migrate(ctx context.Context, db SourceRepointer, paths []string, dry bool, out io.Writer) (migrated, unchanged, failed int) {
 	for _, path := range paths {
 		if ctx.Err() != nil {
 			return migrated, unchanged, failed
@@ -137,22 +135,22 @@ func Migrate(ctx context.Context, db execer, paths []string, dry bool, out io.Wr
 	return migrated, unchanged, failed
 }
 
-// execer — минимальная зависимость от БД, чтобы домиграцию можно было
-// тестировать без PostgreSQL.
-type execer interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+// SourceRepointer — минимальная зависимость от БД, чтобы домиграцию можно было
+// тестировать без PostgreSQL и не привязывать пакет к движку запросов.
+type SourceRepointer interface {
+	// RepointScoreSource заменяет source_path у всех записей с путём oldPath.
+	RepointScoreSource(ctx context.Context, oldPath, newPath string) error
 }
 
 // Ensure домигрирует файл и обновляет source_path у всех записей с тем же
 // путём: один файл в хранилище может быть привязан к нескольким score разных
 // аккаунтов.
-func Ensure(ctx context.Context, db execer, storedPath string) (string, error) {
+func Ensure(ctx context.Context, db SourceRepointer, storedPath string) (string, error) {
 	next, err := EnsureFile(storedPath)
 	if err != nil || next == storedPath {
 		return next, err
 	}
-	if _, err := db.Exec(ctx,
-		`UPDATE score SET source_path = $1 WHERE source_path = $2`, next, storedPath); err != nil {
+	if err := db.RepointScoreSource(ctx, storedPath, next); err != nil {
 		return "", fmt.Errorf("update source_path: %w", err)
 	}
 	return next, nil

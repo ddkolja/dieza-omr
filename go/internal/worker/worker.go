@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/jpeg"
@@ -69,19 +70,16 @@ func (w *Worker) Run(ctx context.Context) {
 // processNext берёт и обрабатывает одну задачу.
 func (w *Worker) processNext(ctx context.Context) error {
 	run, err := w.db.DequeueRun(ctx, w.workerID)
-	if err != nil {
+	if errors.Is(err, db.ErrNotFound) {
 		return nil // нет задач
+	}
+	if err != nil {
+		return fmt.Errorf("dequeue run: %w", err)
 	}
 
 	log.Printf("processing run %d for score %s (pages %v)", run.ID, run.ScoreID, run.Pages)
 
-	var score struct {
-		SourcePath string
-		Title      string
-	}
-	err = w.db.Pool().QueryRow(ctx,
-		`SELECT source_path, title FROM score WHERE id = $1`,
-		run.ScoreID).Scan(&score.SourcePath, &score.Title)
+	score, err := w.db.GetScoreSource(ctx, run.ScoreID)
 	if err != nil {
 		w.db.CompleteRun(ctx, run.ID, "error", ptr(err.Error()))
 		return fmt.Errorf("get score: %w", err)
@@ -95,7 +93,7 @@ func (w *Worker) processNext(ctx context.Context) error {
 
 	// Источники старого формата (<sha256> без расширения) домигрируются лениво:
 	// внешние движки выбирают способ чтения по имени файла.
-	migrated, err := filestore.Ensure(ctx, w.db.Pool(), score.SourcePath)
+	migrated, err := filestore.Ensure(ctx, w.db, score.SourcePath)
 	if err != nil {
 		w.db.CompleteRun(ctx, run.ID, "error", ptr(err.Error()))
 		return fmt.Errorf("migrate source: %w", err)
@@ -279,7 +277,7 @@ func (w *Worker) processImage(ctx context.Context, runID int64, scoreID, sourceP
 			if passport := dieza.BuildPassport([]*ml.Result{res}, langState.Detected); passport != nil {
 				if pj, err := json.Marshal(passport); err != nil {
 					log.Printf("run %d: marshal passport: %v", runID, err)
-				} else if _, err := w.db.Pool().Exec(ctx, `UPDATE run SET passport = $2 WHERE id = $1`, runID, pj); err != nil {
+				} else if err := w.db.SetRunPassport(ctx, runID, string(pj)); err != nil {
 					log.Printf("run %d: save passport: %v", runID, err)
 				}
 				w.fillScorePassport(ctx, scoreID, passport)
@@ -287,8 +285,9 @@ func (w *Worker) processImage(ctx context.Context, runID int64, scoreID, sourceP
 		}
 
 		// 5. Прогресс
-		w.db.Pool().Exec(ctx, `UPDATE run SET progress = $2 WHERE id = $1`,
-			runID, int16((i+1)*100/n))
+		if err := w.db.SetRunProgress(ctx, runID, (i+1)*100/n); err != nil {
+			log.Printf("run %d: save progress: %v", runID, err)
+		}
 		if err := w.savePageStatus(ctx, runID, page, "done", 0, 0, 0,
 			float32(time.Since(started).Seconds())/float32(i+1), allWarnings); err != nil {
 			log.Printf("save page status: %v", err)
@@ -338,15 +337,14 @@ func (w *Worker) processImage(ctx context.Context, runID int64, scoreID, sourceP
 		w.db.CompleteRun(ctx, runID, "error", ptr(err.Error()))
 		return err
 	}
-	if _, err := w.db.Pool().Exec(ctx,
-		`INSERT INTO export (run_id, kind, path, sha256)
-		 VALUES ($1, 'musicxml', $2, decode($3, 'hex'))`,
-		runID, outPath, hash); err != nil {
+	if err := w.db.AddExport(ctx, runID, "musicxml", outPath, hash); err != nil {
 		w.db.CompleteRun(ctx, runID, "error", ptr(err.Error()))
 		return err
 	}
 
-	w.db.Pool().Exec(ctx, `UPDATE run SET progress = 100 WHERE id = $1`, runID)
+	if err := w.db.SetRunProgress(ctx, runID, 100); err != nil {
+		log.Printf("run %d: save progress: %v", runID, err)
+	}
 	w.db.CompleteRun(ctx, runID, "done", nil)
 	log.Printf("run %d completed in %s: %d measures, %d mismatched voices",
 		runID, time.Since(started).Round(time.Millisecond), rep.Measures, rep.DurationMismatch)
@@ -487,10 +485,7 @@ func (w *Worker) processOMR(ctx context.Context, runID int64, sourcePath, title,
 		w.db.CompleteRun(ctx, runID, "error", ptr(err.Error()))
 		return err
 	}
-	if _, err := w.db.Pool().Exec(ctx,
-		`INSERT INTO export (run_id, kind, path, sha256)
-		 VALUES ($1, 'musicxml', $2, decode($3, 'hex'))`,
-		runID, outPath, hash); err != nil {
+	if err := w.db.AddExport(ctx, runID, "musicxml", outPath, hash); err != nil {
 		w.db.CompleteRun(ctx, runID, "error", ptr(err.Error()))
 		return err
 	}
@@ -504,18 +499,10 @@ func (w *Worker) processOMR(ctx context.Context, runID int64, sourcePath, title,
 // savePageStatus сохраняет статус страницы в БД.
 func (w *Worker) savePageStatus(ctx context.Context, runID int64, page int, status string, measures, badMeasures, notes int, seconds float32, warnings []string) error {
 	warningsJSON, _ := json.Marshal(warnings)
-	_, err := w.db.Pool().Exec(ctx,
-		`INSERT INTO run_page (run_id, page, status, measures, bad_measures, notes, seconds, warnings)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		 ON CONFLICT (run_id, page) DO UPDATE SET
-		   status = EXCLUDED.status,
-		   measures = EXCLUDED.measures,
-		   bad_measures = EXCLUDED.bad_measures,
-		   notes = EXCLUDED.notes,
-		   seconds = EXCLUDED.seconds,
-		   warnings = EXCLUDED.warnings`,
-		runID, page, status, measures, badMeasures, notes, seconds, warningsJSON)
-	return err
+	return w.db.SavePageStatus(ctx, db.PageStatus{
+		RunID: runID, Page: page, Status: status, Measures: measures, BadMeasures: badMeasures,
+		Notes: notes, Seconds: seconds, WarningsJSON: string(warningsJSON),
+	})
 }
 
 func fileSHA256(path string) (string, error) {

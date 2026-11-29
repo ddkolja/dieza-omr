@@ -6,6 +6,7 @@ import (
 	"dieza-omr/internal/engines"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"mime"
@@ -22,37 +23,39 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
+// errScoreNotFound — партитуры нет, она чужая или удалена.
+var errScoreNotFound = errors.New("score not found")
+
 // jobResponse — карточка работы в формате, который ждёт ui.js.
 func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID string) (map[string]any, error) {
 	// Score
-	var title, sourcePath string
-	var pageCount int
-	var createdAt time.Time
-	var composer, lyricist, tempo *string
-	err := s.db.Pool().QueryRow(ctx,
-		`SELECT title, source_path, page_count, created_at, composer, lyricist, tempo FROM score WHERE id = $1 AND account_id = $2 AND deleted_at IS NULL`,
-		scoreID, account.ID).Scan(&title, &sourcePath, &pageCount, &createdAt, &composer, &lyricist, &tempo)
-	if err != nil {
-		return nil, fmt.Errorf("score not found")
+	card, err := s.db.GetScoreCard(ctx, account.ID, scoreID)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil, errScoreNotFound
 	}
+	if err != nil {
+		return nil, fmt.Errorf("load score card: %w", err)
+	}
+	title, pageCount, createdAt := card.Title, card.PageCount, card.CreatedAt
+	composer, lyricist, tempo := card.Composer, card.Lyricist, card.Tempo
 
-	// Last run
+	// Last run (его может не быть: партитуру ещё не запускали)
 	var runID int64
-	var status, engineVersion, runEngine string
+	var status, runEngine string
 	var runProgress int16
 	var pages []int
 	var runError *string
-	var passport, passportConfirmed []byte
-	var queuedAt, startedAt, finishedAt *time.Time
-
-	err = s.db.Pool().QueryRow(ctx,
-		`SELECT r.id, r.status, r.engine_version, r.engine, r.progress, r.error, r.pages,
-		        r.passport, r.passport_confirmed, r.queued_at, r.started_at, r.finished_at
-		 FROM run r
-		 WHERE r.score_id = $1
-		 ORDER BY r.queued_at DESC, r.id DESC LIMIT 1`,
-		scoreID).Scan(&runID, &status, &engineVersion, &runEngine, &runProgress, &runError, &pages,
-		&passport, &passportConfirmed, &queuedAt, &startedAt, &finishedAt)
+	var passport, passportConfirmed db.JSONText
+	var finishedAt *time.Time
+	switch run, err := s.db.LatestRun(ctx, scoreID); {
+	case errors.Is(err, db.ErrNotFound):
+	case err != nil:
+		return nil, fmt.Errorf("load latest run: %w", err)
+	default:
+		runID, status, runEngine, runProgress = run.ID, run.Status, run.Engine, run.Progress
+		pages, runError, finishedAt = run.Pages, run.Error, run.FinishedAt
+		passport, passportConfirmed = run.Passport, run.PassportConfirmed
+	}
 
 	// Exports
 	type exportOut struct {
@@ -63,24 +66,20 @@ func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID s
 	var exports []exportOut
 	var unmetered bool
 	if runID > 0 {
-		expRows, err := s.db.Pool().Query(ctx, `SELECT id, kind, path FROM export WHERE run_id = $1 ORDER BY id`, runID)
-		if err == nil {
-			for expRows.Next() {
-				var e exportOut
-				var path string
-				if expRows.Scan(&e.ID, &e.Kind, &path) == nil {
-					// ui.js ждёт имя файла (…musicxml/…mxl) и kind "score" для главного результата
-					e.Name = filepath.Base(path)
-					if status == "done" && e.Kind == "musicxml" {
-						unmetered = true
-					}
-					if e.Kind == "musicxml" || e.Kind == "mxl" {
-						e.Kind = "score"
-					}
-					exports = append(exports, e)
-				}
+		rows, err := s.db.ListRunExports(ctx, runID)
+		if err != nil {
+			return nil, fmt.Errorf("load exports: %w", err)
+		}
+		for _, row := range rows {
+			// ui.js ждёт имя файла (…musicxml/…mxl) и kind "score" для главного результата
+			e := exportOut{ID: row.ID, Kind: row.Kind, Name: filepath.Base(row.Path)}
+			if status == "done" && e.Kind == "musicxml" {
+				unmetered = true
 			}
-			expRows.Close()
+			if e.Kind == "musicxml" || e.Kind == "mxl" {
+				e.Kind = "score"
+			}
+			exports = append(exports, e)
 		}
 	}
 	if exports == nil {
@@ -96,18 +95,12 @@ func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID s
 	}
 	var edits []editOut
 	if runID > 0 {
-		editRows, err := s.db.Pool().Query(ctx,
-			`SELECT id, number, finished_at, created_at FROM edit WHERE run_id = $1 ORDER BY number`, runID)
-		if err == nil {
-			for editRows.Next() {
-				var e editOut
-				var origin *time.Time
-				if editRows.Scan(&e.ID, &e.Number, &origin, &e.CreatedAt) == nil {
-					e.OriginFinishedAt = floatPtrTime(origin)
-					edits = append(edits, e)
-				}
-			}
-			editRows.Close()
+		rows, err := s.db.ListRunEditsBrief(ctx, runID)
+		if err != nil {
+			return nil, fmt.Errorf("load edits: %w", err)
+		}
+		for _, row := range rows {
+			edits = append(edits, editOut{ID: row.ID, Number: row.Number, OriginFinishedAt: floatPtrTime(row.FinishedAt), CreatedAt: row.CreatedAt})
 		}
 	}
 	if edits == nil {
@@ -116,23 +109,27 @@ func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID s
 
 	// Saved
 	var saved any = nil
-	var savedExportID int64
-	var savedAt time.Time
-	if err := s.db.Pool().QueryRow(ctx,
-		`SELECT export_id, saved_at FROM saved_result WHERE score_id = $1`, scoreID).
-		Scan(&savedExportID, &savedAt); err == nil {
+	switch sr, err := s.db.GetSavedResult(ctx, account.ID, scoreID); {
+	case errors.Is(err, db.ErrNotFound):
+	case err != nil:
+		return nil, fmt.Errorf("load saved result: %w", err)
+	default:
 		saved = map[string]any{
-			"at":          float64(savedAt.Unix()),
+			"at":          float64(sr.SavedAt.Unix()),
 			"finished_at": floatPtrTime(finishedAt),
 		}
 	}
 
 	// Passport
 	var passportObj any = nil
-	if len(passportConfirmed) > 0 {
-		json.Unmarshal(passportConfirmed, &passportObj)
-	} else if len(passport) > 0 {
-		json.Unmarshal(passport, &passportObj)
+	if !passportConfirmed.Empty() {
+		if err := passportConfirmed.Unmarshal(&passportObj); err != nil {
+			log.Printf("job %s: decode confirmed passport: %v", scoreID, err)
+		}
+	} else if !passport.Empty() {
+		if err := passport.Unmarshal(&passportObj); err != nil {
+			log.Printf("job %s: decode passport: %v", scoreID, err)
+		}
 	}
 
 	// Stage text
@@ -242,23 +239,15 @@ func (s *Server) handleRecognize(w http.ResponseWriter, r *http.Request) {
 		body.Layout = "original"
 	}
 
-	// Проверка что партитура принадлежит пользователю
-	var exists bool
-	err = s.db.Pool().QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM score WHERE id = $1 AND account_id = $2 AND deleted_at IS NULL)`,
-		scoreID, account.ID).Scan(&exists)
-	if err != nil || !exists {
+	// Партитура принадлежит пользователю; заодно берём число страниц
+	pageCount, err := s.db.GetScorePageCount(ctx, account.ID, scoreID)
+	if errors.Is(err, db.ErrNotFound) {
 		http.Error(w, "score not found", http.StatusNotFound)
 		return
 	}
-
-	// Получение количества страниц
-	var pageCount int
-	err = s.db.Pool().QueryRow(ctx,
-		`SELECT page_count FROM score WHERE id = $1`,
-		scoreID).Scan(&pageCount)
 	if err != nil {
-		http.Error(w, "score not found", http.StatusNotFound)
+		log.Printf("recognize: load page count: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
@@ -303,9 +292,11 @@ func (s *Server) handleRecognize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Отменяем предыдущий незавершённый run для этой партитуры
-	_, _ = s.db.Pool().Exec(ctx, `
-		UPDATE run SET status = 'canceled', error = 'Заменено новым запуском', finished_at = now()
-		WHERE score_id = $1 AND status IN ('queued', 'running', 'confirm')`, scoreID)
+	if err := s.db.CancelActiveRuns(ctx, account.ID, scoreID, "Заменено новым запуском"); err != nil {
+		log.Printf("recognize: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 
 	// Ручные переопределения паспорта (размер, тональность, ключ)
 	var overrides *db.Overrides
@@ -338,11 +329,21 @@ func (s *Server) handleRecognize(w http.ResponseWriter, r *http.Request) {
 func (s *Server) writeJobCard(w http.ResponseWriter, r *http.Request, account *db.Account, scoreID string) {
 	job, err := s.jobResponse(r.Context(), account, scoreID)
 	if err != nil {
-		http.Error(w, "not found", http.StatusNotFound)
+		jobError(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(job)
+}
+
+// jobError отвечает на ошибку jobResponse: 404 для «нет такой партитуры», 500 для сбоев БД.
+func jobError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errScoreNotFound) {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	log.Printf("job card: %v", err)
+	http.Error(w, "internal error", http.StatusInternalServerError)
 }
 
 // handleGetRun возвращает карточку работы по score ID (UUID).
@@ -353,7 +354,7 @@ func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 
 	job, err := s.jobResponse(ctx, account, idParam)
 	if err != nil {
-		http.Error(w, "not found", http.StatusNotFound)
+		jobError(w, err)
 		return
 	}
 
@@ -375,12 +376,14 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Проверка доступа к score
-	var sourcePath string
-	err = s.db.Pool().QueryRow(ctx,
-		`SELECT source_path FROM score WHERE id = $1 AND account_id = $2 AND deleted_at IS NULL`,
-		idParam, account.ID).Scan(&sourcePath)
-	if err != nil {
+	sourcePath, err := s.db.GetScoreSourcePath(ctx, account.ID, idParam)
+	if errors.Is(err, db.ErrNotFound) {
 		http.Error(w, "score not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		log.Printf("preview: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
@@ -457,23 +460,26 @@ func (s *Server) handleReviewSVG(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Находим score
-	var scoreID, sourcePath string
-	err = s.db.Pool().QueryRow(ctx,
-		`SELECT id, source_path FROM score WHERE id = $1 AND account_id = $2 AND deleted_at IS NULL`,
-		idParam, account.ID).Scan(&scoreID, &sourcePath)
-	if err != nil {
+	// Проверяем доступ к score
+	if _, err := s.db.GetScoreSourcePath(ctx, account.ID, idParam); errors.Is(err, db.ErrNotFound) {
 		http.Error(w, "score not found", http.StatusNotFound)
 		return
+	} else if err != nil {
+		log.Printf("review svg: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
 	}
+	scoreID := idParam
 
 	// Находим последний run
-	var runID int64
-	err = s.db.Pool().QueryRow(ctx,
-		`SELECT id FROM run WHERE score_id = $1 ORDER BY queued_at DESC LIMIT 1`,
-		scoreID).Scan(&runID)
-	if err != nil {
+	runID, err := s.db.LatestRunID(ctx, scoreID)
+	if errors.Is(err, db.ErrNotFound) {
 		http.Error(w, "run not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		log.Printf("review svg: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
@@ -481,32 +487,23 @@ func (s *Server) handleReviewSVG(w http.ResponseWriter, r *http.Request) {
 	var exportPath string
 	switch {
 	case strings.HasPrefix(key, "export:"):
-		idxStr := strings.TrimPrefix(key, "export:")
-		idx, _ := strconv.Atoi(idxStr)
-		err = s.db.Pool().QueryRow(ctx,
-			`SELECT path FROM export WHERE run_id = $1 ORDER BY id LIMIT 1 OFFSET $2`,
-			runID, idx).Scan(&exportPath)
+		idx, _ := strconv.Atoi(strings.TrimPrefix(key, "export:"))
+		exportPath, err = s.db.RunExportPathByIndex(ctx, runID, idx)
 	case strings.HasPrefix(key, "edit:"):
-		editID := strings.TrimPrefix(key, "edit:")
-		err = s.db.Pool().QueryRow(ctx,
-			`SELECT path FROM edit WHERE id = $1 AND run_id = $2`,
-			editID, runID).Scan(&exportPath)
+		exportPath, err = s.db.RunEditPath(ctx, runID, strings.TrimPrefix(key, "edit:"))
 	case key == "saved":
-		var savedExportID int64
-		err = s.db.Pool().QueryRow(ctx,
-			`SELECT export_id FROM saved_result WHERE score_id = $1`,
-			scoreID).Scan(&savedExportID)
-		if err == nil {
-			err = s.db.Pool().QueryRow(ctx,
-				`SELECT path FROM export WHERE id = $1`,
-				savedExportID).Scan(&exportPath)
-		}
+		exportPath, err = s.db.SavedExportPath(ctx, account.ID, scoreID)
 	default:
 		http.Error(w, "bad key", http.StatusBadRequest)
 		return
 	}
-	if err != nil {
+	if errors.Is(err, db.ErrNotFound) {
 		http.Error(w, "export not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		log.Printf("review svg: find export: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
@@ -560,23 +557,14 @@ func (s *Server) handleFileDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var exists bool
-	err = s.db.Pool().QueryRow(ctx, `
-		SELECT EXISTS(
-			SELECT 1 FROM export e
-			JOIN run r ON r.id = e.run_id
-			JOIN score s ON s.id = r.score_id
-			WHERE e.id = $1 AND s.account_id = $2 AND s.deleted_at IS NULL
-		)`, fileID, account.ID).Scan(&exists)
-	if err != nil || !exists {
+	filePath, err := s.db.AccountExportPath(ctx, account.ID, fileID)
+	if errors.Is(err, db.ErrNotFound) {
 		http.Error(w, "file not found", http.StatusNotFound)
 		return
 	}
-
-	var filePath string
-	err = s.db.Pool().QueryRow(ctx, `SELECT path FROM export WHERE id = $1`, fileID).Scan(&filePath)
 	if err != nil {
-		http.Error(w, "file not found", http.StatusNotFound)
+		log.Printf("file download: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
@@ -589,25 +577,23 @@ func (s *Server) handleListEdits(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	idParam := chi.URLParam(r, "id")
 
-	var runID int64
-	err := s.db.Pool().QueryRow(ctx,
-		`SELECT r.id FROM run r JOIN score s ON s.id = r.score_id
-		 WHERE s.id = $1 AND s.account_id = $2 AND s.deleted_at IS NULL
-		 ORDER BY r.queued_at DESC LIMIT 1`,
-		idParam, account.ID).Scan(&runID)
-	if err != nil {
+	w.Header().Set("Content-Type", "application/json")
+	runID, err := s.db.LatestRunIDForAccount(ctx, account.ID, idParam)
+	if errors.Is(err, db.ErrNotFound) {
 		json.NewEncoder(w).Encode([]any{})
 		return
 	}
-
-	rows, err := s.db.Pool().Query(ctx,
-		`SELECT id, number, source, source_sha256, sha256, change, created_at, finished_at
-		 FROM edit WHERE run_id = $1 ORDER BY number`, runID)
 	if err != nil {
-		json.NewEncoder(w).Encode([]any{})
+		log.Printf("list edits: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	defer rows.Close()
+	rows, err := s.db.ListRunEdits(ctx, runID)
+	if err != nil {
+		log.Printf("list edits: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 
 	type EditOut struct {
 		ID           string     `json:"id"`
@@ -619,18 +605,13 @@ func (s *Server) handleListEdits(w http.ResponseWriter, r *http.Request) {
 		CreatedAt    time.Time  `json:"created_at"`
 		FinishedAt   *time.Time `json:"finished_at,omitempty"`
 	}
-	var edits []EditOut
-	for rows.Next() {
-		var e EditOut
-		var srcSHA, sha []byte
-		if rows.Scan(&e.ID, &e.Number, &e.Source, &srcSHA, &sha, &e.Change, &e.CreatedAt, &e.FinishedAt) == nil {
-			e.SourceSHA256 = hex.EncodeToString(srcSHA)
-			e.SHA256 = hex.EncodeToString(sha)
-			edits = append(edits, e)
-		}
-	}
-	if edits == nil {
-		edits = []EditOut{}
+	edits := make([]EditOut, 0, len(rows))
+	for _, e := range rows {
+		edits = append(edits, EditOut{
+			ID: e.ID, Number: e.Number, Source: e.Source,
+			SourceSHA256: hex.EncodeToString(e.SourceSHA256), SHA256: hex.EncodeToString(e.SHA256),
+			Change: e.Change, CreatedAt: e.CreatedAt, FinishedAt: e.FinishedAt,
+		})
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -648,14 +629,14 @@ func (s *Server) handleEditDownload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad format", http.StatusBadRequest)
 		return
 	}
-	var editPath string
-	err := s.db.Pool().QueryRow(ctx, `
-			SELECT e.path FROM edit e
-			JOIN run r ON r.id = e.run_id
-			JOIN score s ON s.id = r.score_id
-			WHERE e.id = $1 AND s.account_id = $2 AND s.deleted_at IS NULL AND s.id::text = $3`, editID, account.ID, chi.URLParam(r, "id")).Scan(&editPath)
-	if err != nil || editPath == "" {
+	editPath, err := s.db.ScoreEditPath(ctx, account.ID, chi.URLParam(r, "id"), editID)
+	if errors.Is(err, db.ErrNotFound) {
 		http.Error(w, "edit not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		log.Printf("edit download: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
@@ -697,30 +678,34 @@ func (s *Server) handleEditReview(w http.ResponseWriter, r *http.Request) {
 		page, _ = strconv.Atoi(p)
 	}
 
-	var scoreID string
-	err := s.db.Pool().QueryRow(ctx,
-		`SELECT id FROM score WHERE id = $1 AND account_id = $2 AND deleted_at IS NULL`,
-		idParam, account.ID).Scan(&scoreID)
-	if err != nil {
+	if _, err := s.db.GetScoreSourcePath(ctx, account.ID, idParam); errors.Is(err, db.ErrNotFound) {
 		http.Error(w, "score not found", http.StatusNotFound)
+		return
+	} else if err != nil {
+		log.Printf("edit review: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
-	var runID int64
-	err = s.db.Pool().QueryRow(ctx,
-		`SELECT id FROM run WHERE score_id = $1 ORDER BY queued_at DESC LIMIT 1`,
-		scoreID).Scan(&runID)
-	if err != nil {
+	runID, err := s.db.LatestRunID(ctx, idParam)
+	if errors.Is(err, db.ErrNotFound) {
 		http.Error(w, "run not found", http.StatusNotFound)
 		return
 	}
+	if err != nil {
+		log.Printf("edit review: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 
-	var editPath string
-	err = s.db.Pool().QueryRow(ctx,
-		`SELECT path FROM edit WHERE id = $1 AND run_id = $2`,
-		key, runID).Scan(&editPath)
-	if err != nil || editPath == "" {
+	editPath, err := s.db.RunEditPath(ctx, runID, key)
+	if errors.Is(err, db.ErrNotFound) {
 		http.Error(w, "edit not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		log.Printf("edit review: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
@@ -741,27 +726,22 @@ func (s *Server) handleSaved(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	idParam := chi.URLParam(r, "id")
 
-	var savedExportID int64
-	var savedAt time.Time
-	err := s.db.Pool().QueryRow(ctx,
-		`SELECT export_id, saved_at FROM saved_result WHERE score_id = $1 AND $1 IN (SELECT id FROM score WHERE account_id = $2)`,
-		idParam, account.ID).Scan(&savedExportID, &savedAt)
-	if err != nil {
+	w.Header().Set("Content-Type", "application/json")
+	sr, err := s.db.GetSavedResult(ctx, account.ID, idParam)
+	if errors.Is(err, db.ErrNotFound) {
 		json.NewEncoder(w).Encode(map[string]any{"saved": false})
 		return
 	}
+	if err != nil {
+		log.Printf("saved: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 
-	// Получаем finished_at из run
-	var finishedAt *time.Time
-	_ = s.db.Pool().QueryRow(ctx,
-		`SELECT finished_at FROM export WHERE id = $1`,
-		savedExportID).Scan(&finishedAt)
-
-	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
 		"saved": map[string]any{
-			"at":          float64(savedAt.Unix()),
-			"finished_at": floatPtrTime(finishedAt),
+			"at":          float64(sr.SavedAt.Unix()),
+			"finished_at": floatPtrTime(sr.RunFinishedAt),
 		},
 	})
 }
@@ -772,27 +752,11 @@ func (s *Server) handleSaveResult(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	idParam := chi.URLParam(r, "id")
 
-	// Находим последний export
-	var exportID int64
-	err := s.db.Pool().QueryRow(ctx, `
-		SELECT e.id FROM export e
-		JOIN run r ON r.id = e.run_id
-		JOIN score s ON s.id = r.score_id
-		WHERE s.id = $1 AND s.account_id = $2 AND s.deleted_at IS NULL
-		ORDER BY e.id DESC LIMIT 1`,
-		idParam, account.ID).Scan(&exportID)
-	if err != nil {
+	// Сохраняем последний export (создаём или обновляем запись)
+	if err := s.db.SaveLatestResult(ctx, account.ID, idParam); errors.Is(err, db.ErrNotFound) {
 		http.Error(w, "export not found", http.StatusNotFound)
 		return
-	}
-
-	// Upsert saved_result
-	_, err = s.db.Pool().Exec(ctx, `
-		INSERT INTO saved_result (score_id, export_id, saved_at, finished_at)
-		VALUES ($1, $2, now(), now())
-		ON CONFLICT (score_id) DO UPDATE SET export_id = $2, saved_at = now(), finished_at = now()`,
-		idParam, exportID)
-	if err != nil {
+	} else if err != nil {
 		log.Printf("save result: %v", err)
 		http.Error(w, "failed to save", http.StatusInternalServerError)
 		return
@@ -807,9 +771,8 @@ func (s *Server) handleDeleteSaved(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	idParam := chi.URLParam(r, "id")
 
-	_, err := s.db.Pool().Exec(ctx, `DELETE FROM saved_result WHERE score_id = $1 AND $1 IN (SELECT id FROM score WHERE account_id = $2)`,
-		idParam, account.ID)
-	if err != nil {
+	if err := s.db.DeleteSavedResult(ctx, account.ID, idParam); err != nil {
+		log.Printf("delete saved: %v", err)
 		http.Error(w, "failed to delete", http.StatusInternalServerError)
 		return
 	}
@@ -823,19 +786,14 @@ func (s *Server) handleSavedDownload(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	idParam := chi.URLParam(r, "id")
 
-	var savedExportID int64
-	err := s.db.Pool().QueryRow(ctx,
-		`SELECT export_id FROM saved_result WHERE score_id = $1 AND $1 IN (SELECT id FROM score WHERE account_id = $2)`,
-		idParam, account.ID).Scan(&savedExportID)
-	if err != nil {
+	filePath, err := s.db.SavedExportPath(ctx, account.ID, idParam)
+	if errors.Is(err, db.ErrNotFound) {
 		http.Error(w, "saved result not found", http.StatusNotFound)
 		return
 	}
-
-	var filePath string
-	err = s.db.Pool().QueryRow(ctx, `SELECT path FROM export WHERE id = $1`, savedExportID).Scan(&filePath)
 	if err != nil {
-		http.Error(w, "file not found", http.StatusNotFound)
+		log.Printf("saved download: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
@@ -853,19 +811,14 @@ func (s *Server) handleSavedReview(w http.ResponseWriter, r *http.Request) {
 		page, _ = strconv.Atoi(p)
 	}
 
-	var savedExportID int64
-	err := s.db.Pool().QueryRow(ctx,
-		`SELECT export_id FROM saved_result WHERE score_id = $1 AND $1 IN (SELECT id FROM score WHERE account_id = $2)`,
-		idParam, account.ID).Scan(&savedExportID)
-	if err != nil {
+	filePath, err := s.db.SavedExportPath(ctx, account.ID, idParam)
+	if errors.Is(err, db.ErrNotFound) {
 		http.Error(w, "saved result not found", http.StatusNotFound)
 		return
 	}
-
-	var filePath string
-	err = s.db.Pool().QueryRow(ctx, `SELECT path FROM export WHERE id = $1`, savedExportID).Scan(&filePath)
 	if err != nil {
-		http.Error(w, "file not found", http.StatusNotFound)
+		log.Printf("saved review: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
@@ -886,15 +839,12 @@ func (s *Server) handleDeleteScore(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	idParam := chi.URLParam(r, "id")
 
-	tag, err := s.db.Pool().Exec(ctx,
-		`UPDATE score SET deleted_at = now() WHERE id = $1 AND account_id = $2 AND deleted_at IS NULL`,
-		idParam, account.ID)
-	if err != nil {
-		http.Error(w, "failed to delete", http.StatusInternalServerError)
-		return
-	}
-	if tag.RowsAffected() == 0 {
+	if err := s.db.DeleteScore(ctx, account.ID, idParam); errors.Is(err, db.ErrNotFound) {
 		http.Error(w, "not found", http.StatusNotFound)
+		return
+	} else if err != nil {
+		log.Printf("delete score: %v", err)
+		http.Error(w, "failed to delete", http.StatusInternalServerError)
 		return
 	}
 
@@ -909,15 +859,18 @@ func (s *Server) handleDeleteResult(w http.ResponseWriter, r *http.Request) {
 	idParam := chi.URLParam(r, "id")
 
 	// Удаляем saved
-	_, _ = s.db.Pool().Exec(ctx,
-		`DELETE FROM saved_result WHERE score_id = $1 AND $1 IN (SELECT id FROM score WHERE account_id = $2)`,
-		idParam, account.ID)
+	if err := s.db.DeleteSavedResult(ctx, account.ID, idParam); err != nil {
+		log.Printf("delete result: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 
 	// Отменяем все runs
-	_, _ = s.db.Pool().Exec(ctx, `
-		UPDATE run SET status = 'canceled', error = 'Удалено пользователем', finished_at = now()
-		WHERE score_id = $1 AND status IN ('queued', 'running', 'confirm') AND $1 IN (SELECT id FROM score WHERE account_id = $2)`,
-		idParam, account.ID)
+	if err := s.db.CancelActiveRuns(ctx, account.ID, idParam, "Удалено пользователем"); err != nil {
+		log.Printf("delete result: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 
 	s.writeJobCard(w, r, account, idParam)
 }

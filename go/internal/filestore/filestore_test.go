@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestSniffExt(t *testing.T) {
@@ -107,10 +105,10 @@ func TestEnsureUpdatesAllRowsWithOldPath(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, legacy+".pdf")
 	}
 	if len(db.calls) != 1 {
-		t.Fatalf("want 1 UPDATE, got %d", len(db.calls))
+		t.Fatalf("want 1 repoint, got %d", len(db.calls))
 	}
-	if db.calls[0].args[0] != got || db.calls[0].args[1] != legacy {
-		t.Fatalf("update args = %+v", db.calls[0].args)
+	if db.calls[0].newPath != got || db.calls[0].oldPath != legacy {
+		t.Fatalf("repoint call = %+v", db.calls[0])
 	}
 }
 
@@ -126,20 +124,17 @@ func TestEnsureSkipsUpdateWhenAlreadyMigrated(t *testing.T) {
 		t.Fatalf("got %q err=%v", got, err)
 	}
 	if len(db.calls) != 0 {
-		t.Fatalf("no UPDATE expected, got %d", len(db.calls))
+		t.Fatalf("no repoint expected, got %d", len(db.calls))
 	}
 }
 
-type execCall struct {
-	sql  string
-	args []any
-}
+type repointCall struct{ oldPath, newPath string }
 
-type recordingExecer struct{ calls []execCall }
+type recordingExecer struct{ calls []repointCall }
 
-func (r *recordingExecer) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	r.calls = append(r.calls, execCall{sql: sql, args: args})
-	return pgconn.CommandTag{}, nil
+func (r *recordingExecer) RepointScoreSource(_ context.Context, oldPath, newPath string) error {
+	r.calls = append(r.calls, repointCall{oldPath, newPath})
+	return nil
 }
 
 func TestTargetPathDoesNotTouchDisk(t *testing.T) {
@@ -195,10 +190,10 @@ func TestMigrateDryRunThenApply(t *testing.T) {
 		t.Fatalf("legacy file not renamed: %v", err)
 	}
 	if len(db.calls) != 1 {
-		t.Fatalf("want 1 UPDATE for the renamed source, got %d", len(db.calls))
+		t.Fatalf("want 1 repoint for the renamed source, got %d", len(db.calls))
 	}
-	if db.calls[0].args[1] != legacy {
-		t.Fatalf("update old path = %v", db.calls[0].args[1])
+	if c := db.calls[0]; c.oldPath != legacy || c.newPath != legacy+".pdf" {
+		t.Fatalf("repoint call = %+v", c)
 	}
 }
 

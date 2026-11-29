@@ -1,13 +1,15 @@
 package api
 
 import (
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"strconv"
 
-	"github.com/go-chi/chi/v5"
 	"dieza-omr/internal/db"
+	"github.com/go-chi/chi/v5"
 )
 
 // handleDownloadExport отдаёт файл экспорта.
@@ -28,28 +30,15 @@ func (s *Server) handleDownloadExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Проверка прав
-	var exists bool
-	err := s.db.Pool().QueryRow(ctx,
-		`SELECT EXISTS(
-			SELECT 1 FROM run r
-			JOIN score s ON s.id = r.score_id
-			JOIN export e ON e.run_id = r.id
-			WHERE r.id = $1 AND e.id = $2 AND s.account_id = $3 AND s.deleted_at IS NULL
-		)`,
-		runID, exportID, account.ID).Scan(&exists)
-	if err != nil || !exists {
+	// Проверка прав и путь к файлу
+	filePath, err := s.db.ExportPath(ctx, account.ID, runID, exportID)
+	if errors.Is(err, db.ErrNotFound) {
 		http.Error(w, "export not found", http.StatusNotFound)
 		return
 	}
-
-	// Получение пути к файлу
-	var filePath string
-	err = s.db.Pool().QueryRow(ctx,
-		`SELECT path FROM export WHERE id = $1`,
-		exportID).Scan(&filePath)
 	if err != nil {
-		http.Error(w, "export not found", http.StatusNotFound)
+		log.Printf("export path: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
@@ -76,17 +65,15 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Находим последний export по score ID
-	var path string
-	err = s.db.Pool().QueryRow(ctx, `
-		SELECT e.path FROM export e
-		JOIN run r ON r.id = e.run_id
-		JOIN score s ON s.id = r.score_id
-		WHERE s.id = $1 AND s.account_id = $2 AND s.deleted_at IS NULL
-		ORDER BY e.id LIMIT 1 OFFSET $3`,
-		idParam, account.ID, index).Scan(&path)
-	if err != nil {
+	// Находим export по score ID и индексу
+	path, err := s.db.ScoreExportPathByIndex(ctx, account.ID, idParam, index)
+	if errors.Is(err, db.ErrNotFound) {
 		http.Error(w, "export not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		log.Printf("export by index: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 

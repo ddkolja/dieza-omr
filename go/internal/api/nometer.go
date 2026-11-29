@@ -34,18 +34,15 @@ func (s *Server) handleNoMeterDownload(w http.ResponseWriter, r *http.Request) {
 
 	// The worker records the combined score under kind=musicxml. Select by
 	// run recency first, not by export ID across runs or by file extension.
-	var path string
-	err := s.db.Pool().QueryRow(r.Context(), `
-		SELECT e.path FROM export e
-		JOIN run r ON r.id = e.run_id
-		JOIN score s ON s.id = r.score_id
-		WHERE s.id = $1 AND s.account_id = $2 AND s.deleted_at IS NULL
-		  AND r.status = 'done' AND e.kind = 'musicxml'
-		ORDER BY r.queued_at DESC, r.id DESC, e.id DESC LIMIT 1`,
-		chi.URLParam(r, "id"), account.ID).Scan(&path)
-	if err != nil {
+	path, err := s.db.LatestMusicXMLExportPath(r.Context(), account.ID, chi.URLParam(r, "id"))
+	if errors.Is(err, db.ErrNotFound) {
 		// Match the job routes' response for an invalid or unknown job ID.
 		http.Error(w, "Нет полного экспорта MusicXML.", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		log.Printf("no-meter export lookup: %v", err)
+		http.Error(w, "Не удалось найти экспорт.", http.StatusInternalServerError)
 		return
 	}
 

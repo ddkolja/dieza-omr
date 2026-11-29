@@ -2,10 +2,11 @@ package api
 
 import (
 	"fmt"
+	"html"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
-	"time"
 
 	"dieza-omr/internal/db"
 )
@@ -21,66 +22,27 @@ func (s *Server) handleAdminAccess(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("q")
 	msg := r.URL.Query().Get("msg")
 
-	// Grants
-	rows, _ := s.db.Pool().Query(r.Context(), `
-		SELECT e.account_id, a.dieza_uid, a.display_name, e.valid_until, e.note
-		FROM entitlement e
-		JOIN account a ON a.id = e.account_id
-		WHERE e.source IN ('grant','admin') AND e.valid_until > now()
-		ORDER BY e.valid_until DESC`)
-
-	type GrantRow struct {
-		AccountID   int64
-		DiezaUID    int64
-		DisplayName *string
-		ValidUntil  time.Time
-		Note        *string
+	ctx := r.Context()
+	grants, err := s.db.ListActiveGrants(ctx)
+	if err != nil {
+		log.Printf("admin access: grants: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
 	}
-	var grants []GrantRow
-	for rows.Next() {
-		var g GrantRow
-		rows.Scan(&g.AccountID, &g.DiezaUID, &g.DisplayName, &g.ValidUntil, &g.Note)
-		grants = append(grants, g)
+	promos, err := s.db.ListPromoCodes(ctx)
+	if err != nil {
+		log.Printf("admin access: promos: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
 	}
-	rows.Close()
-
-	// Promos
-	promoRows, _ := s.db.Pool().Query(r.Context(), `
-		SELECT code, days, used, max_uses, active, note FROM promo_code ORDER BY created_at DESC`)
-
-	type PromoRow struct {
-		Code      string
-		Days      int
-		Used      int
-		MaxUses   *int
-		Active    bool
-		Note      *string
-	}
-	var promos []PromoRow
-	for promoRows.Next() {
-		var p PromoRow
-		promoRows.Scan(&p.Code, &p.Days, &p.Used, &p.MaxUses, &p.Active, &p.Note)
-		promos = append(promos, p)
-	}
-	promoRows.Close()
-
-	// Found users
-	var found []map[string]any
+	var found []db.AccountMatch
 	if q != "" {
-		foundRows, _ := s.db.Pool().Query(r.Context(), `
-			SELECT id, dieza_uid, display_name, email
-			FROM account
-			WHERE dieza_uid::text ILIKE $1 OR display_name ILIKE $1 OR email ILIKE $1
-			LIMIT 20`, "%"+q+"%")
-		for foundRows.Next() {
-			var id, diezaUID int64
-			var name, email *string
-			foundRows.Scan(&id, &diezaUID, &name, &email)
-			found = append(found, map[string]any{
-				"id": id, "dieza_uid": diezaUID, "name": name, "email": email,
-			})
+		found, err = s.db.SearchAccounts(ctx, q, 20)
+		if err != nil {
+			log.Printf("admin access: search: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
 		}
-		foundRows.Close()
 	}
 
 	// Render HTML (simplified - use template in production)
@@ -96,7 +58,7 @@ input,button,select{font:inherit;padding:6px 10px;margin:2px}
 </style></head><body>
 <h1>Бесплатный доступ</h1>`)
 	if msg != "" {
-		fmt.Fprintf(w, `<p class="note">%s</p>`, msg)
+		fmt.Fprintf(w, `<p class="note">%s</p>`, html.EscapeString(msg))
 	}
 
 	// Grants table
@@ -111,7 +73,7 @@ input,button,select{font:inherit;padding:6px 10px;margin:2px}
 			note = *g.Note
 		}
 		fmt.Fprintf(w, `<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td></tr>`,
-			g.DiezaUID, name, g.ValidUntil.Format("02.01.2006"), note)
+			g.DiezaUID, html.EscapeString(name), g.ValidUntil.Format("02.01.2006"), html.EscapeString(note))
 	}
 	fmt.Fprint(w, `</table></section>`)
 
@@ -140,13 +102,13 @@ input,button,select{font:inherit;padding:6px 10px;margin:2px}
 <form method="post" action="/admin/access/promo-toggle" style="display:inline">
 <input type="hidden" name="code" value="%s"><input type="hidden" name="active" value="%v">
 <button class="btn">%s</button></form></td></tr>`,
-			p.Code, p.Days, p.Used, maxUse, note, p.Active, p.Code, !p.Active, statusBtn)
+			html.EscapeString(p.Code), p.Days, p.Used, maxUse, html.EscapeString(note), p.Active, html.EscapeString(p.Code), !p.Active, statusBtn)
 	}
 	fmt.Fprint(w, `</table></section>`)
 
 	// Search users
 	fmt.Fprintf(w, `<section><h2>Выдать человеку</h2>
-<form method="get"><input name="q" value="%s" placeholder="почта, логин, имя или UID" size="40"> <button>Найти</button></form>`, q)
+<form method="get"><input name="q" value="%s" placeholder="почта, логин, имя или UID" size="40"> <button>Найти</button></form>`, html.EscapeString(q))
 	if q != "" {
 		if len(found) == 0 {
 			fmt.Fprint(w, `<p>Никого не найдено. Человек должен хотя бы раз войти на dieza.net/login.</p>`)
@@ -154,21 +116,15 @@ input,button,select{font:inherit;padding:6px 10px;margin:2px}
 			fmt.Fprint(w, `<ul>`)
 			for _, u := range found {
 				name := ""
-				if u["name"] != nil {
-					name = u["name"].(string)
+				if u.DisplayName != nil {
+					name = *u.DisplayName
 				}
-				email := ""
-				if u["email"] != nil {
-					email = u["email"].(string)
-				}
-				diezaUID := u["dieza_uid"].(int64)
-				uid := u["id"].(int64)
-				fmt.Fprintf(w, `<li>#%d %s · %s · UID:%d
+				fmt.Fprintf(w, `<li>#%d %s · UID:%d
 <form method="post" action="/admin/access/grant" style="display:inline">
 <input type="hidden" name="uid" value="%d">
 <input name="days" value="30" size="3"> дн.
 <input name="note" placeholder="кто это"><button class="btn">Дать доступ</button>
-</form></li>`, uid, name, email, diezaUID, uid)
+</form></li>`, u.ID, html.EscapeString(name), u.DiezaUID, u.ID)
 			}
 			fmt.Fprint(w, `</ul>`)
 		}
@@ -192,21 +148,21 @@ func (s *Server) handleAdminGrant(w http.ResponseWriter, r *http.Request) {
 	note := r.FormValue("note")
 
 	ctx := r.Context()
+	var err error
 	if days == 0 {
 		// Снять доступ
-		_, _ = s.db.Pool().Exec(ctx, `
-			DELETE FROM entitlement WHERE account_id = $1 AND source IN ('grant','admin')`, uid)
+		err = s.db.RevokeGrants(ctx, uid)
 	} else {
-		_, _ = s.db.Pool().Exec(ctx, `
-			INSERT INTO entitlement (account_id, source, external_id, valid_from, valid_until, note)
-			VALUES ($1, 'grant', 'admin_grant', now(), now() + make_interval(days => $2), $3)
-			ON CONFLICT (account_id, source, external_id) DO UPDATE SET
-				valid_until = EXCLUDED.valid_until, note = EXCLUDED.note`, uid, days, note)
+		err = s.db.GrantAccess(ctx, uid, days, note)
 	}
-	msg := "Доступ обновлён"
-	if days > 0 {
+	var msg string
+	switch {
+	case err != nil:
+		log.Printf("admin grant: account %d: %v", uid, err)
+		msg = fmt.Sprintf("Ошибка: не удалось обновить доступ #%d", uid)
+	case days > 0:
 		msg = fmt.Sprintf("Пользователю #%d открыто на %d дн.", uid, days)
-	} else {
+	default:
 		msg = fmt.Sprintf("Доступ #%d снят", uid)
 	}
 	http.Redirect(w, r, "/admin/access?msg="+url.QueryEscape(msg), http.StatusSeeOther)
@@ -229,12 +185,10 @@ func (s *Server) handleAdminPromo(w http.ResponseWriter, r *http.Request) {
 	note := r.FormValue("note")
 
 	ctx := r.Context()
-	_, err := s.db.Pool().Exec(ctx, `
-		INSERT INTO promo_code (code, days, max_uses, used, active, note, created_at)
-		VALUES ($1, $2, $3, 0, true, $4, now())`, code, days, maxUses, note)
 	msg := "Код создан"
-	if err != nil {
-		msg = "Ошибка: " + err.Error()
+	if err := s.db.CreatePromoCode(ctx, code, days, maxUses, note); err != nil {
+		log.Printf("admin promo: %v", err)
+		msg = "Ошибка: не удалось создать код (возможно, такой уже есть)"
 	}
 	http.Redirect(w, r, "/admin/access?msg="+url.QueryEscape(msg), http.StatusSeeOther)
 }
@@ -254,6 +208,8 @@ func (s *Server) handleAdminPromoToggle(w http.ResponseWriter, r *http.Request) 
 	active := r.FormValue("active") == "1"
 
 	ctx := r.Context()
-	_, _ = s.db.Pool().Exec(ctx, `UPDATE promo_code SET active = $1 WHERE code = $2`, active, code)
+	if err := s.db.SetPromoActive(ctx, code, active); err != nil {
+		log.Printf("admin promo toggle: %v", err)
+	}
 	http.Redirect(w, r, "/admin/access", http.StatusSeeOther)
 }

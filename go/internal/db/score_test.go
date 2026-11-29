@@ -1,0 +1,269 @@
+package db_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"dieza-omr/internal/db"
+	"dieza-omr/internal/dbtest"
+)
+
+const hash64 = "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899"
+
+func TestCreateScoreAndFindByHash(t *testing.T) {
+	d := dbtest.Open(t)
+	ctx := context.Background()
+	acc := dbtest.Account(t, d, 9601)
+	other := dbtest.Account(t, d, 9602)
+
+	if _, err := d.FindScoreIDByHash(ctx, acc.ID, hash64); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("no score yet: want ErrNotFound, got %v", err)
+	}
+	sc, err := d.CreateScore(ctx, db.NewScore{AccountID: acc.ID, Title: "T", SourcePath: "/s/a.pdf", SHA256Hex: hash64, PageCount: 4, TrainConsent: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sc.ID == "" || sc.Title != "T" || sc.SourcePath != "/s/a.pdf" || sc.PageCount != 4 || !sc.TrainConsent || sc.AccountID != acc.ID || sc.CreatedAt.IsZero() {
+		t.Fatalf("unexpected score: %+v", sc)
+	}
+	if len(sc.SourceSHA256) != 32 || sc.SourceSHA256[0] != 0xaa || sc.SourceSHA256[31] != 0x99 {
+		t.Fatalf("sha256 not stored as 32 raw bytes: %x", []byte(sc.SourceSHA256))
+	}
+
+	id, err := d.FindScoreIDByHash(ctx, acc.ID, hash64)
+	if err != nil || id != sc.ID {
+		t.Fatalf("find by hash: %q, %v", id, err)
+	}
+	if _, err := d.FindScoreIDByHash(ctx, other.ID, hash64); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("hash of another account must not match, got %v", err)
+	}
+	if _, err := d.Exec(ctx, `UPDATE score SET deleted_at = now() WHERE id = #{id}`, db.P("id", sc.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.FindScoreIDByHash(ctx, acc.ID, hash64); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("deleted score must not match, got %v", err)
+	}
+	if _, err := d.CreateScore(ctx, db.NewScore{AccountID: 987654321, Title: "x", SourcePath: "p", SHA256Hex: hash64, PageCount: 1}); err == nil {
+		t.Fatal("unknown account must fail on foreign key")
+	}
+}
+
+func TestScoreHeaderAndPassportState(t *testing.T) {
+	d := dbtest.Open(t)
+	ctx := context.Background()
+	acc := dbtest.Account(t, d, 9611)
+	id := dbtest.Score(t, d, acc.ID, "t", "/s/p.pdf")
+
+	st, err := d.GetScorePassportState(ctx, id)
+	if err != nil || !st.PassportEmpty || st.SourcePath != "/s/p.pdf" {
+		t.Fatalf("fresh score: %+v, %v", st, err)
+	}
+	if err := d.SetScoreHeader(ctx, id, "Bach", "", "Allegro"); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = d.GetScorePassportState(ctx, id)
+	if st.PassportEmpty {
+		t.Fatal("passport must not be empty after header was saved")
+	}
+	type hdr struct {
+		Composer *string `db:"composer"`
+		Lyricist *string `db:"lyricist"`
+		Tempo    *string `db:"tempo"`
+	}
+	rows, _ := db.Query[hdr](ctx, d, `SELECT composer, lyricist, tempo FROM score WHERE id = #{id}`, db.P("id", id))
+	if rows[0].Composer == nil || *rows[0].Composer != "Bach" || rows[0].Lyricist != nil || rows[0].Tempo == nil || *rows[0].Tempo != "Allegro" {
+		t.Fatalf("empty lyricist must become NULL: %+v", rows[0])
+	}
+	if _, err := d.GetScorePassportState(ctx, "00000000-0000-0000-0000-000000000000"); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("unknown score: want ErrNotFound, got %v", err)
+	}
+}
+
+func TestPatchScore(t *testing.T) {
+	d := dbtest.Open(t)
+	ctx := context.Background()
+	acc := dbtest.Account(t, d, 9621)
+	other := dbtest.Account(t, d, 9622)
+	id := dbtest.Score(t, d, acc.ID, "old", "/s/p.pdf")
+	str := func(s string) *string { return &s }
+	read := func() (title string, composer, lyricist, tempo *string) {
+		type r struct {
+			Title    string  `db:"title"`
+			Composer *string `db:"composer"`
+			Lyricist *string `db:"lyricist"`
+			Tempo    *string `db:"tempo"`
+		}
+		rows, err := db.Query[r](ctx, d, `SELECT title, composer, lyricist, tempo FROM score WHERE id = #{id}`, db.P("id", id))
+		if err != nil || len(rows) != 1 {
+			t.Fatal(err, rows)
+		}
+		return rows[0].Title, rows[0].Composer, rows[0].Lyricist, rows[0].Tempo
+	}
+
+	if err := d.PatchScore(ctx, acc.ID, id, db.ScorePatch{Title: str("new"), Composer: str("Mozart")}); err != nil {
+		t.Fatal(err)
+	}
+	title, composer, lyricist, tempo := read()
+	if title != "new" || composer == nil || *composer != "Mozart" || lyricist != nil || tempo != nil {
+		t.Fatalf("partial patch: %q %v %v %v", title, composer, lyricist, tempo)
+	}
+	// Повторный патч не трогает поля, которых в нём нет; "" очищает.
+	if err := d.PatchScore(ctx, acc.ID, id, db.ScorePatch{Tempo: str("Presto"), Composer: str("")}); err != nil {
+		t.Fatal(err)
+	}
+	title, composer, _, tempo = read()
+	if title != "new" || composer != nil || tempo == nil || *tempo != "Presto" {
+		t.Fatalf("second patch: %q %v %v", title, composer, tempo)
+	}
+	if err := d.PatchScore(ctx, acc.ID, id, db.ScorePatch{}); err != nil {
+		t.Fatalf("empty patch of an existing score must succeed: %v", err)
+	}
+
+	if err := d.PatchScore(ctx, other.ID, id, db.ScorePatch{Title: str("hijack")}); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("foreign score: want ErrNotFound, got %v", err)
+	}
+	if title, _, _, _ = read(); title != "new" {
+		t.Fatalf("foreign patch changed the title to %q", title)
+	}
+	if err := d.PatchScore(ctx, acc.ID, "not-a-uuid", db.ScorePatch{Title: str("x")}); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("malformed id: want ErrNotFound, got %v", err)
+	}
+}
+
+func TestExportLookups(t *testing.T) {
+	d := dbtest.Open(t)
+	ctx := context.Background()
+	acc := dbtest.Account(t, d, 9631)
+	other := dbtest.Account(t, d, 9632)
+	scoreID := dbtest.Score(t, d, acc.ID, "t", "/s/p.pdf")
+
+	run1, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", "go", nil)
+	time.Sleep(5 * time.Millisecond)
+	run2, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", "go", nil)
+	for _, id := range []int64{run1.ID, run2.ID} {
+		if err := d.CompleteRun(ctx, id, "done", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addExport := func(runID int64, kind, path string) int64 {
+		id, err := db.Scalar[int64](ctx, d,
+			`INSERT INTO export (run_id, kind, path, sha256) VALUES (#{run}, #{kind}, #{path}, decode('00', 'hex')) RETURNING id AS v`,
+			db.P("run", runID), db.P("kind", kind), db.P("path", path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	e1 := addExport(run1.ID, "musicxml", "/e/old.xml")
+	e2 := addExport(run1.ID, "pdf", "/e/old.pdf")
+	e3 := addExport(run2.ID, "musicxml", "/e/new.xml")
+
+	if p, err := d.LatestMusicXMLExportPath(ctx, acc.ID, scoreID); err != nil || p != "/e/new.xml" {
+		t.Fatalf("latest musicxml: %q, %v (want the newest run's export)", p, err)
+	}
+	if _, err := d.LatestMusicXMLExportPath(ctx, other.ID, scoreID); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("foreign account: want ErrNotFound, got %v", err)
+	}
+	if _, err := d.LatestMusicXMLExportPath(ctx, acc.ID, "garbage"); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("malformed score id: want ErrNotFound, got %v", err)
+	}
+	// Незавершённый запуск не считается.
+	run3, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", "go", nil)
+	addExport(run3.ID, "musicxml", "/e/pending.xml")
+	if p, _ := d.LatestMusicXMLExportPath(ctx, acc.ID, scoreID); p != "/e/new.xml" {
+		t.Fatalf("queued run must be ignored, got %q", p)
+	}
+
+	if p, err := d.ExportPath(ctx, acc.ID, int(run1.ID), int(e2)); err != nil || p != "/e/old.pdf" {
+		t.Fatalf("export path: %q, %v", p, err)
+	}
+	if _, err := d.ExportPath(ctx, acc.ID, int(run2.ID), int(e2)); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("export of a different run: want ErrNotFound, got %v", err)
+	}
+	if _, err := d.ExportPath(ctx, other.ID, int(run1.ID), int(e1)); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("foreign account: want ErrNotFound, got %v", err)
+	}
+
+	for i, want := range []string{"/e/old.xml", "/e/old.pdf", "/e/new.xml", "/e/pending.xml"} {
+		if p, err := d.ScoreExportPathByIndex(ctx, acc.ID, scoreID, i); err != nil || p != want {
+			t.Fatalf("export #%d = %q, %v; want %q", i, p, err, want)
+		}
+	}
+	if _, err := d.ScoreExportPathByIndex(ctx, acc.ID, scoreID, 4); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("index past the end: want ErrNotFound, got %v", err)
+	}
+	_ = e3
+}
+
+func TestAPITokenLookup(t *testing.T) {
+	d := dbtest.Open(t)
+	ctx := context.Background()
+	acc := dbtest.Account(t, d, 9641)
+	if _, err := d.GetAccountByAPIToken(ctx, hash64); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("unknown token: want ErrNotFound, got %v", err)
+	}
+	if _, err := d.Exec(ctx, `INSERT INTO api_token (token_hash, account_id) VALUES (decode(#{h}, 'hex'), #{a})`, db.P("h", hash64), db.P("a", acc.ID)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.GetAccountByAPIToken(ctx, hash64)
+	if err != nil || got.ID != acc.ID {
+		t.Fatalf("token lookup: %+v, %v", got, err)
+	}
+	if err := d.TouchAPIToken(ctx, hash64); err != nil {
+		t.Fatal(err)
+	}
+	used, err := db.Scalar[bool](ctx, d, `SELECT last_used IS NOT NULL AS v FROM api_token WHERE token_hash = decode(#{h}, 'hex')`, db.P("h", hash64))
+	if err != nil || !used {
+		t.Fatalf("last_used not set: %v, %v", used, err)
+	}
+	if _, err := d.Exec(ctx, `UPDATE account SET deleted_at = now() WHERE id = #{id}`, db.P("id", acc.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.GetAccountByAPIToken(ctx, hash64); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("token of a deleted account: want ErrNotFound, got %v", err)
+	}
+}
+
+func TestSetAccountDiezaUID(t *testing.T) {
+	d := dbtest.Open(t)
+	ctx := context.Background()
+	acc := dbtest.Account(t, d, 9651)
+	if err := d.SetAccountDiezaUID(ctx, acc.ID, 424242); err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.GetAccountByDiezaUID(ctx, 424242)
+	if err != nil || got.ID != acc.ID {
+		t.Fatalf("after SetAccountDiezaUID: %+v, %v", got, err)
+	}
+}
+
+func TestAudit(t *testing.T) {
+	d := dbtest.Open(t)
+	ctx := context.Background()
+	acc := dbtest.Account(t, d, 9661)
+	if err := d.Audit(ctx, acc.ID, "upload", "score", "s-1", map[string]any{"title": "ёж \"quoted\"\n", "size": 12}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Audit(ctx, acc.ID, "login", "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	type rec struct {
+		Action  string  `db:"action"`
+		Details *string `db:"details"`
+	}
+	rows, err := db.Query[rec](ctx, d, `SELECT action, details::text AS details FROM audit_log ORDER BY id`)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("audit rows: %+v, %v", rows, err)
+	}
+	if rows[0].Details == nil || *rows[0].Details != `{"size": 12, "title": "ёж \"quoted\"\n"}` {
+		t.Fatalf("details json = %v", rows[0].Details)
+	}
+	if rows[1].Details != nil {
+		t.Fatalf("nil details must be NULL, got %v", *rows[1].Details)
+	}
+	if err := d.Audit(ctx, 987654321, "x", "", "", nil); err == nil {
+		t.Fatal("unknown account must fail on foreign key")
+	}
+}

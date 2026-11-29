@@ -13,15 +13,26 @@ import (
 	"time"
 
 	"dieza-omr/internal/db"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"net/url"
 )
 
 // Open подключается к OMR_TEST_DATABASE_URL, создаёт одноразовую схему,
-// применяет миграции и возвращает пул, смотрящий в эту схему.
+// применяет миграции и возвращает подключение, смотрящее в эту схему.
 // Без переменной тест пропускается.
+//
+// Миграции применяются напрямую из migrations/*.sql, минуя Atlas и его реестр ревизий
+// (atlas_schema_revisions): схема одноразовая, а запуск `atlas migrate apply` на каждый тест
+// слишком дорог. Цепочку Atlas проверяет tests/migrate.sh на отдельной базе.
 func Open(t *testing.T) *db.DB {
+	t.Helper()
+	d, _ := OpenDSN(t)
+	return d
+}
+
+// OpenDSN — Open, который дополнительно возвращает DSN подключения к одноразовой схеме
+// (для запуска процессов приложения на той же схеме).
+func OpenDSN(t *testing.T) (*db.DB, string) {
 	t.Helper()
 	raw := os.Getenv("OMR_TEST_DATABASE_URL")
 	if raw == "" {
@@ -31,10 +42,6 @@ func Open(t *testing.T) *db.DB {
 	if err != nil || u.Scheme != "postgres" && u.Scheme != "postgresql" || u.Path != "/dieza_omr_test" || u.Query().Has("dbname") || u.Query().Has("service") {
 		t.Fatalf("OMR_TEST_DATABASE_URL must be a PostgreSQL URL for dieza_omr_test, got %q", u.Redacted())
 	}
-	cfg, err := pgxpool.ParseConfig(raw)
-	if err != nil || cfg.ConnConfig.Database != "dieza_omr_test" {
-		t.Fatal("invalid test database configuration")
-	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -43,19 +50,18 @@ func Open(t *testing.T) *db.DB {
 		t.Fatalf("cannot connect to dieza_omr_test: %v", err)
 	}
 	t.Cleanup(admin.Close)
-	var dbName string
-	if err := admin.Pool().QueryRow(ctx, `SELECT current_database()`).Scan(&dbName); err != nil || dbName != "dieza_omr_test" {
+	if name, err := db.Scalar[string](ctx, admin, `SELECT current_database() AS v`); err != nil || name != "dieza_omr_test" {
 		t.Fatal("refusing to migrate outside dieza_omr_test")
 	}
 
 	schema := fmt.Sprintf("omr_dbtest_%x", randomBytes(t, 16))
-	if _, err := admin.Pool().Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if _, err := admin.Pool().Exec(ctx, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
+		if _, err := admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
 			t.Errorf("clean test schema: %v", err)
 		}
 	})
@@ -69,8 +75,7 @@ func Open(t *testing.T) *db.DB {
 	}
 	t.Cleanup(d.Close)
 
-	var active string
-	if err := d.Pool().QueryRow(ctx, `SELECT current_schema()`).Scan(&active); err != nil || active != schema {
+	if active, err := db.Scalar[string](ctx, d, `SELECT current_schema() AS v`); err != nil || active != schema {
 		t.Fatal("refusing to migrate outside the disposable test schema")
 	}
 	files, err := filepath.Glob(filepath.Join(repoRoot(), "migrations", "*.sql"))
@@ -82,11 +87,11 @@ func Open(t *testing.T) *db.DB {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := d.Pool().Exec(ctx, string(sql)); err != nil {
+		if err := d.ExecScript(ctx, string(sql)); err != nil {
 			t.Fatalf("migration %s: %v", path, err)
 		}
 	}
-	return d
+	return d, u.String()
 }
 
 // Account создаёт аккаунт с заданным dieza_uid.
@@ -103,11 +108,11 @@ func Account(t *testing.T, d *db.DB, uid int64) *db.Account {
 func Score(t *testing.T, d *db.DB, accountID int64, title, sourcePath string) string {
 	t.Helper()
 	digest := sha256.Sum256([]byte(sourcePath))
-	var id string
-	if err := d.Pool().QueryRow(context.Background(),
+	id, err := db.Scalar[string](context.Background(), d,
 		`INSERT INTO score (account_id, title, source_path, source_sha256, page_count, train_consent)
-		 VALUES ($1, $2, $3, $4, 1, false) RETURNING id`,
-		accountID, title, sourcePath, digest[:]).Scan(&id); err != nil {
+		 VALUES (#{account}, #{title}, #{path}, decode(#{sha}, 'hex'), 1, false) RETURNING id AS v`,
+		db.P("account", accountID), db.P("title", title), db.P("path", sourcePath), db.P("sha", db.Bytea(digest[:]).Hex()))
+	if err != nil {
 		t.Fatal(err)
 	}
 	return id

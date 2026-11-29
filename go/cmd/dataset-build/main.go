@@ -76,12 +76,7 @@ func main() {
 		if uint64(sha1Byte(src)) < uint64(*valShare*100) {
 			split = "val"
 		}
-		var pieceID int64
-		err := pool.Pool().QueryRow(ctx, `INSERT INTO piece
-			(title, doc_type, origin, license, truth_path, truth_level, split)
-			VALUES ($1, $2, 'synthetic', 'owns', $3, 'pseudo', $4)
-			ON CONFLICT (title, origin) DO UPDATE SET truth_path = EXCLUDED.truth_path
-			RETURNING id`, title, *docType, src, split).Scan(&pieceID)
+		pieceID, err := pool.UpsertSyntheticPiece(ctx, db.NewSyntheticPiece{Title: title, DocType: *docType, TruthPath: src, Split: split})
 		if err != nil {
 			log.Fatalf("piece %s: %v", title, err)
 		}
@@ -100,11 +95,7 @@ func main() {
 				log.Fatalf("sha %s: %v", out, err)
 			}
 			render, _ := json.Marshal(map[string]any{"seed": seed, "page": page, "tool": "verovio+resvg"})
-			if _, err := pool.Pool().Exec(ctx, `INSERT INTO sample
-				(piece_id, kind, image_path, render, sha256)
-				VALUES ($1, 'page_seg', $2, $3, decode($4,'hex'))
-				ON CONFLICT (sha256) DO NOTHING`,
-				pieceID, out, string(render), sha); err != nil {
+			if _, err := pool.AddPageSegSample(ctx, pieceID, out, string(render), sha); err != nil {
 				log.Fatalf("sample %s: %v", out, err)
 			}
 			built++
