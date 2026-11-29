@@ -217,9 +217,12 @@
       const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
       for (const align of ['left', 'center', 'right']) {
         const lines = rows.map(r => {
+          // Одна строка шапки — один размер: композитор (справа) и автор слов (слева) стоят на одной высоте,
+          // но движок отдаёт им разный font-size (14 и 10), в печати они одинаковые.
+          const rowSize = Math.max(...r.ws.map(size));
           const mine = r.ws.filter(w => (['left', 'center', 'right'].includes(w.getAttribute('justify')) ? w.getAttribute('justify') : 'center') === align);
-          if (mine.length) { const w = mine[0]; return `<rend halign="${align}" valign="top" fontsize="${size(w)}%"${w.getAttribute('font-weight') === 'bold' ? ' fontweight="bold"' : ''}>${esc(mine.map(m => m.textContent.trim()).join(' '))}</rend>`; }
-          return `<rend halign="${align}" valign="top" fontsize="${Math.max(...r.ws.map(size))}%"> </rend>`;
+          if (mine.length) { const w = mine[0]; return `<rend halign="${align}" valign="top" fontsize="${rowSize}%"${w.getAttribute('font-weight') === 'bold' ? ' fontweight="bold"' : ''}>${esc(mine.map(m => m.textContent.trim()).join(' '))}</rend>`; }
+          return `<rend halign="${align}" valign="top" fontsize="${rowSize}%"> </rend>`;
         });
         while (lines.length && lines.at(-1).endsWith('> </rend>')) lines.pop();
         head += lines.join('');

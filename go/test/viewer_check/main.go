@@ -35,12 +35,16 @@ window.fetch = async (u, o) => String(u).includes('/score')
 <script src="/static/score.js"></script>
 <script>(async () => { try {
   const r = await DiezaScore.open({ job: { id: 1 }, source: 'engine', paper: document.getElementById('paper'), toast: () => {} });
-  const out = { pages: r.pages, spans: [], numbers: [] };
+  const out = { pages: r.pages, spans: [], numbers: [], heads: [] };
   for (let p = 1; p <= r.pages; p++) {
     DiezaScore.page(p);
     const svg = document.querySelector('#paper svg');
     for (const g of svg.querySelectorAll('g.syl.spanning')) out.spans.push(Math.round(g.getBBox().width));
     for (const t of svg.querySelectorAll('text.measure-number, g.mNum')) out.numbers.push(t.textContent.trim());
+    if (p === 1) for (const t of svg.querySelectorAll('g.pgHead text')) {
+      const txt = t.textContent.trim();
+      if (txt) out.heads.push({ txt, h: Math.round(t.getBBox().height) });
+    }
   }
   await document.fonts.load('720px Leipzig');
   out.leipzig = document.fonts.check('720px Leipzig');
@@ -53,6 +57,13 @@ type Result struct {
 	Spans   []int    `json:"spans"`
 	Numbers []string `json:"numbers"`
 	Leipzig bool     `json:"leipzig"`
+	Heads   []Head   `json:"heads"`
+}
+
+// Head — строка шапки первой страницы и высота её текста в единицах SVG.
+type Head struct {
+	Txt string `json:"txt"`
+	H   int    `json:"h"`
 }
 
 type finding struct {
@@ -175,7 +186,30 @@ func check(res *Result) []finding {
 	}
 	add("номера систем: затакт — такт 1 (6 и 10)", has["6"] && has["10"], "найдены номера %v", res.Numbers)
 	add("шрифт ноты метронома загружен", res.Leipzig, "document.fonts.check(Leipzig) = %v", res.Leipzig)
+	add("композитор и автор слов одного размера", sameAuthorSize(res.Heads), "шапка %v", res.Heads)
 	return fs
+}
+
+// sameAuthorSize: композитор и автор слов стоят в одной строке шапки и обязаны быть одного размера
+// (движок отдаёт им разный font-size). Допуск 2% на округление.
+func sameAuthorSize(heads []Head) bool {
+	var music, text int
+	for _, h := range heads {
+		switch {
+		case strings.Contains(h.Txt, "Танеев"):
+			music = h.H
+		case strings.Contains(h.Txt, "Лермонтов"):
+			text = h.H
+		}
+	}
+	if music == 0 || text == 0 {
+		return false
+	}
+	d := music - text
+	if d < 0 {
+		d = -d
+	}
+	return d*50 <= max(music, text)
 }
 
 func failed(fs []finding) []string {
@@ -193,6 +227,9 @@ func main() {
 	fixture := filepath.Join("test", "sosna_eval", "testdata", "sosna-engine.musicxml")
 	if len(os.Args) > 1 {
 		static = os.Args[1]
+	}
+	if x := os.Getenv("VIEWER_XML"); x != "" { // другой вывод движка, например выгрузка с прода
+		fixture = x
 	}
 	res, err := run(static, fixture, nil)
 	if err != nil {

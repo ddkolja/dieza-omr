@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -47,5 +48,30 @@ func TestCheckCatchesDanglingDashes(t *testing.T) {
 	bad := failed(check(res))
 	if len(bad) != 1 || bad[0] != "нет линий тире через пустые такты" {
 		t.Fatalf("ожидалось падение ровно проверки про тире, упали: %v (результат %+v)", bad, res)
+	}
+}
+
+// Регрессия: источник отдаёт композитору font-size 14, автору слов 10 (так на проде у «Сосны»), а в шапке
+// они должны выйти одного размера.
+func TestAuthorsSameSizeWhenSourceDiffers(t *testing.T) {
+	skipWithoutChrome(t)
+	raw, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	xml := strings.Replace(string(raw), `font-size="10">Музыка`, `font-size="14">Музыка`, 1)
+	if xml == string(raw) {
+		t.Fatal("в фикстуре нет строки композитора с font-size=10")
+	}
+	path := filepath.Join(t.TempDir(), "unequal-authors.musicxml")
+	if err := os.WriteFile(path, []byte(xml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := run(staticDir, path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameAuthorSize(res.Heads) {
+		t.Fatalf("авторы разного размера: %+v", res.Heads)
 	}
 }
