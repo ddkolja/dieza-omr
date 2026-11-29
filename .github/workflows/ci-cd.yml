@@ -191,14 +191,23 @@ jobs:
           set -eu
           ssh -i ~/.ssh/id_deploy -o BatchMode=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
             "$DEPLOY_USER@$DEPLOY_HOST" "deploy $GITHUB_SHA" < omr-bundle.tgz
-      - name: Публичный health-check
+      - name: Состояние прода после выкладки
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
         run: |
-          for i in 1 2 3 4 5 6; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://omr.dieza.net/health || true)
-            [ "$code" = 200 ] && { echo "health 200"; exit 0; }
-            sleep 5
-          done
-          echo "публичный /health не 200"; exit 1
+          set -eu
+          # Обязательная проверка здоровья уже выполнена на сервере (ci-deploy.sh: локальный /health, nginx+TLS через
+          # loopback, сервисы active, нет panic). Здесь — подтверждение версии и состояния.
+          out=$(ssh -i ~/.ssh/id_deploy -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" status)
+          printf '%s\n' "$out"
+          printf '%s\n' "$out" | grep -q "$(printf '%s' "$GITHUB_SHA" | cut -c1-7) deploy" || { echo "на проде не та версия"; exit 1; }
+          [ "$(printf '%s\n' "$out" | grep -c '^active$')" = 2 ] || { echo "сервисы не active"; exit 1; }
+      - name: Внешний /health (информационно)
+        run: |
+          # С адресов GitHub-раннеров внешний URL может отвечать иначе, чем с обычных адресов: код не считается отказом.
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://omr.dieza.net/health || true)
+          echo "внешний /health с раннера GitHub: HTTP $code"
 
   notify:
     name: уведомление в Telegram
