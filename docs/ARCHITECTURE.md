@@ -169,10 +169,9 @@ JWT сверяется с JWKS `https://appleid.apple.com/auth/keys`, `aud` =
   `valid_until`); проверка — `db.Entitled` (`go/internal/db/access.go:11`).
 - **Stripe:** Checkout Session (5 EUR/мес), метаданные `account_id`; webhook
   `checkout.session.completed`, `customer.subscription.*`, `invoice.payment_failed`
-  (`billing.go:72-205`). Использует таблицу `stripe_subscription`, **которой нет в
-  миграциях**.
+  (`billing.go:72-205`). Использует таблицу `stripe_subscription` (миграция `006_billing.sql`).
 - **App Store:** `/api/appstore/notify` разбирает JWS **без проверки подписи**
-  (`billing.go:207-309`, комментарий в коде); опирается на `appstore_receipt`.
+  (`billing.go:207-309`, комментарий в коде); опирается на `appstore_receipt` (миграция `006_billing.sql`).
 - **Промокоды:** `promo_code` + `promo_redemption` (`db.RedeemPromo`,
   `access.go:27-68`), право добавляется к концу текущего (`GREATEST(...) + days`).
 

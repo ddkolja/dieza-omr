@@ -19,18 +19,18 @@ func (w *Worker) processExternal(ctx context.Context, run *db.Run, engine, sourc
 	started := time.Now()
 	outDir := filepath.Join(runDir, "combined")
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		w.db.CompleteRun(ctx, run.ID, "error", ptr(err.Error()))
+		w.complete(ctx, run.ID, "error", ptr(err.Error()))
 		return err
 	}
 	outPath := filepath.Join(outDir, "score.musicxml")
 	log.Printf("run %d (%s): запуск внешнего движка на %s", run.ID, engine, filepath.Base(sourcePath))
 	if err := engines.Run(ctx, engine, sourcePath, outPath); err != nil {
-		w.db.CompleteRun(ctx, run.ID, "error", ptr(err.Error()))
+		w.complete(ctx, run.ID, "error", ptr(err.Error()))
 		return fmt.Errorf("external %s: %w", engine, err)
 	}
 	data, err := os.ReadFile(outPath)
 	if err != nil {
-		w.db.CompleteRun(ctx, run.ID, "error", ptr(err.Error()))
+		w.complete(ctx, run.ID, "error", ptr(err.Error()))
 		return err
 	}
 	xml := string(data)
@@ -46,14 +46,14 @@ func (w *Worker) processExternal(ctx context.Context, run *db.Run, engine, sourc
 	}
 	hash, err := fileSHA256(outPath)
 	if err != nil {
-		w.db.CompleteRun(ctx, run.ID, "error", ptr(err.Error()))
+		w.complete(ctx, run.ID, "error", ptr(err.Error()))
 		return err
 	}
 	if err := w.db.AddExport(ctx, run.ID, "musicxml", outPath, hash); err != nil {
-		w.db.CompleteRun(ctx, run.ID, "error", ptr(err.Error()))
+		w.complete(ctx, run.ID, "error", ptr(err.Error()))
 		return err
 	}
-	w.db.CompleteRun(ctx, run.ID, "done", nil)
+	w.complete(ctx, run.ID, "done", nil)
 	log.Printf("run %d (%s) completed in %s: %d measures, %d notes", run.ID, engine, time.Since(started).Round(time.Millisecond), measures, notes)
 	return nil
 }

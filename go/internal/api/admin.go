@@ -205,7 +205,8 @@ func (s *Server) handleAdminPromoToggle(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	code := r.FormValue("code")
-	active := r.FormValue("active") == "1"
+	v := r.FormValue("active")
+	active := v == "true" || v == "1" // форма шлёт %v от bool
 
 	ctx := r.Context()
 	if err := s.db.SetPromoActive(ctx, code, active); err != nil {

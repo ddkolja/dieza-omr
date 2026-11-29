@@ -6,9 +6,6 @@ import (
 	"time"
 )
 
-// Таблицы stripe_subscription и appstore_receipt пока не описаны в migrations/ (P0-1, docs/tarable.md):
-// на базе без них методы ниже возвращают ошибку SQL, а не молча «ничего не делают».
-
 // UpsertStripeSubscription привязывает подписку Stripe к аккаунту (активна до periodEnd).
 func (d *DB) UpsertStripeSubscription(ctx context.Context, accountID int64, subscriptionID string, periodEnd time.Time) error {
 	if _, err := d.Exec(ctx, `

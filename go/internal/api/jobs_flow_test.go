@@ -342,6 +342,14 @@ func TestAdminAccessPage(t *testing.T) {
 	if n := scalar[int](t, s, `SELECT count(*) AS v FROM promo_code WHERE code = 'NEWCODE' AND active`); n != 1 {
 		t.Fatalf("toggle with active=1 must keep the code active: %d", n)
 	}
+	form("/admin/access/promo-toggle", "code=NEWCODE&active=false")
+	if n := scalar[int](t, s, `SELECT count(*) AS v FROM promo_code WHERE code = 'NEWCODE' AND active`); n != 0 {
+		t.Fatalf("active=false must disable the code, active count %d", n)
+	}
+	form("/admin/access/promo-toggle", "code=NEWCODE&active=true")
+	if n := scalar[int](t, s, `SELECT count(*) AS v FROM promo_code WHERE code = 'NEWCODE' AND active`); n != 1 {
+		t.Fatalf("active=true must re-enable the code, active count %d", n)
+	}
 	form("/admin/access/promo-toggle", "code=NEWCODE&active=0")
 	if n := scalar[int](t, s, `SELECT count(*) AS v FROM promo_code WHERE code = 'NEWCODE' AND active`); n != 0 {
 		t.Fatalf("code must be disabled: %d", n)

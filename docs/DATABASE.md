@@ -152,8 +152,8 @@ gold|silver|pseudo|none`, `split in train|val|test`), `sample` (`piece_id`,
 | `model` | — | **не используется** |
 | `model_set` | только FK `run.model_set_id` (никто не заполняет) | **не используется** |
 | `eval_result` | — | **не используется** |
-| `stripe_subscription` | `billing.go` | **нет в миграциях** |
-| `appstore_receipt` | `billing.go` | **нет в миграциях** |
+| `stripe_subscription` | `billing.go` | миграция `006_billing.sql` |
+| `appstore_receipt` | `billing.go` | миграция `006_billing.sql` |
 | `atlas_schema_revisions.atlas_schema_revisions` | Atlas (`make migrate`) | создаётся Atlas; старая `omr_schema_migrations` — историческая |
 
 ## 5. Реальные переходы статусов `run`
@@ -180,8 +180,6 @@ queued ──DequeueRun──► running ──worker──► done
 
 | Объект | Где используется | Последствие |
 |---|---|---|
-| `stripe_subscription(account_id PK, stripe_subscription_id, status, current_period_end, updated_at)` | `billing.go:143-151`, `157-170`, `202-204` | на чистой базе подписка Stripe не активируется; webhook отвечает 200, ошибки подавлены |
-| `appstore_receipt(account_id, original_transaction_id)` | `billing.go:295-298`, `363-366` | покупки App Store не привязываются |
 | `account.email` | поиск пользователя в админке (`db.SearchAccounts`) | колонки нет в миграциях, поэтому поиск идёт по `dieza_uid` и имени; раньше запрос по почте падал, а страница админки при поиске паниковала |
 
 Одновременно `make migrate mode=check` сверяет схему БД с `migrations/` и

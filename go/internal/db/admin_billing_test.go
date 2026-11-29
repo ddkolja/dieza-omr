@@ -10,25 +10,9 @@ import (
 	"dieza-omr/internal/dbtest"
 )
 
-// Таблиц Stripe/App Store нет в migrations/ (P0-1), поэтому тест создаёт их по схеме из docs/DATABASE.md.
 func billingDB(t *testing.T) *db.DB {
 	t.Helper()
-	d := dbtest.Open(t)
-	ctx := context.Background()
-	for _, ddl := range []string{
-		`CREATE TABLE stripe_subscription (
-			account_id bigint PRIMARY KEY REFERENCES account(id),
-			stripe_subscription_id text NOT NULL, status text NOT NULL,
-			current_period_end timestamptz, updated_at timestamptz NOT NULL DEFAULT now())`,
-		`CREATE TABLE appstore_receipt (
-			account_id bigint NOT NULL REFERENCES account(id),
-			original_transaction_id text PRIMARY KEY)`,
-	} {
-		if _, err := d.Exec(ctx, ddl); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return d
+	return dbtest.Open(t)
 }
 
 func entitlementUntil(t *testing.T, d *db.DB, accountID int64, source, ext string) (time.Time, bool) {
@@ -168,18 +152,6 @@ func TestAppStoreReceipts(t *testing.T) {
 	}
 	if _, ok := entitlementUntil(t, d, acc.ID, "appstore", "tx-1"); ok {
 		t.Fatal("appstore entitlement must be revoked")
-	}
-}
-
-func TestBillingFailsLoudlyWithoutTables(t *testing.T) {
-	d := dbtest.Open(t) // таблиц stripe_subscription/appstore_receipt нет, как в production
-	ctx := context.Background()
-	acc := dbtest.Account(t, d, 9921)
-	if err := d.UpsertStripeSubscription(ctx, acc.ID, "sub", time.Now()); err == nil {
-		t.Fatal("a missing table must surface as an error, not be swallowed")
-	}
-	if _, err := d.StripeSubscriptionAccount(ctx, "sub"); err == nil || errors.Is(err, db.ErrNotFound) {
-		t.Fatalf("lookup must report the SQL error, got %v", err)
 	}
 }
 

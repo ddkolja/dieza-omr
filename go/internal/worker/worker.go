@@ -81,13 +81,13 @@ func (w *Worker) processNext(ctx context.Context) error {
 
 	score, err := w.db.GetScoreSource(ctx, run.ScoreID)
 	if err != nil {
-		w.db.CompleteRun(ctx, run.ID, "error", ptr(err.Error()))
+		w.complete(ctx, run.ID, "error", ptr(err.Error()))
 		return fmt.Errorf("get score: %w", err)
 	}
 
 	runDir := filepath.Join(w.storagePath, "runs", strconv.FormatInt(run.ID, 10))
 	if err := os.MkdirAll(runDir, 0755); err != nil {
-		w.db.CompleteRun(ctx, run.ID, "error", ptr(err.Error()))
+		w.complete(ctx, run.ID, "error", ptr(err.Error()))
 		return fmt.Errorf("create run dir: %w", err)
 	}
 
@@ -95,7 +95,7 @@ func (w *Worker) processNext(ctx context.Context) error {
 	// внешние движки выбирают способ чтения по имени файла.
 	migrated, err := filestore.Ensure(ctx, w.db, score.SourcePath)
 	if err != nil {
-		w.db.CompleteRun(ctx, run.ID, "error", ptr(err.Error()))
+		w.complete(ctx, run.ID, "error", ptr(err.Error()))
 		return fmt.Errorf("migrate source: %w", err)
 	}
 	if migrated != score.SourcePath {
@@ -114,7 +114,7 @@ func (w *Worker) processNext(ctx context.Context) error {
 
 	if err := checkModelAvailable(); err != nil {
 		msg := "ML-модель не найдена: " + err.Error()
-		w.db.CompleteRun(ctx, run.ID, "error", ptr(msg))
+		w.complete(ctx, run.ID, "error", ptr(msg))
 		return fmt.Errorf("%s", msg)
 	}
 
@@ -179,7 +179,7 @@ func (w *Worker) processImage(ctx context.Context, runID int64, scoreID, sourceP
 	langState := &ml.LangState{}
 	outDir := filepath.Join(runDir, "combined")
 	if err := os.MkdirAll(outDir, 0755); err != nil {
-		w.db.CompleteRun(ctx, runID, "error", ptr(err.Error()))
+		w.complete(ctx, runID, "error", ptr(err.Error()))
 		return err
 	}
 	outPath := filepath.Join(outDir, "score.musicxml")
@@ -189,7 +189,7 @@ func (w *Worker) processImage(ctx context.Context, runID int64, scoreID, sourceP
 
 	for i, page := range pages {
 		if ctx.Err() != nil {
-			w.db.CompleteRun(ctx, runID, "error", ptr("отменено"))
+			w.complete(ctx, runID, "error", ptr("отменено"))
 			return ctx.Err()
 		}
 
@@ -204,7 +204,7 @@ func (w *Worker) processImage(ctx context.Context, runID int64, scoreID, sourceP
 		}
 		if _, err := os.Stat(pagePNG); err != nil {
 			if err := renderPage(sourcePath, page, pagePNG, isPDF, 300); err != nil {
-				w.db.CompleteRun(ctx, runID, "error", ptr(fmt.Sprintf("страница %d: %v", page, err)))
+				w.complete(ctx, runID, "error", ptr(fmt.Sprintf("страница %d: %v", page, err)))
 				return fmt.Errorf("render page %d: %w", page, err)
 			}
 		}
@@ -212,7 +212,7 @@ func (w *Worker) processImage(ctx context.Context, runID int64, scoreID, sourceP
 		// 2. Grayscale
 		gray, wImg, hImg, err := loadGray(pagePNG)
 		if err != nil {
-			w.db.CompleteRun(ctx, runID, "error", ptr(fmt.Sprintf("страница %d: %v", page, err)))
+			w.complete(ctx, runID, "error", ptr(fmt.Sprintf("страница %d: %v", page, err)))
 			return fmt.Errorf("load page %d: %w", page, err)
 		}
 
@@ -230,7 +230,7 @@ func (w *Worker) processImage(ctx context.Context, runID int64, scoreID, sourceP
 		t0 := time.Now()
 		cls, _, err := ml.PredictONNX(gray, hImg, wImg)
 		if err != nil {
-			w.db.CompleteRun(ctx, runID, "error", ptr(fmt.Sprintf("страница %d: ML: %v", page, err)))
+			w.complete(ctx, runID, "error", ptr(fmt.Sprintf("страница %d: ML: %v", page, err)))
 			return fmt.Errorf("predict page %d: %w", page, err)
 		}
 		log.Printf("run %d: page %d predicted in %s", runID, page, time.Since(t0).Round(time.Millisecond))
@@ -304,14 +304,14 @@ func (w *Worker) processImage(ctx context.Context, runID int64, scoreID, sourceP
 	}
 	if !hasSystems {
 		msg := "no systems produced: на страницах не найдено систем (нотных станах)"
-		w.db.CompleteRun(ctx, runID, "error", ptr(msg))
+		w.complete(ctx, runID, "error", ptr(msg))
 		return fmt.Errorf("%s", msg)
 	}
 
 	w.applyScoreHeader(ctx, scoreID, allResults)
 	rep, err := dieza.RunPages(allResults, outPath, title)
 	if err != nil {
-		w.db.CompleteRun(ctx, runID, "error", ptr(fmt.Sprintf("сборка MusicXML: %v", err)))
+		w.complete(ctx, runID, "error", ptr(fmt.Sprintf("сборка MusicXML: %v", err)))
 		return fmt.Errorf("run pages: %w", err)
 	}
 	log.Printf("run %d: %s", runID, rep.Summary())
@@ -334,18 +334,18 @@ func (w *Worker) processImage(ctx context.Context, runID int64, scoreID, sourceP
 	// 7. Экспорт
 	hash, err := fileSHA256(outPath)
 	if err != nil {
-		w.db.CompleteRun(ctx, runID, "error", ptr(err.Error()))
+		w.complete(ctx, runID, "error", ptr(err.Error()))
 		return err
 	}
 	if err := w.db.AddExport(ctx, runID, "musicxml", outPath, hash); err != nil {
-		w.db.CompleteRun(ctx, runID, "error", ptr(err.Error()))
+		w.complete(ctx, runID, "error", ptr(err.Error()))
 		return err
 	}
 
 	if err := w.db.SetRunProgress(ctx, runID, 100); err != nil {
 		log.Printf("run %d: save progress: %v", runID, err)
 	}
-	w.db.CompleteRun(ctx, runID, "done", nil)
+	w.complete(ctx, runID, "done", nil)
 	log.Printf("run %d completed in %s: %d measures, %d mismatched voices",
 		runID, time.Since(started).Round(time.Millisecond), rep.Measures, rep.DurationMismatch)
 	return nil
@@ -459,14 +459,14 @@ func (w *Worker) processOMR(ctx context.Context, runID int64, sourcePath, title,
 	started := time.Now()
 	outDir := filepath.Join(runDir, "combined")
 	if err := os.MkdirAll(outDir, 0755); err != nil {
-		w.db.CompleteRun(ctx, runID, "error", ptr(err.Error()))
+		w.complete(ctx, runID, "error", ptr(err.Error()))
 		return err
 	}
 	outPath := filepath.Join(outDir, "score.musicxml")
 
 	report, err := dieza.Run(sourcePath, outPath, title)
 	if err != nil {
-		w.db.CompleteRun(ctx, runID, "error", ptr(err.Error()))
+		w.complete(ctx, runID, "error", ptr(err.Error()))
 		return fmt.Errorf("dieza run: %w", err)
 	}
 	log.Printf("run %d: %s", runID, report.Summary())
@@ -482,15 +482,15 @@ func (w *Worker) processOMR(ctx context.Context, runID int64, sourcePath, title,
 	// экспорт
 	hash, err := fileSHA256(outPath)
 	if err != nil {
-		w.db.CompleteRun(ctx, runID, "error", ptr(err.Error()))
+		w.complete(ctx, runID, "error", ptr(err.Error()))
 		return err
 	}
 	if err := w.db.AddExport(ctx, runID, "musicxml", outPath, hash); err != nil {
-		w.db.CompleteRun(ctx, runID, "error", ptr(err.Error()))
+		w.complete(ctx, runID, "error", ptr(err.Error()))
 		return err
 	}
 
-	w.db.CompleteRun(ctx, runID, "done", nil)
+	w.complete(ctx, runID, "done", nil)
 	log.Printf("run %d completed in %s: %d measures, %d mismatched voices",
 		runID, time.Since(started).Round(time.Millisecond), report.Measures, report.DurationMismatch)
 	return nil
@@ -522,4 +522,11 @@ func fileSHA256(path string) (string, error) {
 
 func ptr(s string) *string {
 	return &s
+}
+
+// complete отмечает запуск завершённым; сбой БД логируется, иначе запуск тихо останется в running.
+func (w *Worker) complete(ctx context.Context, runID int64, status string, errMsg *string) {
+	if err := w.db.CompleteRun(ctx, runID, status, errMsg); err != nil {
+		log.Printf("run %d: complete as %s failed: %v", runID, status, err)
+	}
 }
