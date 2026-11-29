@@ -113,6 +113,29 @@ func TestProcessNextReportsDatabaseErrors(t *testing.T) {
 	}
 }
 
+func TestCopyFileWithoutExternalTools(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "source.jpg")
+	dst := filepath.Join(dir, "page-1.jpg")
+	want := []byte{0xFF, 0xD8, 0xFF, 0xE0, 'x', 'y', 'z'}
+	if err := os.WriteFile(src, want, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyFile(src, dst); err != nil {
+		t.Fatalf("copyFile: %v", err)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("content mismatch: got %v want %v", got, want)
+	}
+	if err := copyFile(filepath.Join(dir, "missing.jpg"), dst); err == nil {
+		t.Fatal("copyFile of missing source must fail")
+	}
+}
+
 func TestIsOMRFileDistinguishesOMRArchive(t *testing.T) {
 	dir := t.TempDir()
 	omr := filepath.Join(dir, "score.omr")

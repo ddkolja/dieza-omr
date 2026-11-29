@@ -66,8 +66,8 @@ API и worker — **разные процессы с общим доступом
 5. **Рендер страницы.** Worker (`go/internal/worker/worker.go:70`):
    - `.omr` (zip с каталогами `sheet#N`) распознаётся через `dieza.Run` — чтение
      готовых детекций Dieza (`go/internal/dieza/reader.go`) и сборка MusicXML;
-   - PDF/картинка: `renderPage` → JPEG 150 dpi (`pdftoppm` для PDF, `cp` для
-     картинки, `worker.go:371`), `loadGray` → `[]uint8`;
+   - PDF/картинка: `renderPage` → JPEG 150 dpi (`pdftoppm` для PDF, `copyFile`
+     на `os`/`io` для картинки), `loadGray` → `[]uint8`;
    - `ml.PredictONNX` (`go/internal/ml/segment.go:36`): тайлы 768×768 с шагом 640,
      пустые тайлы отбрасываются, softmax каналов, усреднение по перекрытию,
      argmax → классы 24 каналов; head-каналы 11–13 дают «вероятность головки»;

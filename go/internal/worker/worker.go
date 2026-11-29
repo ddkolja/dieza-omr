@@ -381,13 +381,32 @@ func renderPage(sourcePath string, page int, outPath string, isPDF bool, dpi int
 				"-r", fmt.Sprintf("%d", dpi), sourcePath, base)
 		}
 	} else {
-		cmd = exec.Command("cp", sourcePath, outPath)
+		return copyFile(sourcePath, outPath)
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%v: %s", err, string(out))
 	}
 	return nil
+}
+
+// copyFile копирует файл средствами os/io — без внешней утилиты cp, которой нет на Windows.
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 // loadGray читает изображение (JPEG/PNG) в grayscale []uint8.
