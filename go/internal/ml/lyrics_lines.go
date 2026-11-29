@@ -18,6 +18,9 @@ const lineProbeBoxes = 10
 // только при заметном превосходстве, иначе короткая строка с шумом меняла бы язык «на лету».
 const scriptStickiness = 0.15
 
+// minSwitchKnown — доля словарных слов, нужная другой письменности, чтобы переопределить письменность прогона.
+const minSwitchKnown = 0.6
+
 type lineVerdict struct {
 	Script string
 	Lang   string
@@ -131,7 +134,10 @@ func decideLineLang(gray *Grid8, L *textLine, boxes []lineBox, lang *LangState, 
 			}
 			o := try(sc)
 			note += fmt.Sprintf(" %s=%.2f(k=%.2f c=%.2f %q)", sc, o.score, o.known, o.conf, o.words)
-			if o.score > best.score {
+			// смена письменности строки требует словарного подтверждения: у строк из коротких слогов
+			// («ра - и - ля») слова короче 3 букв не считаются, и латиница выигрывала по одной уверенности
+			// OCR («pa es» вместо «ра ля»)
+			if o.score > best.score && o.known >= minSwitchKnown {
 				best = o
 			}
 		}

@@ -365,6 +365,9 @@ func AttachLyrics(gray, cls *Grid8, res *Result, lang *LangState) {
 	for i, it := range pageLines {
 		v := decideLineLang(gray, it.L, boxesOf[it.L], lang, fallbackScript)
 		verdicts[it.L] = v
+		if os.Getenv("DIEZA_DEBUG") == "7" {
+			fmt.Printf("lyric-line %d boxes=%d script=%s lang=%s %s\n", i, len(boxesOf[it.L]), v.Script, v.Lang, v.Note)
+		}
 		if v.Script != fallbackScript || v.Lang != langNow {
 			if lang.Probe == nil {
 				lang.Probe = map[string]string{}
