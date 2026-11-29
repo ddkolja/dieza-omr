@@ -80,3 +80,50 @@
 - `mf` в тактах 1, 9, 16 (tesseract читал «mf» как слог «ту»); акценты `>` такта 4 (S/A/T); лиги тактов 4, 5, 7, 8 (три причины: разрыв у линии стана, дно дуги принималось за линию, `continue slurLoop` терял лиги после первой завязки); вилка над тактами 7–8; бас тактов 4 и 6 (голова октавного удвоения не присоединялась); лишние длинные лиги в 3-й системе; кегль заголовка 19 пт и композитора 11 пт. Коммит `0fbe8c5`, воркер выложен на прод.
 - Лишний голос у баса при аккорде из двух целых нот (раздваивание лиг) — исправлено там же.
 - Прод-переключатель карточки промо, миграция таблиц биллинга (`006_billing.sql`), игнорируемые ошибки `CompleteRun` — исправлено в ходе миграции на gobatis.
+
+## Журнал изменений по сессиям
+
+### Сессия 2026-11-29 (всё, что менялось)
+
+**Доделка плана миграции на gobatis**
+- Переключатель промо в админке: `go/internal/api/admin.go` принимает `active` = `true` или `1`; тесты `jobs_flow_test.go` (true/false).
+- Таблицы биллинга: `migrations/006_billing.sql` (+ `atlas.sum`) — `stripe_subscription`, `appstore_receipt` с индексами; тесты `admin_billing_test.go` упрощены, тест «падает без таблиц» удалён.
+- Игнорируемые ошибки `CompleteRun`: в воркере (`worker.go`, `external.go`) все вызовы идут через `w.complete(...)`, ошибка пишется в лог.
+- `TestSmoke`: падал из-за пустой фикстуры (`three-pages.pdf`, «no systems found»); добавлены `testsets/fixtures/smoke-score.pdf`, `uploadFixture`, `smokePDF`. ONNX Runtime: на локальной машине нужен `brew install onnxruntime` и `ORT_SHARED_LIBRARY_PATH`, записано в `AGENTS.md` и `docs/TESTING.md`.
+- `go/cmd/probev36/` закоммичен; добавлен режим `PROBE_CHORDS` (`printChords`).
+- Временный открытый доступ к OMR: `OMR_OPEN_ACCESS=1` (`db.go`, `access.go`, `cmd/api/main.go`, тест `TestOpenAccessEntitlesEveryone`); включён на проде в `/opt/dieza-omr/.env` (бэкап `.env.pre-openaccess`). Закрыть — T-access.
+- Записано: «Сосна» на проде распознаётся идеально (владелец подтвердил; не переспрашивать, не ухудшать) — `AGENTS.md`, `docs/quality-log.md`.
+
+**Серия 1 замечаний «Ныне отпущаеши» (движок, коммит `0fbe8c5`, воркер на проде)**
+- Динамика: `looksLikeDynamicWord` (`ml/lyrics_attach.go`) — рамка «mf» больше не читается как слог «ту».
+- Акценты: новый `ml/marks_accent.go` (`FindAccents`), `Chord.Accent`, вывод `<articulations><accent>` в MusicXML.
+- Лиги (`ml/curves.go`, `curves_debug.go`): мост через апекс для дуг, разорванных линией стана; стаб-фрагменты; правило длинной прямой; ослабление парования вилок; защита дна дуги от принятия за линию стана; исправлен `continue slurLoop` (терялись лиги после первой завязки в системе); запасной поиск конца лиги (сторона 2/3).
+- Бас (`ml/symbols_extract.go`, `dieza/events.go`): присоединение «осиротевшей» полой головы октавного удвоения; `mergeInvertedOctaveSplit`; исправлено раздвоение аккорда из двух целых нот на два голоса (каждый получал обе лиги).
+- Шапка: `creditFontPt` — заголовок 19 пт, композитор 11 пт (занижение ≈14% у жирных строк).
+- Тесты: `ml/marks_accent_test.go`, `ml/curves_test.go`, `dieza/events_test.go`, `dieza/credit_font_test.go`, `ml/testdata/word-mf.png`, `word-ny.png`.
+
+**Серия 2 замечаний (22 пункта): сделана текстовая часть**
+- `a503e71` — `ml/lyrics_lines.go`: смена письменности строки слогов требует `known >= 0.6` (конец латиницы «pa es»); отладка `DIEZA_DEBUG=7`.
+- `7e6ce5c` — `ml/marks.go`: слово-обозначение не дальше 3.5 интервала от стана; нечёткое совпадение — уверенность OCR ≥ 60 и ключ ≥ 4 букв (конец `sim.`, `b.ch.`, `Anime`, `a tre`).
+- `25729ee` — `ml/lyrics_ocr.go`: `mergeSplitRows` склеивает разрезанные строки слогов (конец лишнего куплета 2 и тире под басом).
+- Остальные пункты серии 2 — в «Открыто».
+
+**Выкладки на прод (все через `sniper`)**
+- Воркер с правками серии 1 (бэкап `worker.pre-nyne-20261129-2017`).
+- Воркер с правками текста (бэкап `worker.pre-lyrics-20261129-2232`); дамп БД `/var/backups/dieza-omr/dieza_omr.pre-run111.dump`.
+- API + воркер после слияния правок Эрика (бэкапы `api.pre-juice-20261129`, `worker.pre-juice-20261129`).
+- Воркер `7faa611` через новый `deploy/prod-deploy.sh` (бэкап `worker.pre-7faa611`).
+- Тестовые запуски на проде: 111 (текст, 40 тактов) и 113 (после juice, вывод побайтно равен 111).
+
+**Слияние правок Эрика (er.ivanov)**
+- Слой БД переписан с gobatis на juice (XML-мапперы `go/internal/db/queries/mappers/*.xml`, сервисный слой `internal/service`), удалён `third_party/gobatis`; воркер копирует картинки средствами Go; правки `docs/tarable.md`, `docs/DATABASE.md`; удалены `docs/GOBATIS-MIGRATION.md`, `MIGRATIONS-PLAN.md`, `PLAN.md`.
+- `ad53c3a` — `TestJuiceSpike` переведён на `dbtest.Open` (падал на пустой схеме).
+
+**Процесс и правила**
+- `docs/trouble.md` — единый реестр багов (правило в `AGENTS.md`; `docs/nyne-fix-plan.md` удалён).
+- `deploy/prod-deploy.sh` и раздел «Выкладка на прод» в `AGENTS.md` (`943e28d`): выкладка только из `origin/main`, только скриптом.
+- Правило «результат считается только по проду» (`AGENTS.md`, память).
+- Проверено: `pdftoppm` на сервере есть (`/usr/bin/pdftoppm`, poppler-utils 26.01.0, работает от `ubuntu`).
+
+**Не тронуто**
+- `reference/viskov-heruvimskaya-pesn.musicxml` — неотслеживаемый файл, не наш; не удалять и не коммитить без слова владельца.
