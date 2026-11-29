@@ -45,6 +45,7 @@ type fragment struct {
 	Cx, Cy   []float64
 	Straight bool
 	Slope    float64
+	Stub     bool // короткий обрубок: не начинает цепочку, присоединяется только через apexBridge
 }
 
 // ------------------------------------------------------------------ curve_mask
@@ -316,10 +317,17 @@ func fragments(M *GridB, res *Result) (out []fragment, hairpins []Hairpin) {
 		y0, x0, y1, x1, n, k := c.Y0, c.X0, c.Y1, c.X1, c.Cnt, int32(c.Label)
 		w := x1 - x0 + 1
 		h := y1 - y0 + 1
+		stub := false
 		if float64(w) < 0.8*IL || float64(n) < 0.6*IL {
-			continue
+			// обрубок дуги, у которой вершину съела очистка линий стана: живёт только как вторая половина apexBridge
+			if float64(w) < 0.5*IL || float64(n) < 0.4*IL {
+				continue
+			}
+			stub = true
 		}
-		if float64(h) > 4*IL {
+		// высокая компонента — это несколько линий, склеенных пересечениями; широкая (≥6 интервалов) и выше 2.4 —
+		// клин, на который налегла лига (клин+лига дают одну компоненту): режем на штрихи так же, как высокие
+		if float64(h) > 4*IL || (float64(w) >= 6*IL && float64(h) > 2.4*IL) {
 			sub, subW, subH := subComponentMask(lab, W, H, y0, x0, y1, x1, k)
 			for _, tr := range tracksOf(sub, subW, subH, x0, y0) {
 				cx, cy := tr.cx, tr.cy
@@ -339,7 +347,10 @@ func fragments(M *GridB, res *Result) (out []fragment, hairpins []Hairpin) {
 						maxResid = r
 					}
 				}
-				out = append(out, fragment{Cx: cx, Cy: cy, Straight: maxResid < 0.12*IL, Slope: slope})
+				// длинный (≥ 12 интервалов) штрих с отклонением < 0.25 интервала — край клина, а не лига: лиге нужна стрелка
+				// прогиба ≥ 0.25 интервала (см. FindCurves), поэтому такой штрих в цепочки лиг всё равно не попал бы
+				longLine := cx[m-1]-cx[0] >= 12*IL && maxResid < 0.25*IL
+				out = append(out, fragment{Cx: cx, Cy: cy, Straight: maxResid < 0.12*IL || longLine, Slope: slope})
 			}
 			continue
 		}
@@ -479,7 +490,7 @@ func fragments(M *GridB, res *Result) (out []fragment, hairpins []Hairpin) {
 				continue
 			}
 		}
-		out = append(out, fragment{Cx: cx, Cy: cy, Straight: straight, Slope: slope})
+		out = append(out, fragment{Cx: cx, Cy: cy, Straight: straight, Slope: slope, Stub: stub})
 	}
 	return out, hairpins
 }
@@ -511,8 +522,21 @@ func chainFrags(frags []fragment, ink *GridB) ([]chainResult, []fragment) {
 	used := make([]bool, len(sorted))
 	var chains []chainResult
 	for i := range sorted {
-		if used[i] || sorted[i].Straight {
+		if used[i] || sorted[i].Stub {
 			continue
+		}
+		if sorted[i].Straight {
+			// крутая половина дуги выглядит «прямой»; в цепочку берём её, только если есть вторая половина
+			partner := false
+			for j := range sorted {
+				if j != i && !used[j] && apexBridge(sorted[i].Cx, sorted[i].Cy, sorted[j], ink) {
+					partner = true
+					break
+				}
+			}
+			if !partner {
+				continue
+			}
 		}
 		used[i] = true
 		cx := append([]float64(nil), sorted[i].Cx...)
@@ -546,6 +570,13 @@ func chainFrags(frags []fragment, ink *GridB) ([]chainResult, []fragment) {
 						}
 						bridged = float64(hitCount)/float64(nSteps) > 0.95
 					}
+				}
+				apex := !bridged && ink != nil && apexBridge(cx, cy, g, ink)
+				if apex {
+					bridged = true
+				}
+				if g.Stub && !apex {
+					continue
 				}
 				if (dxv >= -0.3*IL && dxv <= 2.5*IL) || bridged {
 					k := len(cx)
@@ -582,8 +613,8 @@ func chainFrags(frags []fragment, ink *GridB) ([]chainResult, []fragment) {
 		chains = append(chains, chainResult{Cx: cx, Cy: cy})
 	}
 	var lines []fragment
-	for _, f := range sorted {
-		if f.Straight {
+	for i, f := range sorted {
+		if f.Straight && !f.Stub && !used[i] {
 			lines = append(lines, f)
 		}
 	}
@@ -783,6 +814,7 @@ func FindCurves(gray, cls *Grid8, res *Result) (slurs []Slur, hairpins []Hairpin
 		}
 	}
 
+	var dbgChains [][2][]float64
 	for _, ch := range chains {
 		cx, cy := ch.Cx, ch.Cy
 		n := len(cx)
@@ -826,7 +858,8 @@ func FindCurves(gray, cls *Grid8, res *Result) (slurs []Slur, hairpins []Hairpin
 			continue // длинная плоская цепочка вдоль стана: остаток линии, не дуга
 		}
 		tie := tieLike(cx, cy, heads)
-		if (!tie && onLineGrid(cx, cy, res.Staves)) ||
+		// дно лиги с плоским прогибом ≥ 0.45 интервала нередко совпадает с позицией линии стана — это ещё не остаток линии
+		if (!tie && math.Abs(sag) < 0.45*IL && onLineGrid(cx, cy, res.Staves)) ||
 			(!tie && onInkLines(cx, cy, ink, 0.7)) ||
 			(!tie && w > 6*IL && math.Abs(sag) < 0.042*w && onInkLines(cx, cy, ink, 0.4)) {
 			continue
@@ -871,7 +904,9 @@ func FindCurves(gray, cls *Grid8, res *Result) (slurs []Slur, hairpins []Hairpin
 			continue
 		}
 		slurs = append(slurs, Slur{X0: cx[0], Y0: cy[0], X1: cx[n-1], Y1: cy[n-1], Above: sag < 0})
+		dbgChains = append(dbgChains, [2][]float64{cx, cy})
 	}
+	dumpCurveOverlay(gray, dbgChains)
 
 	hairpins = append(hairpins, hpFromFrags...)
 	used := make([]bool, len(lines))
@@ -887,7 +922,7 @@ func FindCurves(gray, cls *Grid8, res *Result) (slurs []Slur, hairpins []Hairpin
 			lo := math.Max(a.Cx[0], b.Cx[0])
 			hi := math.Min(a.Cx[len(a.Cx)-1], b.Cx[len(b.Cx)-1])
 			span := math.Max(a.Cx[len(a.Cx)-1], b.Cx[len(b.Cx)-1]) - math.Min(a.Cx[0], b.Cx[0])
-			if hi-lo < 0.7*span || span < 2*IL {
+			if hi-lo < 0.55*span || span < 2*IL {
 				continue
 			}
 			ya := func(f fragment, x float64) float64 { return f.Cy[0] + f.Slope*(x-f.Cx[0]) }
@@ -896,8 +931,11 @@ func FindCurves(gray, cls *Grid8, res *Result) (slurs []Slur, hairpins []Hairpin
 			if math.Max(gl, gr) > 2.0*IL || math.Max(gl, gr) < 0.5*IL || math.Min(gl, gr) > 0.45*IL {
 				continue
 			}
-			if onInkLines(a.Cx, a.Cy, ink, 0.7) || onInkLines(b.Cx, b.Cy, ink, 0.7) {
-				continue // «клин» на самом деле линия стана
+			// «клин» на самом деле линия стана; штрих, идущий в стороне от линий стана (≥ 0.7 интервала), — край клина,
+			// хотя почти горизонтальный штрих длиннее окна onInkLines и выглядит как линия
+			if (onInkLines(a.Cx, a.Cy, ink, 0.7) && !farFromStaffLines(a, res.Staves, 0.7*IL)) ||
+				(onInkLines(b.Cx, b.Cy, ink, 0.7) && !farFromStaffLines(b, res.Staves, 0.7*IL)) {
+				continue
 			}
 			used[i], used[j] = true, true
 			kind := "diminuendo"
@@ -996,7 +1034,6 @@ type slurEnd struct {
 // Концы лиг -> аккорды (above: верхний голос, below: нижний); завязки (ties) между
 // головками той же высоты без ноты между ними на том же стане; клинья -> res.Directions.
 func AttachCurves(res *Result, slurs []Slur, hairpins []Hairpin) {
-slurLoop:
 	for _, system := range res.Systems {
 		singleK := map[int]bool{}
 		for k, st := range system {
@@ -1006,15 +1043,23 @@ slurLoop:
 		}
 		top := system[0].LineY(0, float64(system[0].Left)) - 4*IL
 		bot := system[len(system)-1].LineY(4, float64(system[len(system)-1].Left)) + 4*IL
+	slurLoop: // переход к следующей лиге той же системы (раньше метка стояла на цикле по системам, и первая же
+		// завязка в системе отбрасывала все остальные её лиги)
 		for _, sl := range slurs {
 			ym := (sl.Y0 + sl.Y1) / 2
 			if !(top <= ym && ym <= bot) {
 				continue
 			}
 			var ends [2]*slurEnd
-			for side := 0; side < 2; side++ {
+			for side := 0; side < 4; side++ {
+				// стороны 2 и 3 — запасной поиск конца без учёта направления штиля (унисон двух голосов: общая нота
+				// нарисована одним штилем, и конец дуги второго голоса лежит на аккорде «чужого» направления)
+				if ends[side-side/2*2] != nil && side >= 2 {
+					continue
+				}
+				anyDir := side >= 2
 				var ex, ey float64
-				if side == 0 {
+				if side%2 == 0 {
 					ex, ey = sl.X0, sl.Y0
 				} else {
 					ex, ey = sl.X1, sl.Y1
@@ -1025,16 +1070,16 @@ slurLoop:
 						if len(c.Heads) == 0 {
 							continue
 						}
-						if !singleK[k] && c.Up != nil && *c.Up != sl.Above {
+						if !anyDir && !singleK[k] && c.Up != nil && *c.Up != sl.Above {
 							continue
 						}
 						var d float64
-						if side == 0 {
+						if side%2 == 0 {
 							d = ex - c.X
 						} else {
 							d = c.X - ex
 						}
-						if !(d >= -1.2*IL && d <= 4.5*IL) {
+						if !(d >= -1.2*IL && d <= 4.5*IL) || (anyDir && d > 2.0*IL) {
 							continue
 						}
 						var hy float64
@@ -1071,7 +1116,11 @@ slurLoop:
 						}
 					}
 				}
-				ends[side] = best
+				if side < 2 {
+					ends[side] = best
+				} else if best != nil {
+					ends[side-2] = best
+				}
 			}
 			a, b := ends[0], ends[1]
 			var xsSys []float64
@@ -1291,4 +1340,75 @@ func CloseOpenSlurs(results []*Result) {
 			}
 		}
 	}
+}
+
+// apexBridge — склейка двух половин одной дуги, разорванной у вершины: лига, идущая вплотную к линии стана,
+// теряет при вычитании линий полосу ±2 px, и «восходящая» и «нисходящая» половины остаются отдельными
+// фрагментами (линейная экстраполяция хвоста их не соединяет: вершина между ними). Условие: хвост цепочки
+// и голова фрагмента идут навстречу (один растёт, другой падает), разрыв короче 2.5 интервала, а в колонках
+// разрыва есть чернильный пробег толще линии стана (≥ 3 px при линии в 2) (вершина дуги слилась с линией).
+func apexBridge(cx, cy []float64, g fragment, ink *GridB) bool {
+	n := len(cx)
+	dxv := g.Cx[0] - cx[n-1]
+	if n < 6 || len(g.Cx) < 4 || dxv < 0.3*IL || dxv > 2.5*IL || math.Abs(g.Cy[0]-cy[n-1]) > 1.0*IL {
+		return false
+	}
+	kt := minI(n, 8)
+	kh := minI(len(g.Cx), 6)
+	tail := (cy[n-1] - cy[n-kt]) / math.Max(1, cx[n-1]-cx[n-kt])
+	head := (g.Cy[kh-1] - g.Cy[0]) / math.Max(1, g.Cx[kh-1]-g.Cx[0])
+	if tail*head >= 0 || math.Abs(tail) < 0.05 || math.Abs(head) < 0.05 {
+		return false
+	}
+	apexAbove := tail < 0 // y убывает к вершине: дуга выгнута вверх
+	yTop := math.Min(cy[n-1], g.Cy[0])
+	yBot := math.Max(cy[n-1], g.Cy[0])
+	hit, total := 0, 0
+	for x := int(cx[n-1]) + 1; x < int(g.Cx[0]); x++ {
+		total++
+		var ya, yb int
+		if apexAbove {
+			ya, yb = int(yTop-1.2*IL), int(yTop+0.5*IL)
+		} else {
+			ya, yb = int(yBot-0.5*IL), int(yBot+1.2*IL)
+		}
+		best, run := 0, 0
+		for y := maxI(0, ya); y <= yb && y < ink.H; y++ {
+			if ink.At(y, x) {
+				run++
+				if run > best {
+					best = run
+				}
+			} else {
+				run = 0
+			}
+		}
+		if best >= 3 { // линия стана даёт пробег 2 px; третья строка — уже край дуги
+			hit++
+		}
+	}
+	return total > 0 && float64(hit)/float64(total) >= 0.7
+}
+
+// farFromStaffLines — не менее 90% точек штриха дальше minD от каждой из пяти линий всех станов.
+func farFromStaffLines(f fragment, staves []*MLStaff, minD float64) bool {
+	far := 0
+	for i := range f.Cx {
+		ok := true
+		for _, st := range staves {
+			for k := 0; k < 5; k++ {
+				if math.Abs(st.LineY(k, f.Cx[i])-f.Cy[i]) < minD {
+					ok = false
+					break
+				}
+			}
+			if !ok {
+				break
+			}
+		}
+		if ok {
+			far++
+		}
+	}
+	return len(f.Cx) > 0 && float64(far)/float64(len(f.Cx)) >= 0.9
 }

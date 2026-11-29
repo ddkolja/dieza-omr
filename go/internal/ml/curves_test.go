@@ -210,3 +210,77 @@ func TestFindCurvesDetectsSlur(t *testing.T) {
 		t.Errorf("концы лиги x0=%.1f x1=%.1f, ожидал около %d..%d", sl.X0, sl.X1, x0, x1)
 	}
 }
+
+// apexFixture: хвост цепочки поднимается к вершине (y 112→100), голова следующего обрубка опускается (100→112); между
+// ними разрыв в 18 px, где вершина дуги слилась с линией стана (строки 100–101).
+func apexFixture(extraArcRows bool) (cx, cy []float64, g fragment, ink *GridB) {
+	ink = NewGridB(120, 130)
+	for x := 0; x < 120; x++ {
+		ink.Pix[100*120+x], ink.Pix[101*120+x] = true, true
+	}
+	if extraArcRows {
+		for x := 41; x < 60; x++ {
+			for y := 97; y < 100; y++ {
+				ink.Pix[y*120+x] = true
+			}
+		}
+	}
+	for x := 20; x <= 40; x++ {
+		cx = append(cx, float64(x))
+		cy = append(cy, 112-0.6*float64(x-20))
+	}
+	for x := 60; x <= 80; x++ {
+		g.Cx = append(g.Cx, float64(x))
+		g.Cy = append(g.Cy, 100+0.6*float64(x-60))
+	}
+	return
+}
+
+// Короткая лига у самой линии стана рвётся при вычитании линий на две половины; apexBridge их склеивает.
+func TestApexBridgeJoinsArcHalves(t *testing.T) {
+	cx, cy, g, ink := apexFixture(true)
+	if !apexBridge(cx, cy, g, ink) {
+		t.Fatal("половины дуги с утолщением чернил в разрыве должны склеиваться")
+	}
+}
+
+func TestApexBridgeRejectsPlainLine(t *testing.T) {
+	cx, cy, g, ink := apexFixture(false)
+	if apexBridge(cx, cy, g, ink) {
+		t.Fatal("разрыв, где есть только линия стана, склеиваться не должен")
+	}
+	cx, cy, g, ink = apexFixture(true)
+	for i := range g.Cy { // обе половины идут в одну сторону — это не вершина
+		g.Cy[i] = 100 - 0.6*float64(g.Cx[i]-60)
+	}
+	if apexBridge(cx, cy, g, ink) {
+		t.Fatal("два восходящих обрубка не образуют дугу")
+	}
+}
+
+// TestAttachCurvesSlurAfterTieStillAttached — завязка не должна отбрасывать остальные лиги системы. Раньше
+// `continue` после завязки уходил на следующую систему, и все лиги правее неё пропадали («Ныне отпущаеши»:
+// на ноте такта 8 завязка, а лиги такта 12 и коротких пар не появлялись в нотах).
+func TestAttachCurvesSlurAfterTieStillAttached(t *testing.T) {
+	st := mkCurveStaff(1, 200, 800, 100, 180)
+	t1 := &Chord{X: 300, Heads: []*Obj{mkCurveHead(1, 140, 5)}}
+	t2 := &Chord{X: 340, Heads: []*Obj{mkCurveHead(2, 140, 5)}}
+	s1 := &Chord{X: 500, Heads: []*Obj{mkCurveHead(3, 140, 2)}}
+	s2 := &Chord{X: 620, Heads: []*Obj{mkCurveHead(4, 140, -2)}}
+	res := &Result{
+		Staves:  []*MLStaff{st},
+		Systems: [][]*MLStaff{{st}},
+		Chords:  map[int][]*Chord{st.ID: {t1, t2, s1, s2}},
+	}
+	slurs := []Slur{
+		{X0: 300, Y0: 135, X1: 340, Y1: 135, Above: false}, // завязка
+		{X0: 500, Y0: 130, X1: 620, Y1: 130, Above: true},  // лига правее неё
+	}
+	AttachCurves(res, slurs, nil)
+	if !t1.TieHeads[1] {
+		t.Fatal("первая дуга должна стать завязкой")
+	}
+	if len(s1.SlurStart) != 1 || len(s2.SlurStop) != 1 {
+		t.Fatalf("лига после завязки потеряна: start=%v stop=%v", s1.SlurStart, s2.SlurStop)
+	}
+}

@@ -397,7 +397,7 @@ func events(items []item, staff *Staff, ctx *StaffContext, acc map[[2]any]int, s
 			notes = append(notes, n)
 		}
 		ev := &Event{X: c.X, Dur: dur, Base: base, Notes: notes, Dots: c.Dots,
-			Fermata: c.Fermata, Src: headIDs(it.heads)}
+			Fermata: c.Fermata, Accent: c.Accent, Src: headIDs(it.heads)}
 		if c.Stem != nil {
 			ev.ChordKey = *c.Stem
 		} else {
@@ -409,6 +409,12 @@ func events(items []item, staff *Staff, ctx *StaffContext, acc map[[2]any]int, s
 			(c.Up != nil && ((*c.Up && voice == 1) || (!*c.Up && voice == 2)))
 		if !it.shared {
 			own = true
+		}
+		// аккорд разделён по голосам (в событие вошла только часть голов, например целые ноты D3 и D2 басов-divisi):
+		// каждая лига принадлежит одному голосу по месту — над нотами верхнему, под нотами нижнему; иначе оба
+		// голоса получают обе лиги, начал выходит больше, чем концов, и «лишняя» лига тянется до следующего стопа
+		if !it.shared && voice != 0 && len(it.heads) > 0 && len(it.heads) < len(c.Heads) {
+			own = false
 		}
 		keep := func(plc string) bool {
 			if own {

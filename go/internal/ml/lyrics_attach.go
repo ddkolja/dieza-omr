@@ -422,6 +422,9 @@ func AttachLyrics(gray, cls *Grid8, res *Result, lang *LangState) {
 		for i := 0; i < n; i++ {
 			w := L.Words[i]
 			txt, conf := texts[i].Text, texts[i].Conf
+			if looksLikeDynamicWord(gray, w) {
+				continue // «mf», «p» и т. п. между текстом и нотами: это динамика, её читает FindMarks, а не слог
+			}
 			txt = cleanOCRText(txt)
 			if txt != "" {
 				txt = lyricCase(txt, w.Y0 <= capTop+0.25*(base-capTop), medTop-w.Y0)
@@ -574,4 +577,24 @@ func recoverYo(gray *Grid8, b lineBox, text, lang string) string {
 		return text
 	}
 	return preferYo(text, cand)
+}
+
+// looksLikeDynamicWord сообщает, что рамка слова — жирный курсив динамики (mf, p, ff ...), а не слог:
+// tesseract читает такие знаки как «ту», «ню», и динамика тогда терялась, а слог занимал место настоящего.
+// Признаки: рамка выше обычной строки текста (≥ 2.3 интервала при высоте слога ≈ 1.5–2.2), достаточно широкая
+// (одиночная заглавная «Я» уже), и форма совпадает со скелетом динамики (≥ 0.70, у слогов ≤ 0.64).
+func looksLikeDynamicWord(gray *Grid8, w textWord) bool {
+	x0, y0, x1, y1 := int(w.X0), int(w.Y0), int(w.X1), int(w.Y1)
+	ww, hh := x1-x0, y1-y0
+	if ww < int(1.8*IL) || float64(hh) < 2.3*IL || x0 < 0 || y0 < 0 || x1 > gray.W || y1 > gray.H {
+		return false
+	}
+	mask := make([]bool, ww*hh)
+	for y := 0; y < hh; y++ {
+		for x := 0; x < ww; x++ {
+			mask[y*ww+x] = gray.Pix[(y0+y)*gray.W+x0+x] < 150
+		}
+	}
+	_, score := matchDynamicSkel(mask, hh, ww)
+	return score >= 0.70
 }

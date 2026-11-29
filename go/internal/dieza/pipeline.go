@@ -108,7 +108,7 @@ func mlChordToChord(c *ml.Chord) *Chord {
 	return &Chord{
 		X: c.X, StemX: c.StemX, Tip: c.Tip, Up: c.Up, Heads: heads,
 		Flags: c.Flags, Beams: c.Beams, Stem: c.Stem, Dots: c.Dots,
-		Void: c.Void, Whole: c.Whole, Syll: syll, Fermata: c.Fermata,
+		Void: c.Void, Whole: c.Whole, Syll: syll, Fermata: c.Fermata, Accent: c.Accent,
 		Alters: alters, DotHeads: c.DotHeads, BeamIDs: beamIDs,
 		SlurStart: c.SlurStart, SlurStop: c.SlurStop,
 		TieHeads: c.TieHeads, TieStopHeads: c.TieStopHeads,

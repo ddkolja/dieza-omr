@@ -1,6 +1,7 @@
 // probev36 — точная копия воркер-пути (worker.go:179-305) без БД,
 // для локального сравнения моделей v3/v6 на одном и том же входе.
 // Использование: probev36 out.musicxml page1.png page2.png ...
+// PROBE_CHORDS=1 дополнительно печатает аккорды каждого стана (x, высоты голов, полая/целая, флаги, точки, штиль).
 package main
 
 import (
@@ -75,6 +76,9 @@ func main() {
 		if len(res.Systems) == 0 {
 			log.Printf("%s: систем не найдено", page)
 		}
+		if os.Getenv("PROBE_CHORDS") != "" {
+			printChords(i, res)
+		}
 		allResults = append(allResults, res)
 	}
 	rep, err := dieza.RunPages(allResults, out, "probe")
@@ -82,4 +86,21 @@ func main() {
 		log.Fatal(err)
 	}
 	fmt.Println(rep.Summary())
+}
+
+func printChords(page int, res *ml.Result) {
+	for _, st := range res.Staves {
+		for _, c := range res.Chords[st.ID] {
+			heads := make([]string, 0, len(c.Heads))
+			for _, h := range c.Heads {
+				heads = append(heads, fmt.Sprintf("%.0f", h.Cy))
+			}
+			up := "?"
+			if c.Up != nil {
+				up = fmt.Sprint(*c.Up)
+			}
+			fmt.Printf("CH page=%d st=%d x=%.0f heads=%v void=%v whole=%v flags=%d beams=%d dots=%d up=%s\n",
+				page, st.ID, c.X, heads, c.Void, c.Whole, c.Flags, c.Beams, c.Dots, up)
+		}
+	}
 }

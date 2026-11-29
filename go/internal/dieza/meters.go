@@ -322,6 +322,7 @@ func SplitMeasures(measures []*Measure, meters []F) []*Measure {
 						X: e.X, Dur: take, Base: take, Notes: notes,
 						Fermata: nil, Src: e.Src, Dots: 0,
 					}
+					piece.Accent = e.Accent && start.Cmp(startT) == 0
 					if take.Cmp(remaining) == 0 && hasFermata(e) {
 						piece.Fermata = e.Fermata
 					}

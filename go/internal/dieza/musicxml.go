@@ -76,6 +76,7 @@ type Event struct {
 	LyricWhere string
 	Lyrics     []Verse
 	Fermata    any // false | true | "below"
+	Accent     bool
 	Src        []int
 	Hidden     bool
 	ChordKey   any // stem value ('x', round(x)) иначе
@@ -279,7 +280,7 @@ func defaultsAndCredits(h *Header, title string) string {
 			x = h.Page.LeftSp * 10
 		}
 		y := H - L.TopSp*10
-		pt := creditFontPt(L.Text, L.SizeSp)
+		pt := creditFontPt(L.Text, L.SizeSp, L.Bold)
 		typ := ""
 		if L.Role != "" {
 			typ = "<credit-type>" + L.Role + "</credit-type>"
@@ -1305,6 +1306,9 @@ func ExportMusicXML(measures []*Measure, path, title string, choir bool, singleS
 								nots = append(nots, fmt.Sprintf(`<slur type="start" number="%d" placement="%s"/>`, vi+1, p))
 							}
 						}
+						if e.Accent && ci == 0 {
+							nots = append(nots, `<articulations><accent placement="above"/></articulations>`)
+						}
 						if hasFermata(e) && ci == 0 && ((fermataBelow(e) == (vi == len(vl)-1)) || len(vl) == 1) {
 							ftp := "upright"
 							if fermataBelow(e) {
@@ -1512,10 +1516,15 @@ var CLEF_XML = map[string]string{
 // интерлайн печатного листа соответствует ≈4.0 пт кегля. Проверено на «Сосне»: заголовок
 // получается ≈18.9 пт, авторы ≈9.6 пт (в печати Sibelius 18.9 и 9.45). Множитель
 // OMR_CREDIT_FONT_SCALE (по умолчанию 1) позволяет уменьшить или увеличить шапку целиком.
-func creditFontPt(text string, sizeSp float64) int {
+func creditFontPt(text string, sizeSp float64, bold bool) int {
 	em := sizeSp
 	if !strings.ContainsAny(text, "рузфдбщцйpqgjydbhklft") {
 		em = sizeSp / 0.7
+	} else if bold {
+		// жирная строка с заглавной и выносным элементом («Ныне отпущаеши», «муз. П. Чеснокова»):
+		// рамка = заглавная + выносной ≈ 0.88 кегля, а не весь кегль (замер по листу: заглавная Н 64 px при
+		// рамке строки 85 px на 300 dpi). Нежирные авторы «Сосны» остаются как были.
+		em = sizeSp / 0.88
 	}
 	pt := em * 4.0 * creditFontScale()
 	// score.py:420 — round() = банковское округление (round-half-to-even), не "+0.5".

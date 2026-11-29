@@ -27,6 +27,7 @@ type Chord struct {
 	Whole        bool
 	Syll         []*Sym
 	Fermata      any // nil | true | "below" (marks.find_fermatas: выгнута вверх/вниз)
+	Accent       bool
 	Alters       map[int]string
 	DotHeads     map[int]bool // 'dot_heads': точки принадлежат отдельным головкам (chords.py)
 	TieHeads     map[int]bool

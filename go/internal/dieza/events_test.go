@@ -109,3 +109,25 @@ func TestEventsSlurOfSharedChordGoesToOneVoice(t *testing.T) {
 		t.Fatalf("лига «вниз» общего аккорда: голос 1 получил %d, голос 2 получил %d, хотел 0 и 1", got[1], got[2])
 	}
 }
+
+// TestEventsSlurOfSplitChordGoesByPlacement — аккорд из двух целых нот (бас-divisi, D3 и D2) делится на два
+// события по голосам; лига «над» уходит верхнему голосу, «под» — нижнему, а не обоим («Ныне отпущаеши», такт 9).
+func TestEventsSlurOfSplitChordGoesByPlacement(t *testing.T) {
+	staff := &Staff{Lines: [5][]StaffPoint{
+		{{X: 0, Y: 0}}, {{X: 0, Y: 10}}, {{X: 0, Y: 20}}, {{X: 0, Y: 30}}, {{X: 0, Y: 40}},
+	}}
+	ctx := &StaffContext{Clef: "TREBLE"}
+	upper := &Sym{ID: 1, CX: 5, CY: 10}
+	lower := &Sym{ID: 2, CX: 5, CY: 40}
+	for voice, want := range map[int][]string{1: {"above"}, 2: {"below"}} {
+		c := &Chord{X: 5, Heads: []*Sym{upper, lower}, Alters: map[int]string{}, SlurStart: []string{"above", "below"}}
+		heads := []*Sym{upper}
+		if voice == 2 {
+			heads = []*Sym{lower}
+		}
+		evs := events([]item{{kind: "c", chord: c, heads: heads, X: c.X}}, staff, ctx, map[[2]any]int{}, nil, voice)
+		if len(evs) != 1 || len(evs[0].SlurStart) != 1 || evs[0].SlurStart[0] != want[0] {
+			t.Fatalf("голос %d: ждали лигу %v, получили %+v", voice, want, evs)
+		}
+	}
+}

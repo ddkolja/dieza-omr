@@ -887,6 +887,7 @@ func AnalysePage(gray, cls *ml.Grid8, r *ml.Result, lang *ml.LangState, firstPag
 	ml.FindMarks(gray, cls, r)
 	ml.FindRehearsal(gray, r)
 	ml.FindFermatas(gray, r)
+	ml.FindAccents(gray, r)
 	ml.FindWords(gray, cls, r)
 	ml.FindStaffLabels(gray, r)
 	ml.FindChordSymbols(gray, r)

@@ -927,10 +927,35 @@ func Extract(cls *Grid8, probs *ProbMap, gray []uint8) *Result {
 	}
 	res = mergeDuplicateStems(res)
 	res = splitSeconds(res)
+	res = mergeInvertedOctaveSplit(res)
 	// stemless heads
 	for _, h := range heads {
 		if used[h.ID] {
 			continue
+		}
+		// полая голова без штиля прямо под аккордом полых нот со штилем вниз — нижняя нота октавного удвоения
+		// (бас-divisi: B♭2 и B♭1 на одном штиле); штиль до неё не дотянулся (его рвёт слог текста или леджер)
+		if h.Hk == "half" {
+			var owner *Chord
+			for _, c := range res.Chords[h.Staff] {
+				if c.StemX == nil || c.Up == nil || *c.Up || !c.Void || len(c.Heads) == 0 || absf(*c.StemX-h.Cx) > 0.9*IL {
+					continue
+				}
+				low := c.Heads[0].Cy
+				for _, ch := range c.Heads {
+					if ch.Cy > low {
+						low = ch.Cy
+					}
+				}
+				if d := h.Cy - low; d >= 2.5*IL && d <= 3.8*IL {
+					owner = c
+					break
+				}
+			}
+			if owner != nil {
+				owner.Heads = append(owner.Heads, h)
+				continue
+			}
 		}
 		var grp *Chord
 		for _, c := range res.Chords[h.Staff] {
@@ -1671,4 +1696,48 @@ func ledgerChainSupports(cls *Grid8, ya, yb, xa, xb int, below bool, absStep int
 		gap = float64(near[0] - ya)
 	}
 	return gap <= 2*IL
+}
+
+// mergeInvertedOctaveSplit склеивает октавный аккорд бас-divisi, который разорвался на два аккорда с «перевёрнутыми»
+// штилями: сверху аккорд со штилем вниз, прямо под ним (тот же столбец) одиночная голова со штилем вверх. Настоящие
+// два голоса устроены наоборот — штиль вверх у верхнего, вниз у нижнего, — так что нижняя голова над которой штиль
+// «вверх» — это обрывок общего штиля (его рвёт слог текста или леджер), а не отдельная нота.
+func mergeInvertedOctaveSplit(res *Result) *Result {
+	for sid, lst := range res.Chords {
+		drop := map[*Chord]bool{}
+		for _, low := range lst {
+			if low.Up == nil || !*low.Up || len(low.Heads) != 1 || low.Beams > 0 || low.Flags > 0 || drop[low] {
+				continue
+			}
+			for _, top := range lst {
+				if top == low || top.Up == nil || *top.Up || len(top.Heads) == 0 || drop[top] || absf(top.X-low.X) > 0.6*IL {
+					continue
+				}
+				bot := top.Heads[0].Cy
+				for _, h := range top.Heads {
+					if h.Cy > bot {
+						bot = h.Cy
+					}
+				}
+				d := low.Heads[0].Cy - bot
+				if d < 2.5*IL || d > 3.8*IL || top.Void != low.Void || top.Beams != low.Beams || top.Flags != low.Flags {
+					continue
+				}
+				top.Heads = append(top.Heads, low.Heads[0])
+				drop[low] = true
+				break
+			}
+		}
+		if len(drop) == 0 {
+			continue
+		}
+		var kept []*Chord
+		for _, c := range lst {
+			if !drop[c] {
+				kept = append(kept, c)
+			}
+		}
+		res.Chords[sid] = kept
+	}
+	return res
 }

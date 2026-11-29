@@ -72,7 +72,8 @@ type Chord struct {
 	Whole        bool
 	BeamIDs      map[int]bool
 	Syll         []*Obj
-	Fermata      any // nil | true | "below" (marks.find_fermatas: выгнута вверх/вниз)
+	Fermata      any  // nil | true | "below" (marks.find_fermatas: выгнута вверх/вниз)
+	Accent       bool // знак «>» над аккордом (marks_accent.go)
 	Alters       map[int]string
 	DotHeads     map[int]bool
 	StemlessKind string
