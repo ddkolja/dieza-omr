@@ -1,8 +1,8 @@
 # База данных Dieza OMR: схема и миграции
 
 > Вынесено из [ARCHITECTURE.md](ARCHITECTURE.md). Источник правды по DDL —
-> файлы `migrations/*.sql`; код, который их использует, — `go/internal/db` и
-> прямые запросы в `go/internal/api`. Файлы применяются только через
+> файлы `migrations/*.sql`; код, который их использует, — только `go/internal/db`
+> (описание слоя доступа — раздел 10). Файлы применяются только через
 > `make migrate` (Atlas, `deploy/atlas-migrate.sh`).
 
 > **Состояние на main:** файлов миграций пять — `001_initial.sql`,
@@ -15,14 +15,14 @@
 
 ## 1. Общее
 
-- PostgreSQL (совместим с 16), одна база на весь продукт; единственная схема
+- PostgreSQL 19 (и на локальной машине, и на сервере; проверено на 19.0), одна база на весь продукт; единственная схема
   приложения — `public` (проверяется при выкладке, `deploy/runtime-check.sh:12-13`).
 - Пользователи живут в едином входе dieza.net; здесь хранится только
   `account.dieza_uid` и локальный профиль.
 - Файлы (исходники, результаты, правки, модели) в базе **не хранятся** —
   только пути в `OMR_STORAGE_PATH`. Content-addressing: одинаковые исходники не
   дублируются (`score.source_sha256`).
-- Соединения: `pgxpool`, `MaxConns=20`, `MinConns=2` (`go/internal/db/db.go:22-25`).
+- Соединения: пул `database/sql` (gobatis поверх pgx/stdlib), `MaxOpenConns=20`, `MaxIdleConns=2` (`go/internal/db/db.go`, `Connect`).
 
 ## 2. Механика миграций (Atlas)
 
@@ -182,7 +182,7 @@ queued ──DequeueRun──► running ──worker──► done
 |---|---|---|
 | `stripe_subscription(account_id PK, stripe_subscription_id, status, current_period_end, updated_at)` | `billing.go:143-151`, `157-170`, `202-204` | на чистой базе подписка Stripe не активируется; webhook отвечает 200, ошибки подавлены |
 | `appstore_receipt(account_id, original_transaction_id)` | `billing.go:295-298`, `363-366` | покупки App Store не привязываются |
-| `account.email` | `admin.go:71-74` (поиск пользователя) | админка не находит пользователей по почте (ошибка запроса не показывается) |
+| `account.email` | поиск пользователя в админке (`db.SearchAccounts`) | колонки нет в миграциях, поэтому поиск идёт по `dieza_uid` и имени; раньше запрос по почте падал, а страница админки при поиске паниковала |
 
 Одновременно `make migrate mode=check` сверяет схему БД с `migrations/` и
 сообщит о расхождении на базе, созданной вручную; код, обращающийся к объектам
@@ -251,8 +251,8 @@ queued ──DequeueRun──► running ──worker──► done
 
 ### 9.2. Подключение Go-приложения
 
-- Драйвер уже есть — `jackc/pgx/v5` через `pgxpool`
-  (`go/internal/db/db.go:16-42`), менять код не требуется: достаточно
+- Драйвер уже есть — gobatis поверх `jackc/pgx/v5/stdlib`
+  (`go/internal/db/db.go`, `Connect`), менять код не требуется: достаточно
   `OMR_DATABASE_URL`.
 - Строка подключения должна содержать `sslmode=require` (Neon без TLS не
   принимает соединения).
@@ -291,3 +291,34 @@ queued ──DequeueRun──► running ──worker──► done
   админка упадут.
 - Лимиты и стоимость (compute, storage, branches) определяются тарифом Neon;
   перед созданием ресурсов нужно подтверждение владельца проекта.
+
+## 10. Слой доступа к данным (gobatis)
+
+Весь SQL живёт в `go/internal/db`; хендлеры, воркер и утилиты вызывают методы репозитория
+(`s.db.GetScoreCard(...)`, `w.db.AddExport(...)` и т. д.). Прямых обращений к `pgx` вне `internal/db` нет.
+
+- **Движок.** `github.com/gobatis/gobatis` с драйвером `gobatis/driver/postgres` (`database/sql` + `pgx/v5/stdlib`).
+  Библиотека без релизов и без поддержки с 2024-12, поэтому она **вендорится патч-форком**
+  `go/third_party/gobatis` (`replace` в `go/go.mod`). Правка закрывает SQL-инъекцию upstream
+  (значения `#{param}` подставлялись в текст SQL с экранированием `\'`); подробности —
+  `go/third_party/gobatis/PATCHES.md`, регрессия — `go/internal/db/inject_test.go`. Не обновлять каталог целиком новой версией
+  без повторного прогона этих тестов.
+- **Параметры.** Только `#{name}` + `db.P("name", value)`; значения связываются драйвером (`$n`). Никогда не использовать `${...}`
+  (сырая подстановка) и не склеивать SQL из пользовательских строк.
+- **Типы PostgreSQL.** Срезы gobatis разворачивает в список `(1,2,3)`, поэтому: `int4[]` передаётся строкой `IntArray.Literal()`
+  с кастом `#{p}::int4[]`; `jsonb` — JSON-строкой с `#{p}::jsonb`; `bytea` — hex-строкой через `decode(#{p}, 'hex')`.
+  Читаются они типами `db.IntArray`, `db.Bytea`, `db.JSONText` (sql.Scanner); в `[]byte` и `map` драйвер их не отдаёт.
+  `uuid` читается в `string`, `timestamptz` — в `time.Time` (только как поле структуры).
+- **Сканирование.** Теги `db:"column"` (не `batis:`). Промах имени колонки gobatis не считает ошибкой — поле остаётся нулевым,
+  поэтому каждый новый запрос покрывается тестом, проверяющим заполнение полей.
+- **Не найдено.** `db.ErrNotFound` (аналог `pgx.ErrNoRows`): методы «одна строка» возвращают его при пустом результате;
+  некорректный UUID в ключе (SQLSTATE 22P02) тоже даёт `ErrNotFound`, а не ошибку сервера. Остальные ошибки — настоящие сбои БД,
+  хендлеры отвечают на них 500, а не 404.
+- **Транзакции.** `db.InTx(ctx, func(tx *db.Tx) error)`: Commit при `nil`, иначе Rollback (в том числе при панике). Внутри
+  `Tx` запись идёт через `Query ... RETURNING` (`tx.Exec` возвращает число строк `RETURNING`): штатный `Exec` gobatis внутри
+  транзакции сам делает Commit.
+- **RowsAffected.** У `db.Exec` — настоящий счётчик (`ON CONFLICT DO NOTHING` → 0); у `Query` — число отсканированных строк.
+- **Миграции.** DDL остаётся за Atlas; `db.Migrate()` gobatis не использовать. Тестовая одноразовая схема
+  (`internal/dbtest`) применяет `migrations/*.sql` напрямую, минуя реестр Atlas, — осознанное исключение для disposable-схемы.
+- **Тесты.** `OMR_TEST_DATABASE_URL` указывает на `dieza_omr_test`; без неё интеграционные тесты честно пропускаются. Хелперы —
+  `internal/dbtest` (`Open`, `OpenDSN`, `Account`, `Score`) и `db.Query`/`db.Scalar`/`db.Exec` для SQL-фикстур.

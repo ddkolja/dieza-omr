@@ -23,7 +23,7 @@ MusicXML/MXL. Границы системы:
 
 | Процесс | Точка входа | Что делает | Долгоживущее состояние |
 |---|---|---|---|
-| API | `go/cmd/api/main.go` | HTTP, аутентификация, загрузка файлов, постановка задач в очередь, отдача результатов, просмотр SVG | `pgxpool` (20 соединений), кэш Apple JWKS в памяти (`go/internal/api/server.go:19-28`) |
+| API | `go/cmd/api/main.go` | HTTP, аутентификация, загрузка файлов, постановка задач в очередь, отдача результатов, просмотр SVG | пул соединений `database/sql` через gobatis (до 20), кэш Apple JWKS в памяти (`go/internal/api/server.go:19-28`) |
 | Worker | `go/cmd/worker/main.go` | Забирает задачи `run` из PostgreSQL, рендерит страницы, запускает U-Net, собирает MusicXML, пишет экспорт | singleton ONNX-сессии (`go/internal/ml/segment.go:11-32`), локальные файлы |
 | omr-* CLI | `go/cmd/omr-bars`, `omr-check`, `omr-col`, `omr-cover`, `omr-debug`, `omr-prof`, `unet-test` | Диагностика и эксперименты; `omr-bars` используется как runtime-probe при выкладке (`deploy/runtime-check.sh:32`) | нет |
 | dieza-* CLI | `go/cmd/dieza-run`, `dieza-extract`, `dieza-dump` | Ручной прогон движка над `.omr` без БД | нет |
@@ -91,8 +91,8 @@ API и worker — **разные процессы с общим доступом
 
 | Пакет | Ответственность | Замечания |
 |---|---|---|
-| `internal/api` | HTTP-роутинг, аутентификация, хендлеры, HTML-страницы | 18 файлов; **содержит прямые SQL-запросы** (`s.db.Pool()`) |
-| `internal/db` | Подключение `pgxpool`, часть запросов, очередь | Половина доступа к данным живёт в `api` |
+| `internal/api` | HTTP-роутинг, аутентификация, хендлеры, HTML-страницы | 18 файлов; SQL нет — только вызовы методов `internal/db` |
+| `internal/db` | **Единственное место с SQL**: подключение (gobatis поверх pgx/stdlib), репозиторий-методы по доменам (`db.go`, `score.go`, `runs.go`, `edits.go`, `billing.go`, `admin.go`, `worker.go`, `dataset.go`), очередь, транзакции (`InTx`) | Правила — [DATABASE.md, раздел 10](DATABASE.md#10-слой-доступа-к-данным-gobatis) |
 | `internal/worker` | Цикл обработки, конвейер страницы, экспорт | `EngineVersion = "dieza-go-1.1"` |
 | `internal/dieza` | Порт Python-движка: `.omr` reader, хорды, голоса, метры, MusicXML, ML-адаптер | Реальный движок; ~15 файлов |
 | `internal/ml` | U-Net: ORT-обёртки, тайлинг, извлечение символов, синтетика, данные обучения | Содержит **две** ORT-обёртки (см. tarable.md, P1-3) |
@@ -108,7 +108,7 @@ API и worker — **разные процессы с общим доступом
 Ранний прототип `internal/engine` и `engine/{ingest,layout,reader,theory,assemble,export}` удалён в `a021868` вместе с прочим мёртвым кодом — упоминания в старых ревизиях неактуальны.
 
 Зависимости (прямые, `go/go.mod`): `go-chi/chi v5`, `go-chi/cors`,
-`jackc/pgx/v5`, `stripe-go/v78`, `yalue/onnxruntime_go v1.38.0`.
+`gobatis/gobatis` (патч-форк `go/third_party/gobatis`; драйвер — `jackc/pgx/v5/stdlib`), `stripe-go/v78`, `yalue/onnxruntime_go v1.38.0`.
 
 ## 5. Интерфейсы взаимодействия
 
@@ -178,7 +178,7 @@ JWT сверяется с JWKS `https://appleid.apple.com/auth/keys`, `aud` =
 
 ### 5.5. PostgreSQL
 
-`pgxpool`: `MaxConns=20`, `MinConns=2` (`db.go:22-25`). Миграции — Atlas (`make migrate`, `deploy/atlas-migrate.sh`,
+Пул `database/sql` (gobatis поверх pgx/stdlib): `MaxOpenConns=20`, `MaxIdleConns=2` (`go/internal/db/db.go`, `Connect`). Миграции — Atlas (`make migrate`, `deploy/atlas-migrate.sh`,
 `atlas.hcl`, `migrations/atlas.sum`, ревизии в `atlas_schema_revisions`). Подробно — в
 [DATABASE.md](DATABASE.md).
 
