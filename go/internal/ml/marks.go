@@ -1027,6 +1027,12 @@ func termScore(text string, conf float64) float64 {
 	return has + conf
 }
 
+// maxWordStaffDist — наибольшее расстояние (в интервалах) от стана до словесного обозначения.
+const maxWordStaffDist = 3.5
+
+// fuzzyTermMinConf — минимальная уверенность OCR для нечёткого совпадения словесного обозначения.
+const fuzzyTermMinConf = 60
+
 // FindWords — marks.find_words: слова выражения/темпа (cresc., piu mosso, a tempo, rit. ...)
 // над/под станом -> res.Directions, с весом и наклоном шрифта (темп — жирным прямым,
 // выражение — курсивом) и <sound> для темпа/громкости в проигрывании.
@@ -1143,7 +1149,9 @@ func FindWords(gray, cls *Grid8, res *Result) {
 				bestMetric, best = m, s
 			}
 		}
-		if best == nil || bestMetric > 5*IL {
+		// словесное обозначение стоит у стана; строка дальше 3.5 интервала (подпись «Прот. Г. Рубанович»
+		// под последней системой читалась как «sim.») к стану не относится
+		if best == nil || bestMetric > maxWordStaffDist*IL {
 			continue
 		}
 		inkSum, overlapSum := 0, 0
@@ -1197,7 +1205,7 @@ func FindWords(gray, cls *Grid8, res *Result) {
 			continue // слог текста, прочитанный как латинское слово
 		}
 		if os.Getenv("DIEZA_DEBUG") == "4" {
-			fmt.Printf("word %d %d %d %d %q %q\n", c.X0, c.Y0, c.X1-c.X0, c.Y1-c.Y0, readings[i].text, term)
+			fmt.Printf("word %d %d %d %d %q %q conf=%.0f\n", c.X0, c.Y0, c.X1-c.X0, c.Y1-c.Y0, readings[i].text, term, readings[i].conf)
 		}
 		conf := readings[i].conf
 		if term == "" {
@@ -1208,6 +1216,11 @@ func FindWords(gray, cls *Grid8, res *Result) {
 			thresh = 40
 		}
 		if conf < thresh {
+			continue
+		}
+		// нечёткое совпадение (шум OCR вроде «ane 2» -> Anime, «ACH,» -> b.ch.) требует хорошей уверенности;
+		// точное чтение термина проходит по прежнему порогу
+		if termKey(readings[i].text) != termKey(term) && (conf < fuzzyTermMinConf || len([]rune(termKey(readings[i].text))) < 4) {
 			continue
 		}
 		y0, x0, y1, x1 := c.Y0, c.X0, c.Y1, c.X1
