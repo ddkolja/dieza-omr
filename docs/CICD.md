@@ -55,7 +55,7 @@ Pull request и push в другие ветки проходят только `t
 5. Миграции Atlas (`migrate status`, затем `apply`, только вперёд).
 6. Резервные копии бинарников `<имя>.pre-<sha7>` и статики `app/static.pre-<sha7>` (последние 3), запись точки отката в `rollback.state`.
 7. Атомарная замена бинарников (`install` + `mv`), статика `rsync --delete`, перезапуск **только** `dieza-omr-api` и `dieza-omr-worker`. Остальные сервисы сервера (sellbuy, cheki, avito, WordPress, docker-проекты, MariaDB, второй PostgreSQL) не затрагиваются.
-8. **Health-check:** локальный `127.0.0.1:8142/health` = 200, публичный `https://omr.dieza.net/health` = 200, оба сервиса `active`, в журналах нет `panic`/`fatal error` с момента перезапуска (до 90 с).
+8. **Health-check:** локальный `127.0.0.1:8142/health` = 200, nginx+TLS+API через loopback (`curl --resolve omr.dieza.net:443:127.0.0.1 https://omr.dieza.net/health`) = 200, оба сервиса `active`, в журналах нет `panic`/`fatal error` с момента перезапуска (до 90 с). Прямой запрос к публичному адресу с самого сервера отдаёт 403 (обращение к собственному внешнему IP), поэтому настоящая внешняя проверка — шаг «Публичный health-check» на раннере GitHub (после выкладки).
 9. **Автоматический откат при неудаче:** возвращаются бинарники и статика из `.pre-<sha7>`, сервисы перезапускаются, health проверяется снова; запись `auto-rollback` в `deployed.log`; выкладка помечается как провалившаяся (job `deploy` красный, Telegram: «выкладка НЕ прошла»).
 
 ## Миграции и откат

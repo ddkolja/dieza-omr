@@ -20,7 +20,10 @@ LOG=$ROOT/deployed.log
 STATE=$ROOT/rollback.state
 LOCK=/var/lock/omr-deploy.lock
 LOCAL_HEALTH=http://127.0.0.1:8142/health
+# Публичный адрес с самого сервера отдаёт 403 (обращение к собственному внешнему IP), поэтому nginx+TLS+API
+# проверяются через loopback с тем же Host; внешнюю проверку делает раннер GitHub (ci-cd.yml, шаг «Публичный health-check»).
 PUBLIC_HEALTH=https://omr.dieza.net/health
+PUBLIC_RESOLVE=omr.dieza.net:443:127.0.0.1
 PGBIN=/usr/lib/postgresql/19/bin
 PGPORT=5433
 PGDB=dieza_omr
@@ -59,7 +62,7 @@ health() {
     while [ "$i" -lt "$n" ]; do
         l=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$LOCAL_HEALTH" || true)
         if [ "$l" = 200 ] && systemctl is-active --quiet dieza-omr-api && systemctl is-active --quiet dieza-omr-worker; then
-            p=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$PUBLIC_HEALTH" || true)
+            p=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 10 --resolve "$PUBLIC_RESOLVE" "$PUBLIC_HEALTH" || true)
             [ "$p" = 200 ] && return 0
         fi
         i=$((i + 2)); sleep 2
