@@ -96,27 +96,31 @@ jobs:
           lib=$(ls "$HOME"/ort-py/onnxruntime/capi/libonnxruntime.so.* | head -1)
           echo "ORT_SHARED_LIBRARY_PATH=$lib" >> "$GITHUB_ENV"
           echo "ORT: $lib"
-      - name: Verovio (кэш)
+      - name: Verovio (кэш сборки)
         id: verovio-cache
         uses: actions/cache@v4
         with:
-          path: ~/verovio-bin
-          key: verovio-${{ env.VEROVIO_REF }}-${{ runner.os }}
+          path: ~/verovio-src
+          key: verovio-${{ env.VEROVIO_REF }}-${{ runner.os }}-v2
       - name: Verovio (сборка из исходников)
         if: steps.verovio-cache.outputs.cache-hit != 'true'
         run: |
+          set -eu
           git clone --depth 1 --branch "$VEROVIO_REF" https://github.com/rism-digital/verovio.git "$HOME/verovio-src"
-          cd "$HOME/verovio-src/tools"
-          cmake . && make -j"$(nproc)"
-          mkdir -p "$HOME/verovio-bin"
-          cp verovio "$HOME/verovio-bin/"
-          [ -d ../data ] && cp -r ../data "$HOME/verovio-bin/data" || true
+          cd "$HOME/verovio-src/cmake"
+          cmake . -DCMAKE_BUILD_TYPE=Release
+          make -j"$(nproc)"
+      - name: Verovio (установка)
+        run: |
+          set -eu
+          cd "$HOME/verovio-src/cmake"
+          sudo make install
+          verovio --version
       - name: Smoke
         working-directory: go
         env:
           OMR_RUN_SMOKE: '1'
         run: |
-          export PATH="$HOME/verovio-bin:$PATH"
           verovio --version
           go test -count=1 -timeout=10m -run '^TestSmoke$' -v ./internal/api
 
