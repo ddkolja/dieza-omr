@@ -111,9 +111,9 @@ func TestResumeRunChecksOwnerAndPicksLatestInterrupted(t *testing.T) {
 		t.Fatalf("older run must stay untouched, got %q", s)
 	}
 	type state struct {
-		Error    *string `db:"error"`
-		Progress int16   `db:"progress"`
-		LockedBy *string `db:"locked_by"`
+		Error    *string `column:"error"`
+		Progress int16   `column:"progress"`
+		LockedBy *string `column:"locked_by"`
 	}
 	rows, _ := db.Query[state](ctx, d, `SELECT error, progress, locked_by FROM run WHERE id = #{id}`, db.P("id", newer.ID))
 	if rows[0].Error != nil || rows[0].Progress != 0 || rows[0].LockedBy != nil {

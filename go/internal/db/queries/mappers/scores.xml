@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Модуль scores: партитуры, их паспорт, источники и экспорты MusicXML.
+  В файле только SQL и теги разметки; бизнес-логика — в Go.
+  Сравнения с «&lt;» в XML экранируются.
+-->
+<mapper namespace="scores">
+
+  <select id="find_id_by_hash">
+    SELECT id AS v
+    FROM score
+    WHERE source_sha256 = decode(#{sha}, 'hex') AND account_id = #{account} AND deleted_at IS NULL
+  </select>
+
+  <select id="passport_state">
+    SELECT composer IS NULL AND lyricist IS NULL AND tempo IS NULL AS passport_empty, source_path
+    FROM score
+    WHERE id = #{id}
+  </select>
+
+  <insert id="create">
+    INSERT INTO score (account_id, title, source_path, source_sha256, page_count, train_consent)
+    VALUES (#{account}, #{title}, #{path}, decode(#{sha}, 'hex'), #{pages}, #{consent})
+    RETURNING id, account_id, title, source_path, source_sha256, page_count, train_consent, created_at, deleted_at
+  </insert>
+
+  <update id="set_header">
+    UPDATE score
+    SET composer = NULLIF(#{composer},''), lyricist = NULLIF(#{lyricist},''), tempo = NULLIF(#{tempo},'')
+    WHERE id = #{id}
+  </update>
+
+  <update id="patch">
+    UPDATE score
+    SET title    = CASE WHEN #{has_title}    THEN #{title}                ELSE title    END,
+        composer = CASE WHEN #{has_composer} THEN NULLIF(#{composer}, '') ELSE composer END,
+        lyricist = CASE WHEN #{has_lyricist} THEN NULLIF(#{lyricist}, '') ELSE lyricist END,
+        tempo    = CASE WHEN #{has_tempo}    THEN NULLIF(#{tempo}, '')    ELSE tempo    END
+    WHERE id = #{id} AND account_id = #{account} AND deleted_at IS NULL
+  </update>
+
+  <select id="export_path">
+    SELECT e.path AS v
+    FROM export e
+    JOIN run r ON r.id = e.run_id
+    JOIN score s ON s.id = r.score_id
+    WHERE r.id = #{run} AND e.id = #{export} AND s.account_id = #{account} AND s.deleted_at IS NULL
+  </select>
+
+  <select id="export_path_by_index">
+    SELECT e.path AS v
+    FROM export e
+    JOIN run r ON r.id = e.run_id
+    JOIN score s ON s.id = r.score_id
+    WHERE s.id = #{score} AND s.account_id = #{account} AND s.deleted_at IS NULL
+    ORDER BY e.id
+    LIMIT 1 OFFSET #{index}
+  </select>
+
+  <select id="latest_musicxml">
+    SELECT e.path AS v
+    FROM export e
+    JOIN run r ON r.id = e.run_id
+    JOIN score s ON s.id = r.score_id
+    WHERE s.id = #{score} AND s.account_id = #{account} AND s.deleted_at IS NULL
+      AND r.status = 'done' AND e.kind = 'musicxml'
+    ORDER BY r.queued_at DESC, r.id DESC, e.id DESC
+    LIMIT 1
+  </select>
+
+  <select id="list">
+    SELECT id, account_id, title, source_path, source_sha256, page_count, train_consent, created_at, deleted_at
+    FROM score
+    WHERE account_id = #{account} AND deleted_at IS NULL
+    ORDER BY created_at DESC
+    LIMIT #{limit} OFFSET #{offset}
+  </select>
+
+  <select id="get_source">
+    SELECT source_path, title
+    FROM score
+    WHERE id = #{id}
+  </select>
+
+  <select id="get_authors">
+    SELECT composer, lyricist
+    FROM score
+    WHERE id = #{id}
+  </select>
+
+  <update id="fill_passport">
+    UPDATE score
+    SET composer = COALESCE(NULLIF(composer, ''), NULLIF(#{composer}, '')),
+        lyricist = COALESCE(NULLIF(lyricist, ''), NULLIF(#{lyricist}, '')),
+        tempo    = COALESCE(NULLIF(tempo, ''),    NULLIF(#{tempo}, ''))
+    WHERE id = #{id}
+  </update>
+
+  <update id="repoint_source">
+    UPDATE score
+    SET source_path = #{new}
+    WHERE source_path = #{old}
+  </update>
+
+</mapper>

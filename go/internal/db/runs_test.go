@@ -124,8 +124,8 @@ func TestCancelActiveRuns(t *testing.T) {
 	}
 	status := func(runID int64) (string, *string) {
 		type st struct {
-			Status string  `db:"status"`
-			Error  *string `db:"error"`
+			Status string  `column:"status"`
+			Error  *string `column:"error"`
 		}
 		rows, err := db.Query[st](ctx, d, `SELECT status, error FROM run WHERE id = #{id}`, db.P("id", runID))
 		if err != nil || len(rows) != 1 {

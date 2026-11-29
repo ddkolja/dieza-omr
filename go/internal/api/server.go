@@ -11,6 +11,7 @@ import (
 
 	"dieza-omr/internal/config"
 	"dieza-omr/internal/db"
+	"dieza-omr/internal/service"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
@@ -18,7 +19,7 @@ import (
 
 type Server struct {
 	cfg    *config.Config
-	db     *db.DB
+	svc    *service.Service
 	router *chi.Mux
 
 	// Apple JWKS cache
@@ -30,7 +31,7 @@ type Server struct {
 func New(cfg *config.Config, database *db.DB) *Server {
 	s := &Server{
 		cfg:    cfg,
-		db:     database,
+		svc:    service.New(database),
 		router: chi.NewRouter(),
 	}
 	s.setupRoutes()
@@ -132,7 +133,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	if err := s.db.Ping(ctx); err != nil {
+	if err := s.svc.Ping(ctx); err != nil {
 		http.Error(w, "database unhealthy", http.StatusServiceUnavailable)
 		return
 	}
@@ -191,7 +192,7 @@ func (s *Server) handleListScores(w http.ResponseWriter, r *http.Request) {
 	account := r.Context().Value(ctxKeyAccount).(*db.Account)
 	ctx := r.Context()
 
-	scores, err := s.db.ListScores(ctx, account.ID, 100, 0)
+	scores, err := s.svc.ListScores(ctx, account.ID, 100, 0)
 	if err != nil {
 		log.Printf("list scores: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)

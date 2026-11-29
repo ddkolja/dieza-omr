@@ -23,6 +23,7 @@ go/api
 .local-data/
 .hermes/
 .zcode/
+.codegraph 
 /tmp-probe/
 /go/bin/
 /go/dieza-page

@@ -20,6 +20,7 @@ import (
 
 	"dieza-omr/internal/db"
 	"dieza-omr/internal/knowledge"
+	"dieza-omr/internal/service"
 )
 
 // tempoWords — формы терминов категории "tempo" из базы знаний (dieza_ml/knowledge.py:
@@ -126,7 +127,7 @@ func (s *Server) ocrScoreHeader(ctx context.Context, scoreID, sourcePath string,
 	if composer == "" && lyricist == "" && tempo == "" {
 		return
 	}
-	if err := s.db.SetScoreHeader(ctx, scoreID, composer, lyricist, tempo); err != nil {
+	if err := s.svc.SetScoreHeader(ctx, scoreID, composer, lyricist, tempo); err != nil {
 		log.Printf("passport %s: save header: %v", scoreID, err)
 	}
 }
@@ -207,10 +208,10 @@ func (s *Server) handlePassportSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := s.db.PatchScore(r.Context(), account.ID, scoreID, db.ScorePatch{
+	err := s.svc.PatchScore(r.Context(), account.ID, scoreID, db.ScorePatch{
 		Title: body.Title, Composer: body.Composer, Lyricist: body.Lyricist, Tempo: body.Tempo,
 	})
-	if errors.Is(err, db.ErrNotFound) {
+	if errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "score not found", http.StatusNotFound)
 		return
 	}

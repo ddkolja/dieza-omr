@@ -211,10 +211,10 @@ func TestDequeueAndCompleteRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	type state struct {
-		Status     string     `db:"status"`
-		Error      *string    `db:"error"`
-		LockedBy   *string    `db:"locked_by"`
-		FinishedAt *time.Time `db:"finished_at"`
+		Status     string     `column:"status"`
+		Error      *string    `column:"error"`
+		LockedBy   *string    `column:"locked_by"`
+		FinishedAt *time.Time `column:"finished_at"`
 	}
 	rows, err := db.Query[state](ctx, d, `SELECT status, error, locked_by, finished_at FROM run WHERE id = #{id}`, db.P("id", got.ID))
 	if err != nil || len(rows) != 1 {
@@ -491,8 +491,8 @@ func TestAddSupportMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	type msg struct {
-		Contact string `db:"contact"`
-		Message string `db:"message"`
+		Contact string `column:"contact"`
+		Message string `column:"message"`
 	}
 	rows, err := db.Query[msg](ctx, d, `SELECT contact, message FROM support_message`)
 	if err != nil || len(rows) != 1 || rows[0].Contact != "a@example.com" || rows[0].Message != "it's broken; #{x} ${y} 'quote'" {

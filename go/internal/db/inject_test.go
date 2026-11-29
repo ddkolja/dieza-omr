@@ -9,8 +9,8 @@ import (
 	"dieza-omr/internal/dbtest"
 )
 
-// Регрессия на уязвимость gobatis «значения подставляются в текст SQL с неверным экранированием»
-// (go/third_party/gobatis/PATCHES.md): параметры обязаны связываться, а не интерполироваться.
+// Регрессия на инъекцию: параметры обязаны связываться (#{} -> $n), а не подставляться в текст SQL.
+// Покрывает bind-параметры juice на всех уровнях: прямой SQL, транзакции и доменные методы.
 var hostileValues = []string{
 	`x\', chr(77)); INSERT INTO victim (v) VALUES (chr(80)); --`, // исходная эксплуатация
 	`'); INSERT INTO victim (v) VALUES (chr(80)); --`,
@@ -58,7 +58,7 @@ func TestStringParamsAreBoundNotInterpolated(t *testing.T) {
 	d := injectionDB(t)
 	ctx := context.Background()
 	type row struct {
-		V string `db:"v"`
+		V string `column:"v"`
 	}
 	for _, payload := range hostileValues {
 		if _, err := d.Exec(ctx, `INSERT INTO support_message (contact, message) VALUES (#{c}, #{m})`, db.P("c", payload), db.P("m", payload)); err != nil {

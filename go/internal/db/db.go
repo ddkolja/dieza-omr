@@ -8,13 +8,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	batis "github.com/gobatis/gobatis"
-	"github.com/gobatis/gobatis/driver/postgres"
+	"github.com/go-juicedev/juice"
 )
 
-// DB — доступ к данным: единственный слой, который знает о SQL и движке запросов (gobatis поверх pgx/stdlib).
+// DB — доступ к данным: единственный слой, который знает о SQL и движке запросов (juice поверх pgx/stdlib).
 type DB struct {
-	b          *batis.DB
+	j          *Juice
 	openAccess atomic.Bool // временный режим «распознавание открыто всем» (OMR_OPEN_ACCESS=1)
 }
 
@@ -24,147 +23,146 @@ func (d *DB) SetOpenAccess(on bool) { d.openAccess.Store(on) }
 
 // Connect открывает пул соединений и проверяет, что база отвечает.
 func Connect(databaseURL string) (*DB, error) {
-	b, err := batis.Open(postgres.Open(databaseURL))
+	j, err := openJuice(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
-	b.Logger = newQuietLogger()
-	// MinConns в database/sql нет — держим 2 простаивающих соединения.
-	sqlDB := b.DB()
-	sqlDB.SetMaxOpenConns(20)
-	sqlDB.SetMaxIdleConns(2)
-	sqlDB.SetConnMaxLifetime(30 * time.Minute)
-	sqlDB.SetConnMaxIdleTime(5 * time.Minute)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := sqlDB.PingContext(ctx); err != nil {
-		_ = b.Close()
+	if err := j.Ping(ctx); err != nil {
+		_ = j.Close()
 		return nil, fmt.Errorf("connect to database: %w", err)
 	}
-	return &DB{b: b}, nil
+	return &DB{j: j}, nil
 }
 
 // Ping проверяет, что база отвечает.
 func (d *DB) Ping(ctx context.Context) error {
-	if err := d.b.DB().PingContext(ctx); err != nil {
-		return fmt.Errorf("ping database: %w", err)
-	}
-	return nil
+	return d.j.Ping(ctx)
 }
 
 func (d *DB) Close() {
-	if err := d.b.Close(); err != nil {
+	if err := d.j.Close(); err != nil {
 		slog.Error("close database", "err", err)
 	}
 }
 
+// Engine отдаёт движок juice (тесты мапперов).
+func (d *DB) Engine() *juice.Engine { return d.j.Engine() }
+
 // Account представляет пользователя.
 type Account struct {
-	ID          int64      `db:"id"`
-	DiezaUID    int64      `db:"dieza_uid"`
-	DisplayName *string    `db:"display_name"`
-	IsAdmin     bool       `db:"is_admin"`
-	CreatedAt   time.Time  `db:"created_at"`
-	DeletedAt   *time.Time `db:"deleted_at"`
+	ID          int64      `column:"id"`
+	DiezaUID    int64      `column:"dieza_uid"`
+	DisplayName *string    `column:"display_name"`
+	IsAdmin     bool       `column:"is_admin"`
+	CreatedAt   time.Time  `column:"created_at"`
+	DeletedAt   *time.Time `column:"deleted_at"`
 }
 
 const accountColumns = `id, dieza_uid, display_name, is_admin, created_at, deleted_at`
 
 // GetAccountByDiezaUID находит пользователя по ID единого входа; ErrNotFound, если его нет.
 func (d *DB) GetAccountByDiezaUID(ctx context.Context, diezaUID int64) (*Account, error) {
-	return queryOne[Account](ctx, d,
-		`SELECT `+accountColumns+` FROM account WHERE dieza_uid = #{uid} AND deleted_at IS NULL`,
-		P("uid", diezaUID))
+	account, err := juice.QueryContext[Account](ctx, d.j.Engine(), "account.find", juice.H{"id": nil, "uid": diezaUID})
+	if err != nil {
+		return nil, err
+	}
+	return &account, nil
 }
 
 // GetAccountByID находит пользователя по ID аккаунта; ErrNotFound, если его нет.
 func (d *DB) GetAccountByID(ctx context.Context, accountID int64) (*Account, error) {
-	return queryOne[Account](ctx, d,
-		`SELECT `+accountColumns+` FROM account WHERE id = #{id} AND deleted_at IS NULL`,
-		P("id", accountID))
+	account, err := juice.QueryContext[Account](ctx, d.j.Engine(), "account.find", juice.H{"id": accountID, "uid": nil})
+	if err != nil {
+		return nil, err
+	}
+	return &account, nil
 }
 
 // CreateAccount создаёт нового пользователя.
 func (d *DB) CreateAccount(ctx context.Context, diezaUID int64, displayName string) (*Account, error) {
-	return queryOne[Account](ctx, d,
-		`INSERT INTO account (dieza_uid, display_name) VALUES (#{uid}, #{name}) RETURNING `+accountColumns,
-		P("uid", diezaUID), P("name", displayName))
+	account, err := juice.QueryContext[Account](ctx, d.j.Engine(), "account.create", juice.H{"uid": diezaUID, "name": displayName})
+	if err != nil {
+		return nil, err
+	}
+	return &account, nil
 }
 
 // GetAccountByAPIToken находит аккаунт по sha256 токена приложения (hex); ErrNotFound, если токена нет.
 func (d *DB) GetAccountByAPIToken(ctx context.Context, tokenHashHex string) (*Account, error) {
-	return queryOne[Account](ctx, d,
-		`SELECT a.id, a.dieza_uid, a.display_name, a.is_admin, a.created_at, a.deleted_at
-		 FROM api_token t
-		 JOIN account a ON a.id = t.account_id
-		 WHERE t.token_hash = decode(#{hash}, 'hex') AND a.deleted_at IS NULL`,
-		P("hash", tokenHashHex))
+	account, err := juice.QueryContext[Account](ctx, d.j.Engine(), "account.by_api_token", juice.H{"hash": tokenHashHex})
+	if isMalformedKey(err) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &account, nil
 }
 
 // TouchAPIToken отмечает время последнего использования токена.
 func (d *DB) TouchAPIToken(ctx context.Context, tokenHashHex string) error {
-	_, err := d.Exec(ctx, `UPDATE api_token SET last_used = now() WHERE token_hash = decode(#{hash}, 'hex')`, P("hash", tokenHashHex))
+	_, err := juice.ExecContext(ctx, d.j.Engine(), "account.touch_api_token", juice.H{"hash": tokenHashHex})
 	return err
 }
 
 // SetAccountDiezaUID записывает внешний идентификатор аккаунта (вход через Apple).
 func (d *DB) SetAccountDiezaUID(ctx context.Context, accountID, diezaUID int64) error {
-	_, err := d.Exec(ctx, `UPDATE account SET dieza_uid = #{uid} WHERE id = #{id}`, P("id", accountID), P("uid", diezaUID))
+	_, err := juice.ExecContext(ctx, d.j.Engine(), "account.set_dieza_uid", juice.H{"id": accountID, "uid": diezaUID})
 	return err
 }
 
 // Score представляет загруженную партитуру.
 type Score struct {
-	ID           string     `db:"id"`
-	AccountID    int64      `db:"account_id"`
-	Title        string     `db:"title"`
-	SourcePath   string     `db:"source_path"`
-	SourceSHA256 Bytea      `db:"source_sha256"`
-	PageCount    int        `db:"page_count"`
-	TrainConsent bool       `db:"train_consent"`
-	CreatedAt    time.Time  `db:"created_at"`
-	DeletedAt    *time.Time `db:"deleted_at"`
+	ID           string     `column:"id"`
+	AccountID    int64      `column:"account_id"`
+	Title        string     `column:"title"`
+	SourcePath   string     `column:"source_path"`
+	SourceSHA256 Bytea      `column:"source_sha256"`
+	PageCount    int        `column:"page_count"`
+	TrainConsent bool       `column:"train_consent"`
+	CreatedAt    time.Time  `column:"created_at"`
+	DeletedAt    *time.Time `column:"deleted_at"`
 }
 
 // ListScores возвращает партитуры пользователя (nil, если их нет).
 func (d *DB) ListScores(ctx context.Context, accountID int64, limit, offset int) ([]*Score, error) {
-	rows, err := queryAll[Score](ctx, d,
-		`SELECT id, account_id, title, source_path, source_sha256, page_count, train_consent, created_at, deleted_at
-		 FROM score
-		 WHERE account_id = #{account} AND deleted_at IS NULL
-		 ORDER BY created_at DESC
-		 LIMIT #{limit} OFFSET #{offset}`,
-		P("account", accountID), P("limit", limit), P("offset", offset))
+	rows, err := juice.QueryListContext[Score](ctx, d.j.Engine(), "scores.list", juice.H{
+		"account": accountID,
+		"limit":   limit,
+		"offset":  offset,
+	})
 	if err != nil {
 		return nil, err
 	}
-	var scores []*Score
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	scores := make([]*Score, len(rows))
 	for i := range rows {
-		scores = append(scores, &rows[i])
+		scores[i] = &rows[i]
 	}
 	return scores, nil
 }
 
 // Run представляет запуск распознавания.
 type Run struct {
-	ID            int64      `db:"id"`
-	ScoreID       string     `db:"score_id"`
-	Status        string     `db:"status"`
-	Pages         IntArray   `db:"pages"`
-	EngineVersion string     `db:"engine_version"`
-	Engine        string     `db:"engine"`
-	ModelSetID    *int64     `db:"model_set_id"`
-	Progress      int16      `db:"progress"`
-	Error         *string    `db:"error"`
-	LockedBy      *string    `db:"locked_by"`
-	LockedAt      *time.Time `db:"locked_at"`
-	QueuedAt      time.Time  `db:"queued_at"`
-	StartedAt     *time.Time `db:"started_at"`
-	FinishedAt    *time.Time `db:"finished_at"`
+	ID            int64      `column:"id"`
+	ScoreID       string     `column:"score_id"`
+	Status        string     `column:"status"`
+	Pages         IntArray   `column:"pages"`
+	EngineVersion string     `column:"engine_version"`
+	Engine        string     `column:"engine"`
+	ModelSetID    *int64     `column:"model_set_id"`
+	Progress      int16      `column:"progress"`
+	Error         *string    `column:"error"`
+	LockedBy      *string    `column:"locked_by"`
+	LockedAt      *time.Time `column:"locked_at"`
+	QueuedAt      time.Time  `column:"queued_at"`
+	StartedAt     *time.Time `column:"started_at"`
+	FinishedAt    *time.Time `column:"finished_at"`
 }
-
-const runColumns = `id, score_id, status, pages, engine_version, engine, model_set_id, progress, error, locked_by, locked_at, queued_at, started_at, finished_at`
 
 // Overrides — ручные переопределения паспорта партитуры (nil поле = как распозналось).
 type Overrides struct {
@@ -183,19 +181,25 @@ func (d *DB) EnqueueRun(ctx context.Context, scoreID string, pages []int, engine
 		}
 		passport = &raw
 	}
-	return queryOne[Run](ctx, d,
-		`INSERT INTO run (score_id, status, pages, engine_version, engine, passport_confirmed)
-		 VALUES (#{score}, 'queued', #{pages}::int4[], #{version}, #{engine}, #{passport}::jsonb)
-		 RETURNING `+runColumns,
-		P("score", scoreID), P("pages", IntArray(pages).Literal()), P("version", engineVersion), P("engine", engine), P("passport", passport))
+	run, err := juice.QueryContext[Run](ctx, d.j.Engine(), "runs.enqueue", juice.H{
+		"score":    scoreID,
+		"pages":    IntArray(pages).Literal(),
+		"version":  engineVersion,
+		"engine":   engine,
+		"passport": passport,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &run, nil
 }
 
 // GetRunOverrides возвращает ручные переопределения запуска (nil, если не заданы); ErrNotFound, если запуска нет.
 func (d *DB) GetRunOverrides(ctx context.Context, runID int64) (*Overrides, error) {
 	type row struct {
-		Passport JSONText `db:"passport_confirmed"`
+		Passport JSONText `column:"passport_confirmed"`
 	}
-	r, err := queryOne[row](ctx, d, `SELECT passport_confirmed FROM run WHERE id = #{id}`, P("id", runID))
+	r, err := juice.QueryContext[row](ctx, d.j.Engine(), "runs.overrides", juice.H{"id": runID})
 	if err != nil {
 		return nil, err
 	}
@@ -211,20 +215,15 @@ func (d *DB) GetRunOverrides(ctx context.Context, runID int64) (*Overrides, erro
 
 // DequeueRun берёт задачу из очереди (для worker); ErrNotFound, если очередь пуста.
 func (d *DB) DequeueRun(ctx context.Context, workerID string) (*Run, error) {
-	return queryOne[Run](ctx, d,
-		`UPDATE run
-		 SET status = 'running', locked_by = #{worker}, locked_at = now(), started_at = now()
-		 WHERE id = (
-		   SELECT id FROM run WHERE status = 'queued' ORDER BY queued_at LIMIT 1 FOR UPDATE SKIP LOCKED
-		 )
-		 RETURNING `+runColumns,
-		P("worker", workerID))
+	run, err := juice.QueryContext[Run](ctx, d.j.Engine(), "runs.dequeue", juice.H{"worker": workerID})
+	if err != nil {
+		return nil, err
+	}
+	return &run, nil
 }
 
 // CompleteRun отмечает задачу как выполненную.
 func (d *DB) CompleteRun(ctx context.Context, runID int64, status string, errMsg *string) error {
-	_, err := d.Exec(ctx,
-		`UPDATE run SET status = #{status}, error = #{err}, finished_at = now(), locked_by = NULL WHERE id = #{id}`,
-		P("id", runID), P("status", status), P("err", errMsg))
+	_, err := juice.ExecContext(ctx, d.j.Engine(), "runs.complete", juice.H{"id": runID, "status": status, "err": errMsg})
 	return err
 }

@@ -23,13 +23,13 @@ func (s *Server) handleAdminAccess(w http.ResponseWriter, r *http.Request) {
 	msg := r.URL.Query().Get("msg")
 
 	ctx := r.Context()
-	grants, err := s.db.ListActiveGrants(ctx)
+	grants, err := s.svc.ActiveGrants(ctx)
 	if err != nil {
 		log.Printf("admin access: grants: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	promos, err := s.db.ListPromoCodes(ctx)
+	promos, err := s.svc.PromoCodes(ctx)
 	if err != nil {
 		log.Printf("admin access: promos: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -37,7 +37,7 @@ func (s *Server) handleAdminAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	var found []db.AccountMatch
 	if q != "" {
-		found, err = s.db.SearchAccounts(ctx, q, 20)
+		found, err = s.svc.SearchAccounts(ctx, q, 20)
 		if err != nil {
 			log.Printf("admin access: search: %v", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
@@ -151,9 +151,9 @@ func (s *Server) handleAdminGrant(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if days == 0 {
 		// Снять доступ
-		err = s.db.RevokeGrants(ctx, uid)
+		err = s.svc.RevokeGrants(ctx, uid)
 	} else {
-		err = s.db.GrantAccess(ctx, uid, days, note)
+		err = s.svc.GrantAccess(ctx, uid, days, note)
 	}
 	var msg string
 	switch {
@@ -186,7 +186,7 @@ func (s *Server) handleAdminPromo(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	msg := "Код создан"
-	if err := s.db.CreatePromoCode(ctx, code, days, maxUses, note); err != nil {
+	if err := s.svc.CreatePromoCode(ctx, code, days, maxUses, note); err != nil {
 		log.Printf("admin promo: %v", err)
 		msg = "Ошибка: не удалось создать код (возможно, такой уже есть)"
 	}
@@ -209,7 +209,7 @@ func (s *Server) handleAdminPromoToggle(w http.ResponseWriter, r *http.Request) 
 	active := v == "true" || v == "1" // форма шлёт %v от bool
 
 	ctx := r.Context()
-	if err := s.db.SetPromoActive(ctx, code, active); err != nil {
+	if err := s.svc.SetPromoActive(ctx, code, active); err != nil {
 		log.Printf("admin promo toggle: %v", err)
 	}
 	http.Redirect(w, r, "/admin/access", http.StatusSeeOther)

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Модуль dataset: синтетические произведения, обучающие сэмплы, журнал аудита и пути источников.
+  (Объединено с audit по решению владельца: оба — служебные данные вне пользовательских сценариев.)
+  В файле только SQL и теги разметки; бизнес-логика — в Go.
+-->
+<mapper namespace="dataset">
+
+  <insert id="upsert_piece">
+    INSERT INTO piece (title, doc_type, origin, license, truth_path, truth_level, split)
+    VALUES (#{title}, #{doc_type}, 'synthetic', 'owns', #{truth}, 'pseudo', #{split})
+    ON CONFLICT (title, origin) DO UPDATE
+    SET truth_path = EXCLUDED.truth_path
+    RETURNING id AS v
+  </insert>
+
+  <insert id="add_sample">
+    INSERT INTO sample (piece_id, kind, image_path, render, sha256)
+    VALUES (#{piece}, 'page_seg', #{path}, #{render}::jsonb, decode(#{sha}, 'hex'))
+    ON CONFLICT (sha256) DO NOTHING
+  </insert>
+
+  <select id="list_source_paths">
+    SELECT DISTINCT source_path
+    FROM score
+    ORDER BY source_path
+  </select>
+
+  <insert id="audit">
+    INSERT INTO audit_log (account_id, action, target_type, target_id, details)
+    VALUES (#{account}, #{action}, #{ttype}, #{tid}, #{details}::jsonb)
+  </insert>
+
+</mapper>

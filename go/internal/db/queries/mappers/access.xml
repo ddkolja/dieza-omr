@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Модуль access: права доступа, промокоды, выдачи администратора.
+  В файле только SQL и теги разметки; бизнес-логика — в Go.
+  Списки колонок пишутся в каждом запросе явно (без <sql>/<include>).
+  Последовательность шагов RedeemPromo остаётся в Go: здесь четыре отдельных statement.
+
+  Порядок блокировок в redeem: promo_code FOR UPDATE → promo_redemption → promo_code.used → entitlement.
+-->
+<mapper namespace="access">
+
+  <select id="entitled">
+    SELECT COALESCE((SELECT is_admin FROM account WHERE id = #{id}), false)
+        OR EXISTS (SELECT 1 FROM entitlement WHERE account_id = #{id} AND valid_from &lt;= now() AND valid_until > now()) AS v
+  </select>
+
+  <update id="set_admin">
+    UPDATE account
+    SET is_admin = #{admin}
+    WHERE id = #{id}
+  </update>
+
+  <select id="lock_promo">
+    SELECT days, max_uses, used, active
+    FROM promo_code
+    WHERE code = #{code}
+    FOR UPDATE
+  </select>
+
+  <insert id="insert_redemption">
+    INSERT INTO promo_redemption (code, account_id)
+    VALUES (#{code}, #{account})
+    ON CONFLICT DO NOTHING
+    RETURNING code
+  </insert>
+
+  <update id="bump_used">
+    UPDATE promo_code
+    SET used = used + 1
+    WHERE code = #{code}
+    RETURNING code
+  </update>
+
+  <insert id="grant_promo">
+    INSERT INTO entitlement (account_id, source, external_id, valid_from, valid_until, note)
+    VALUES (#{account}, 'promo', #{code}, now(),
+            GREATEST(now(), COALESCE((SELECT max(valid_until) FROM entitlement WHERE account_id = #{account}), now())) + make_interval(days => #{days}),
+            #{note})
+    RETURNING valid_until AS v
+  </insert>
+
+  <select id="list_active_grants">
+    SELECT e.account_id, a.dieza_uid, a.display_name, e.valid_until, e.note
+    FROM entitlement e
+    JOIN account a ON a.id = e.account_id
+    WHERE e.source IN ('grant', 'admin') AND e.valid_until > now()
+    ORDER BY e.valid_until DESC
+  </select>
+
+  <insert id="grant_access">
+    INSERT INTO entitlement (account_id, source, external_id, valid_from, valid_until, note)
+    VALUES (#{account}, 'grant', 'admin_grant', now(), now() + make_interval(days => #{days}), #{note})
+    ON CONFLICT (account_id, source, external_id) DO UPDATE
+    SET valid_until = EXCLUDED.valid_until, note = EXCLUDED.note
+  </insert>
+
+  <delete id="revoke_grants">
+    DELETE FROM entitlement
+    WHERE account_id = #{account} AND source IN ('grant', 'admin')
+  </delete>
+
+  <select id="list_promo_codes">
+    SELECT code, days, used, max_uses, active, note
+    FROM promo_code
+    ORDER BY created_at DESC
+  </select>
+
+  <insert id="create_promo_code">
+    INSERT INTO promo_code (code, days, max_uses, used, active, note, created_at)
+    VALUES (#{code}, #{days}, #{max}, 0, true, #{note}, now())
+  </insert>
+
+  <update id="set_promo_active">
+    UPDATE promo_code
+    SET active = #{active}
+    WHERE code = #{code}
+  </update>
+
+</mapper>

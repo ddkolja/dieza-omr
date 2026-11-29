@@ -22,12 +22,13 @@
 - Файлы (исходники, результаты, правки, модели) в базе **не хранятся** —
   только пути в `OMR_STORAGE_PATH`. Content-addressing: одинаковые исходники не
   дублируются (`score.source_sha256`).
-- Соединения: пул `database/sql` (gobatis поверх pgx/stdlib), `MaxOpenConns=20`, `MaxIdleConns=2` (`go/internal/db/db.go`, `Connect`).
+- Соединения: пул `database/sql` (juice поверх pgx/stdlib), `MaxOpenConns=20`, `MaxIdleConns=2`
+  (`go/internal/db/engine_juice.go`, `openJuice`).
 
 ## 2. Механика миграций (Atlas)
 
-> **Решение от 28.11.2026, исполнено:** схема ведётся через Atlas CLI
-> ([MIGRATIONS-PLAN.md](MIGRATIONS-PLAN.md)). Самописный `deploy/migrate.sh` и
+> **Решение от 28.11.2026, исполнено:** схема ведётся через Atlas CLI.
+> Самописный `deploy/migrate.sh` и
 > ledger `omr_schema_migrations` — исторические; в репозитории скрипта больше нет
 > (см. git-историю).
 
@@ -249,8 +250,8 @@ queued ──DequeueRun──► running ──worker──► done
 
 ### 9.2. Подключение Go-приложения
 
-- Драйвер уже есть — gobatis поверх `jackc/pgx/v5/stdlib`
-  (`go/internal/db/db.go`, `Connect`), менять код не требуется: достаточно
+- Драйвер уже есть — juice поверх `jackc/pgx/v5/stdlib`
+  (`go/internal/db/engine_juice.go`, `openJuice`), менять код не требуется: достаточно
   `OMR_DATABASE_URL`.
 - Строка подключения должна содержать `sslmode=require` (Neon без TLS не
   принимает соединения).
@@ -290,33 +291,40 @@ queued ──DequeueRun──► running ──worker──► done
 - Лимиты и стоимость (compute, storage, branches) определяются тарифом Neon;
   перед созданием ресурсов нужно подтверждение владельца проекта.
 
-## 10. Слой доступа к данным (gobatis)
+## 10. Слой доступа к данным (juice)
 
-Весь SQL живёт в `go/internal/db`; хендлеры, воркер и утилиты вызывают методы репозитория
-(`s.db.GetScoreCard(...)`, `w.db.AddExport(...)` и т. д.). Прямых обращений к `pgx` вне `internal/db` нет.
+Весь SQL живёт в `go/internal/db/queries/mappers/*.xml`; методы репозитория (`go/internal/db/*.go`) только
+вызывают statement'ы по id. Хендлеры и воркер к SQL и к `pgx` не обращаются: HTTP-слой вызывает сервисы
+`go/internal/service`, сервисы — репозиторий.
 
-- **Движок.** `github.com/gobatis/gobatis` с драйвером `gobatis/driver/postgres` (`database/sql` + `pgx/v5/stdlib`).
-  Библиотека без релизов и без поддержки с 2024-12, поэтому она **вендорится патч-форком**
-  `go/third_party/gobatis` (`replace` в `go/go.mod`). Правка закрывает SQL-инъекцию upstream
-  (значения `#{param}` подставлялись в текст SQL с экранированием `\'`); подробности —
-  `go/third_party/gobatis/PATCHES.md`, регрессия — `go/internal/db/inject_test.go`. Не обновлять каталог целиком новой версией
-  без повторного прогона этих тестов.
-- **Параметры.** Только `#{name}` + `db.P("name", value)`; значения связываются драйвером (`$n`). Никогда не использовать `${...}`
-  (сырая подстановка) и не склеивать SQL из пользовательских строк.
-- **Типы PostgreSQL.** Срезы gobatis разворачивает в список `(1,2,3)`, поэтому: `int4[]` передаётся строкой `IntArray.Literal()`
-  с кастом `#{p}::int4[]`; `jsonb` — JSON-строкой с `#{p}::jsonb`; `bytea` — hex-строкой через `decode(#{p}, 'hex')`.
-  Читаются они типами `db.IntArray`, `db.Bytea`, `db.JSONText` (sql.Scanner); в `[]byte` и `map` драйвер их не отдаёт.
-  `uuid` читается в `string`, `timestamptz` — в `time.Time` (только как поле структуры).
-- **Сканирование.** Теги `db:"column"` (не `batis:`). Промах имени колонки gobatis не считает ошибкой — поле остаётся нулевым,
-  поэтому каждый новый запрос покрывается тестом, проверяющим заполнение полей.
-- **Не найдено.** `db.ErrNotFound` (аналог `pgx.ErrNoRows`): методы «одна строка» возвращают его при пустом результате;
-  некорректный UUID в ключе (SQLSTATE 22P02) тоже даёт `ErrNotFound`, а не ошибку сервера. Остальные ошибки — настоящие сбои БД,
-  хендлеры отвечают на них 500, а не 404.
-- **Транзакции.** `db.InTx(ctx, func(tx *db.Tx) error)`: Commit при `nil`, иначе Rollback (в том числе при панике). Внутри
-  `Tx` запись идёт через `Query ... RETURNING` (`tx.Exec` возвращает число строк `RETURNING`): штатный `Exec` gobatis внутри
-  транзакции сам делает Commit.
-- **RowsAffected.** У `db.Exec` — настоящий счётчик (`ON CONFLICT DO NOTHING` → 0); у `Query` — число отсканированных строк.
-- **Миграции.** DDL остаётся за Atlas; `db.Migrate()` gobatis не использовать. Тестовая одноразовая схема
-  (`internal/dbtest`) применяет `migrations/*.sql` напрямую, минуя реестр Atlas, — осознанное исключение для disposable-схемы.
-- **Тесты.** `OMR_TEST_DATABASE_URL` указывает на `dieza_omr_test`; без неё интеграционные тесты честно пропускаются. Хелперы —
-  `internal/dbtest` (`Open`, `OpenDSN`, `Account`, `Score`) и `db.Query`/`db.Scalar`/`db.Exec` для SQL-фикстур.
+- **Движок.** `github.com/go-juicedev/juice` v1.27.2 (XML-мапперы в стиле MyBatis) поверх `database/sql`
+  с драйвером `pgx/v5/stdlib`; транслятор PostgreSQL регистрируется под именем `pgx` в `engine_juice.go`.
+  Конфиг — `queries/config.xml` (embed вместе с мапперами), строка подключения подставляется в память при
+  открытии движка, в файлах репозитория секрета нет. Сторонних зависимостей у juice нет.
+- **Мапперы.** Один файл на смысловой модуль: `account`, `access`, `billing`, `scores`, `runs`, `edits`,
+  `dataset` (включает `audit_log`). В файле — только SQL и теги разметки (`<if>`, `<choose>`, `<foreach>`).
+  Списки колонок пишутся в каждом запросе явно (без `<sql>`/`<include>`); `SELECT`/`FROM`/`WHERE` — с новой
+  строки; символ `<` в сравнениях экранируется как `&lt;`.
+- **Параметры.** Только `#{name}` (bind, превращается в `$n`). `${...}` допустим лишь для значений, которые
+  не приходят извне программы; внешний ввод — только `#{}`.
+- **Типы PostgreSQL.** `int4[]` передаётся строкой `IntArray(p).Literal()` с кастом `#{p}::int4[]`; `jsonb` —
+  JSON-строкой с `#{p}::jsonb`; `bytea` — hex через `decode(#{p}, 'hex')`. Читаются типами `db.IntArray`,
+  `db.Bytea`, `db.JSONText` (sql.Scanner); `uuid` — в `string`, `timestamptz` — в `time.Time`.
+- **Сканирование.** Теги `column:"..."`; промах имени колонки не считается ошибкой (поле остаётся нулевым),
+  поэтому каждый новый запрос покрывается тестом на заполнение полей.
+- **Не найдено.** `db.ErrNotFound` — это `sql.ErrNoRows`: juice возвращает её, когда строк нет. Некорректный
+  UUID в ключе (SQLSTATE 22P02) нормализуется middleware `notFoundNormalizer` (чтение → `sql.ErrNoRows`,
+  запись → 0 строк), а не превращается в 500. Сервисы переводят `db.ErrNotFound` в `service.ErrNotFound`;
+  хендлеры проверяют только доменные ошибки (`service.ErrNotFound`, `ErrForbidden`, `ErrConflict`, `ErrInvalid`).
+- **Транзакции.** `db.InTx(ctx, func(tx *db.Tx) error)` на `juice.TxManager`: Commit при `nil`, иначе Rollback
+  (в том числе при панике). Внутри `Tx` — те же `juice.QueryContext`/`ExecContext`.
+- **RowsAffected.** `juice.ExecContext(...).RowsAffected()`; `ON CONFLICT DO NOTHING` → 0. Методы, где 0 строк
+  означает «нет записи» (`PatchScore`, `DeleteScore`, `ResumeRun`, `SaveLatestResult`), возвращают `ErrNotFound`.
+- **Сервисы.** `go/internal/service` по доменам: `account.go`, `scores.go`, `runs.go`, `edits.go`,
+  `billing.go`, `admin.go`, `dataset.go`. Сценарии («найти или создать», права, оркестрация) — здесь;
+  репозиторий остаётся источником данных.
+- **Миграции.** DDL — только Atlas; в Go DDL нет. Тестовая одноразовая схема (`internal/dbtest`) применяет
+  `migrations/*.sql` напрямую, минуя реестр Atlas, — осознанное исключение для disposable-схемы.
+- **Тесты.** `OMR_TEST_DATABASE_URL` указывает на `dieza_omr_test`; без неё интеграционные тесты честно
+  пропускаются. Хелперы — `internal/dbtest` (`Open`, `OpenDSN`, `Account`, `Score`); для фикстур используется
+  raw-путь `db.Query`/`db.Scalar`/`db.Exec` (он не участвует в продуктовых запросах).

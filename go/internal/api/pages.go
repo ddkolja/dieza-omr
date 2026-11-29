@@ -40,7 +40,7 @@ func (s *Server) handleSupportPost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"detail":"Проверьте адрес и сообщение"}`, http.StatusBadRequest)
 		return
 	}
-	if err := s.db.AddSupportMessage(r.Context(), in.Contact, in.Message); err != nil {
+	if err := s.svc.AddSupportMessage(r.Context(), in.Contact, in.Message); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -51,7 +51,7 @@ func (s *Server) handleSupportPost(w http.ResponseWriter, r *http.Request) {
 // handleAPIMe — ответ для приложения.
 func (s *Server) handleAPIMe(w http.ResponseWriter, r *http.Request) {
 	account := r.Context().Value(ctxKeyAccount).(*db.Account)
-	entitled, err := s.db.Entitled(r.Context(), account.ID)
+	entitled, err := s.svc.Entitled(r.Context(), account.ID)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -81,7 +81,7 @@ func simplePage(w http.ResponseWriter, body string) {
 // handleSubscribe — страница подписки.
 func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 	account := r.Context().Value(ctxKeyAccount).(*db.Account)
-	if ok, _ := s.db.Entitled(r.Context(), account.ID); ok {
+	if ok, _ := s.svc.Entitled(r.Context(), account.ID); ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
@@ -108,7 +108,7 @@ func (s *Server) handlePromoPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msg := ""
-	until, err := s.db.RedeemPromo(r.Context(), account.ID, r.PostFormValue("code"))
+	until, err := s.svc.RedeemPromo(r.Context(), account.ID, r.PostFormValue("code"))
 	switch err {
 	case nil:
 		msg = "Готово: распознавание открыто до " + until.Format("02.01.2006") + "."
@@ -126,7 +126,7 @@ var _ = time.Now
 func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 	account := r.Context().Value(ctxKeyAccount).(*db.Account)
 	ctx := r.Context()
-	scores, err := s.db.ListScores(ctx, account.ID, 100, 0)
+	scores, err := s.svc.ListScores(ctx, account.ID, 100, 0)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return

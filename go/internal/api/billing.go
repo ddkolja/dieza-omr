@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"dieza-omr/internal/db"
+	"dieza-omr/internal/service"
 	"github.com/stripe/stripe-go/v78"
 	"github.com/stripe/stripe-go/v78/checkout/session"
 	"github.com/stripe/stripe-go/v78/webhook"
@@ -23,7 +24,7 @@ func (s *Server) handleBillingCheckout(w http.ResponseWriter, r *http.Request) {
 	account := r.Context().Value(ctxKeyAccount).(*db.Account)
 
 	// Проверяем есть ли уже активная подписка
-	entitled, _ := s.db.Entitled(r.Context(), account.ID)
+	entitled, _ := s.svc.Entitled(r.Context(), account.ID)
 	if entitled {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
@@ -142,15 +143,15 @@ func (s *Server) handleCheckoutCompleted(ctx context.Context, sess *stripe.Check
 
 	// Сохраняем mapping account -> stripe subscription.
 	// Ошибки БД в обработчиках вебхуков логируются, ответ Stripe остаётся 200 (как раньше).
-	if err := s.db.UpsertStripeSubscription(ctx, accountID, subID, time.Unix(sess.Subscription.CurrentPeriodEnd, 0)); err != nil {
+	if err := s.svc.UpsertStripeSubscription(ctx, accountID, subID, time.Unix(sess.Subscription.CurrentPeriodEnd, 0)); err != nil {
 		log.Printf("stripe checkout: account %d: %v", accountID, err)
 	}
 }
 
 func (s *Server) handleSubscriptionChanged(ctx context.Context, sub *stripe.Subscription) {
 	// Находим аккаунт по subscription ID
-	accountID, err := s.db.StripeSubscriptionAccount(ctx, sub.ID)
-	if errors.Is(err, db.ErrNotFound) {
+	accountID, err := s.svc.StripeSubscriptionAccount(ctx, sub.ID)
+	if errors.Is(err, service.ErrNotFound) {
 		return
 	}
 	if err != nil {
@@ -161,18 +162,18 @@ func (s *Server) handleSubscriptionChanged(ctx context.Context, sub *stripe.Subs
 	status := string(sub.Status)
 	currentPeriodEnd := time.Unix(sub.CurrentPeriodEnd, 0)
 
-	if err := s.db.UpdateStripeSubscription(ctx, accountID, status, currentPeriodEnd); err != nil {
+	if err := s.svc.UpdateStripeSubscription(ctx, accountID, status, currentPeriodEnd); err != nil {
 		log.Printf("stripe subscription %s: %v", sub.ID, err)
 	}
 
 	// Если статус active — выдаём право
 	if status == "active" || status == "trialing" {
-		if err := s.db.GrantEntitlement(ctx, accountID, "stripe", sub.ID, currentPeriodEnd, "Stripe subscription"); err != nil {
+		if err := s.svc.GrantEntitlement(ctx, accountID, "stripe", sub.ID, currentPeriodEnd, "Stripe subscription"); err != nil {
 			log.Printf("stripe subscription %s: %v", sub.ID, err)
 		}
 	} else if status == "canceled" || status == "past_due" {
 		// Убираем право
-		if err := s.db.RevokeStripeEntitlement(ctx, accountID, sub.ID); err != nil {
+		if err := s.svc.RevokeStripeEntitlement(ctx, accountID, sub.ID); err != nil {
 			log.Printf("stripe subscription %s: %v", sub.ID, err)
 		}
 	}
@@ -183,8 +184,8 @@ func (s *Server) handlePaymentFailed(ctx context.Context, inv *stripe.Invoice) {
 	if inv.Subscription == nil || inv.Subscription.ID == "" {
 		return
 	}
-	accountID, err := s.db.StripeSubscriptionAccount(ctx, inv.Subscription.ID)
-	if errors.Is(err, db.ErrNotFound) {
+	accountID, err := s.svc.StripeSubscriptionAccount(ctx, inv.Subscription.ID)
+	if errors.Is(err, service.ErrNotFound) {
 		return
 	}
 	if err != nil {
@@ -193,7 +194,7 @@ func (s *Server) handlePaymentFailed(ctx context.Context, inv *stripe.Invoice) {
 	}
 
 	// Ставим past_due
-	if err := s.db.MarkStripePastDue(ctx, accountID); err != nil {
+	if err := s.svc.MarkStripePastDue(ctx, accountID); err != nil {
 		log.Printf("stripe invoice: %v", err)
 	}
 }
@@ -282,13 +283,13 @@ func (s *Server) handleAppStoreNotify(w http.ResponseWriter, r *http.Request) {
 		// Активная подписка
 		if expiresDateMs > 0 {
 			expiresAt := time.UnixMilli(int64(expiresDateMs))
-			if err := s.db.GrantAppStoreEntitlementByReceipt(ctx, originalTransactionID, expiresAt); err != nil {
+			if err := s.svc.GrantAppStoreEntitlementByReceipt(ctx, originalTransactionID, expiresAt); err != nil {
 				log.Printf("appstore notify %s: %v", notifType, err)
 			}
 		}
 	case "DID_CHANGE_RENEWAL_STATUS", "EXPIRED", "CANCEL", "GRACE_PERIOD_EXPIRED":
 		// Подписка отменена/истекла
-		if err := s.db.RevokeAppStoreEntitlement(ctx, originalTransactionID); err != nil {
+		if err := s.svc.RevokeAppStoreEntitlement(ctx, originalTransactionID); err != nil {
 			log.Printf("appstore notify %s: %v", notifType, err)
 		}
 	}
@@ -347,8 +348,8 @@ func (s *Server) verifyAppStoreReceipt(ctx context.Context, receiptData string) 
 		if latestExpires > 0 && originalTxID != "" {
 			expiresAt := time.UnixMilli(latestExpires)
 			// Находим аккаунт по original_transaction_id или создаём связь
-			accountID, err := s.db.AppStoreReceiptAccount(ctx, originalTxID)
-			if errors.Is(err, db.ErrNotFound) {
+			accountID, err := s.svc.AppStoreReceiptAccount(ctx, originalTxID)
+			if errors.Is(err, service.ErrNotFound) {
 				// Не нашли — возможно пользователь входит впервые с этим чеком
 				// Нужно привязать к текущему аккаунту (из контекста)
 				return nil, fmt.Errorf("receipt not linked to account")
@@ -358,11 +359,11 @@ func (s *Server) verifyAppStoreReceipt(ctx context.Context, receiptData string) 
 			}
 
 			// Обновляем право
-			if err := s.db.GrantEntitlement(ctx, accountID, "appstore", originalTxID, expiresAt, "App Store receipt"); err != nil {
+			if err := s.svc.GrantEntitlement(ctx, accountID, "appstore", originalTxID, expiresAt, "App Store receipt"); err != nil {
 				log.Printf("appstore receipt %s: %v", originalTxID, err)
 			}
 
-			return s.db.GetAccountByID(ctx, accountID)
+			return s.svc.AccountByID(ctx, accountID)
 		}
 	}
 

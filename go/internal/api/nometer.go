@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"dieza-omr/internal/db"
+	"dieza-omr/internal/service"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -34,8 +35,8 @@ func (s *Server) handleNoMeterDownload(w http.ResponseWriter, r *http.Request) {
 
 	// The worker records the combined score under kind=musicxml. Select by
 	// run recency first, not by export ID across runs or by file extension.
-	path, err := s.db.LatestMusicXMLExportPath(r.Context(), account.ID, chi.URLParam(r, "id"))
-	if errors.Is(err, db.ErrNotFound) {
+	path, err := s.svc.LatestMusicXMLExport(r.Context(), account.ID, chi.URLParam(r, "id"))
+	if errors.Is(err, service.ErrNotFound) {
 		// Match the job routes' response for an invalid or unknown job ID.
 		http.Error(w, "Нет полного экспорта MusicXML.", http.StatusNotFound)
 		return

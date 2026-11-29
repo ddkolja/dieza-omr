@@ -82,8 +82,8 @@ func TestProcessNextRejectsUnknownSourceFormat(t *testing.T) {
 		t.Fatalf("unknown source must stay untouched: %v", err)
 	}
 	type runState struct {
-		Status string  `db:"status"`
-		Error  *string `db:"error"`
+		Status string  `column:"status"`
+		Error  *string `column:"error"`
 	}
 	states, err := db.Query[runState](ctx, d, `SELECT status, error FROM run WHERE score_id = #{id}`, db.P("id", scoreID))
 	if err != nil || len(states) != 1 {

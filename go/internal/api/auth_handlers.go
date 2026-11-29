@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"dieza-omr/internal/db"
+	"dieza-omr/internal/service"
 )
 
 const (
@@ -201,7 +202,7 @@ func (s *Server) handleAuthApple(w http.ResponseWriter, r *http.Request) {
 	// Обновляем apple_sub если есть
 	if acc.DiezaUID == 0 {
 		// Для Apple используем sub как уникальный ID (храним в dieza_uid или отдельно)
-		if err := s.db.SetAccountDiezaUID(ctx, acc.ID, hashString(sub)); err != nil {
+		if err := s.svc.SetAccountDiezaUID(ctx, acc.ID, hashString(sub)); err != nil {
 			log.Printf("set apple uid: %v", err)
 		}
 	}
@@ -524,16 +525,16 @@ func (s *Server) diezaProfile(sidValue string) map[string]string {
 // getOrCreateAccount находит или создаёт аккаунт
 func (s *Server) getOrCreateAccount(ctx context.Context, uid int64, name, provider string) (*db.Account, error) {
 	// Ищем существующий
-	acc, err := s.db.GetAccountByDiezaUID(ctx, uid)
+	acc, err := s.svc.AccountByDiezaUID(ctx, uid)
 	if err == nil {
 		return acc, nil
 	}
-	if !errors.Is(err, db.ErrNotFound) {
+	if !errors.Is(err, service.ErrNotFound) {
 		return nil, err
 	}
 
 	// Создаём новый
-	return s.db.CreateAccount(ctx, uid, name)
+	return s.svc.AccountCreate(ctx, uid, name)
 }
 
 // cookieValue создаёт подписанное значение cookie

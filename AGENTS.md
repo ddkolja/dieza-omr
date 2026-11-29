@@ -7,8 +7,7 @@
 | Файл | Содержание |
 |---|---|
 | `docs/ARCHITECTURE.md` | Единый источник правды: надо актуализировать |
-| `docs/MIGRATIONS-PLAN.md` | Переход миграций БД на Atlas: параметры, фазы, риски |
-| `docs/GOBATIS-MIGRATION.md` | План миграции слоя БД на gobatis (выполнен 2026-11-29): волны, решения D1–D8, итоги и найденные дефекты |
+| `docs/DATABASE.md` | Слой данных: juice, XML-мапперы по модулям, сервисный слой, правила SQL, миграции Atlas |
 | `docs/quality-log.md` | Журнал качества; раздел «Базовая линия на проде» — что нельзя ломать |
 | `.env.example` / `config.yaml` | Шаблон окружения / несекретные параметры |
 
@@ -74,7 +73,7 @@ go/internal/dbtest  # одноразовая схема в dieza_omr_test для
 
 ## Миграции БД (Atlas)
 
-- Схема PostgreSQL ведётся через Atlas CLI; переход с самописного `deploy/migrate.sh` описан в `docs/MIGRATIONS-PLAN.md`.
+- Схема PostgreSQL ведётся через Atlas CLI; правила — `docs/DATABASE.md`, раздел 2.
 - URL целевой и dev-базы — только в `.env` (`OMR_ATLAS_DATABASE_URL`, `OMR_ATLAS_DEV_URL`); несекретные настройки — в `config.yaml` (`OMR_ATLAS_DIALECT`, `OMR_ATLAS_SCHEMA`, `OMR_ATLAS_MIGRATIONS_DIR`, `OMR_ATLAS_DEV_DATABASE`).
 - Применять схему только через `atlas migrate apply` (обёртка `make migrate`); SQL-файлы вручную не запускать, применённые миграции не править.
 - Новый DDL: `atlas migrate diff <name>` либо новый файл + `atlas migrate hash`, затем `atlas migrate lint`.
@@ -97,7 +96,7 @@ go/internal/dbtest  # одноразовая схема в dieza_omr_test для
 
 - **«Сосна» (движок `go`) на `omr.dieza.net` распознаётся идеально** — подтверждено владельцем 2026-11-29 (повторно; больше не переспрашивать) (`docs/quality-log.md`). Любое изменение движка, просмотрщика (`app/static/score.js`) или слоя БД не должно ухудшить «Сосну». Результаты не на проде не считаются результатами: проверять на проде.
 - Перед правкой просмотрщика: `go test ./test/viewer_check` (Chrome headless; `VIEWER_XML=путь.musicxml go run ./test/viewer_check` — на выводе движка с прода). Не упрощать правила `breakWordsOverRests`, `dashChains`, единый размер шапки (`pageHead`) без замера на фикстурах «Сосна» и «Ныне отпущаеши».
-- **БД:** SQL только в `go/internal/db`, правила — `docs/DATABASE.md`, раздел 10. `go/third_party/gobatis` — патч-форк, не обновлять целиком; после любых правок `go test ./internal/db/`.
+- **БД:** SQL только в `go/internal/db/queries/mappers/*.xml` (juice), HTTP-слой — через `go/internal/service`; правила — `docs/DATABASE.md`, раздел 10. После любых правок слоя данных — `go test ./internal/db/`.
 - **Прод-сервер** (ssh-алиас `sniper`, PostgreSQL 19 на `:5433`, база `dieza_omr`): выкладка ручная, `deploy/deploy.sh` не используется. Бинарники — `/opt/dieza-omr/bin/{api,worker}` (собирать на сервере: `GOTOOLCHAIN=auto CGO_ENABLED=1 go build -trimpath ./cmd/api ./cmd/worker` из `git archive HEAD go`), перед заменой копировать в `*.pre-<метка>`; статика — `/home/ubuntu/dieza-omr/app/static` (при смене `score.js` увеличивать `?v=` в `index.html`). Сервисы `dieza-omr-api`, `dieza-omr-worker` (systemd, пользователь `ubuntu`). Перед записью в боевую БД — `pg_dump` (бинарник `/usr/lib/postgresql/19/bin/pg_dump`, по умолчанию стоит 17) в `/var/backups/dieza-omr/`. Откат: вернуть `api.pre-gobatis`/`worker.pre-gobatis`.
 - **Миграции на проде** (проверено 2026-11-29, схема на версии 006): `OMR_ATLAS_DATABASE_URL` в `/opt/dieza-omr/.env` нет — берётся из `OMR_DATABASE_URL`. Файлы миграций копировать в `/opt/dieza-omr/db/migrations/` (вместе с `atlas.sum`), затем: `sudo sh -c 'set -a; . /opt/dieza-omr/.env; export PATH=/opt/dieza-omr/bin:$PATH; export OMR_ATLAS_DATABASE_URL=$OMR_DATABASE_URL; /opt/dieza-omr/db/atlas-migrate.sh status|apply'`.
 - **Бэкап на проде:** `pg_dump -f` в `/var/backups/dieza-omr/` падает с Permission denied (пишет пользователь postgres). Рабочий вариант: `sudo -u postgres /usr/lib/postgresql/19/bin/pg_dump -p 5433 -Fc dieza_omr | sudo tee /var/backups/dieza-omr/dieza_omr-pre-<метка>.dump >/dev/null`, проверка — `pg_restore -l`.

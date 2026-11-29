@@ -18,9 +18,10 @@
 
 ## Доступ к БД
 
-- SQL пишется только в `internal/db` (gobatis, `#{param}` + `db.P`); хендлеры, воркер и `cmd/*` вызывают методы репозитория. Правила и ловушки движка — [DATABASE.md, раздел 10](../docs/DATABASE.md#10-слой-доступа-к-данным-gobatis).
-- `go/third_party/gobatis` — патч-форк (закрыта SQL-инъекция upstream). Не обновлять его целиком; после любых правок гонять `go test ./internal/db/` (там `inject_test.go`).
-- Новый запрос = новый тест в `internal/db` (позитив, не найдено, чужой аккаунт, враждебная строка в параметре); промах имени колонки gobatis не показывает.
+- SQL пишется только в `internal/db/queries/mappers/*.xml` (juice, `#{param}`), методы репозитория — в `internal/db/*.go`; HTTP-слой вызывает `internal/service`, воркер и `cmd/*` — репозиторий или сервис. Правила — [DATABASE.md, раздел 10](../docs/DATABASE.md#10-слой-доступа-к-данным-juice).
+- Один XML-файл на смысловой модуль (account, access, billing, scores, runs, edits, dataset); без `<sql>`/`<include>`; `<` экранируется как `&lt;`. Мапперы подключаются через pattern в `queries/config.xml`.
+- Новый запрос = новый statement в модуле + тест в `internal/db` (позитив, не найдено, чужой аккаунт, враждебная строка в параметре); промах имени колонки juice не показывает (поле остаётся нулевым).
+- `go test ./internal/db/` после любых правок слоя данных; инъекционная регрессия — `internal/db/inject_test.go`.
 
 ## Проверка изменения
 

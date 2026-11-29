@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"dieza-omr/internal/db"
+	"dieza-omr/internal/service"
 	"dieza-omr/internal/worker"
 	"github.com/go-chi/chi/v5"
 )
@@ -29,8 +30,8 @@ var errScoreNotFound = errors.New("score not found")
 // jobResponse — карточка работы в формате, который ждёт ui.js.
 func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID string) (map[string]any, error) {
 	// Score
-	card, err := s.db.GetScoreCard(ctx, account.ID, scoreID)
-	if errors.Is(err, db.ErrNotFound) {
+	card, err := s.svc.ScoreCard(ctx, account.ID, scoreID)
+	if errors.Is(err, service.ErrNotFound) {
 		return nil, errScoreNotFound
 	}
 	if err != nil {
@@ -47,8 +48,8 @@ func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID s
 	var runError *string
 	var passport, passportConfirmed db.JSONText
 	var finishedAt *time.Time
-	switch run, err := s.db.LatestRun(ctx, scoreID); {
-	case errors.Is(err, db.ErrNotFound):
+	switch run, err := s.svc.LatestRun(ctx, scoreID); {
+	case errors.Is(err, service.ErrNotFound):
 	case err != nil:
 		return nil, fmt.Errorf("load latest run: %w", err)
 	default:
@@ -66,7 +67,7 @@ func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID s
 	var exports []exportOut
 	var unmetered bool
 	if runID > 0 {
-		rows, err := s.db.ListRunExports(ctx, runID)
+		rows, err := s.svc.RunExports(ctx, runID)
 		if err != nil {
 			return nil, fmt.Errorf("load exports: %w", err)
 		}
@@ -95,7 +96,7 @@ func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID s
 	}
 	var edits []editOut
 	if runID > 0 {
-		rows, err := s.db.ListRunEditsBrief(ctx, runID)
+		rows, err := s.svc.RunEditsBrief(ctx, runID)
 		if err != nil {
 			return nil, fmt.Errorf("load edits: %w", err)
 		}
@@ -109,8 +110,8 @@ func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID s
 
 	// Saved
 	var saved any = nil
-	switch sr, err := s.db.GetSavedResult(ctx, account.ID, scoreID); {
-	case errors.Is(err, db.ErrNotFound):
+	switch sr, err := s.svc.SavedResult(ctx, account.ID, scoreID); {
+	case errors.Is(err, service.ErrNotFound):
 	case err != nil:
 		return nil, fmt.Errorf("load saved result: %w", err)
 	default:
@@ -207,7 +208,7 @@ func (s *Server) handleRecognize(w http.ResponseWriter, r *http.Request) {
 	scoreID := chi.URLParam(r, "id")
 
 	// Проверка подписки
-	entitled, err := s.db.Entitled(ctx, account.ID)
+	entitled, err := s.svc.Entitled(ctx, account.ID)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -240,8 +241,8 @@ func (s *Server) handleRecognize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Партитура принадлежит пользователю; заодно берём число страниц
-	pageCount, err := s.db.GetScorePageCount(ctx, account.ID, scoreID)
-	if errors.Is(err, db.ErrNotFound) {
+	pageCount, err := s.svc.ScorePageCount(ctx, account.ID, scoreID)
+	if errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "score not found", http.StatusNotFound)
 		return
 	}
@@ -292,7 +293,7 @@ func (s *Server) handleRecognize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Отменяем предыдущий незавершённый run для этой партитуры
-	if err := s.db.CancelActiveRuns(ctx, account.ID, scoreID, "Заменено новым запуском"); err != nil {
+	if err := s.svc.CancelActiveRuns(ctx, account.ID, scoreID, "Заменено новым запуском"); err != nil {
 		log.Printf("recognize: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -312,7 +313,7 @@ func (s *Server) handleRecognize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Создание задачи
-	_, err = s.db.EnqueueRun(ctx, scoreID, pages, worker.EngineVersion, engine, overrides)
+	_, err = s.svc.EnqueueRun(ctx, scoreID, pages, worker.EngineVersion, engine, overrides)
 	if err != nil {
 		log.Printf("enqueue run: %v", err)
 		http.Error(w, "failed to enqueue", http.StatusInternalServerError)
@@ -376,8 +377,8 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Проверка доступа к score
-	sourcePath, err := s.db.GetScoreSourcePath(ctx, account.ID, idParam)
-	if errors.Is(err, db.ErrNotFound) {
+	sourcePath, err := s.svc.ScoreSourcePath(ctx, account.ID, idParam)
+	if errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "score not found", http.StatusNotFound)
 		return
 	}
@@ -461,7 +462,7 @@ func (s *Server) handleReviewSVG(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Проверяем доступ к score
-	if _, err := s.db.GetScoreSourcePath(ctx, account.ID, idParam); errors.Is(err, db.ErrNotFound) {
+	if _, err := s.svc.ScoreSourcePath(ctx, account.ID, idParam); errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "score not found", http.StatusNotFound)
 		return
 	} else if err != nil {
@@ -472,8 +473,8 @@ func (s *Server) handleReviewSVG(w http.ResponseWriter, r *http.Request) {
 	scoreID := idParam
 
 	// Находим последний run
-	runID, err := s.db.LatestRunID(ctx, scoreID)
-	if errors.Is(err, db.ErrNotFound) {
+	runID, err := s.svc.LatestRunID(ctx, scoreID)
+	if errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "run not found", http.StatusNotFound)
 		return
 	}
@@ -488,16 +489,16 @@ func (s *Server) handleReviewSVG(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasPrefix(key, "export:"):
 		idx, _ := strconv.Atoi(strings.TrimPrefix(key, "export:"))
-		exportPath, err = s.db.RunExportPathByIndex(ctx, runID, idx)
+		exportPath, err = s.svc.RunExportPathByIndex(ctx, runID, idx)
 	case strings.HasPrefix(key, "edit:"):
-		exportPath, err = s.db.RunEditPath(ctx, runID, strings.TrimPrefix(key, "edit:"))
+		exportPath, err = s.svc.RunEditPath(ctx, runID, strings.TrimPrefix(key, "edit:"))
 	case key == "saved":
-		exportPath, err = s.db.SavedExportPath(ctx, account.ID, scoreID)
+		exportPath, err = s.svc.SavedExportPath(ctx, account.ID, scoreID)
 	default:
 		http.Error(w, "bad key", http.StatusBadRequest)
 		return
 	}
-	if errors.Is(err, db.ErrNotFound) {
+	if errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "export not found", http.StatusNotFound)
 		return
 	}
@@ -557,8 +558,8 @@ func (s *Server) handleFileDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	filePath, err := s.db.AccountExportPath(ctx, account.ID, fileID)
-	if errors.Is(err, db.ErrNotFound) {
+	filePath, err := s.svc.AccountExportPath(ctx, account.ID, fileID)
+	if errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "file not found", http.StatusNotFound)
 		return
 	}
@@ -578,8 +579,8 @@ func (s *Server) handleListEdits(w http.ResponseWriter, r *http.Request) {
 	idParam := chi.URLParam(r, "id")
 
 	w.Header().Set("Content-Type", "application/json")
-	runID, err := s.db.LatestRunIDForAccount(ctx, account.ID, idParam)
-	if errors.Is(err, db.ErrNotFound) {
+	runID, err := s.svc.LatestRunIDForAccount(ctx, account.ID, idParam)
+	if errors.Is(err, service.ErrNotFound) {
 		json.NewEncoder(w).Encode([]any{})
 		return
 	}
@@ -588,7 +589,7 @@ func (s *Server) handleListEdits(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	rows, err := s.db.ListRunEdits(ctx, runID)
+	rows, err := s.svc.RunEdits(ctx, runID)
 	if err != nil {
 		log.Printf("list edits: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -629,8 +630,8 @@ func (s *Server) handleEditDownload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad format", http.StatusBadRequest)
 		return
 	}
-	editPath, err := s.db.ScoreEditPath(ctx, account.ID, chi.URLParam(r, "id"), editID)
-	if errors.Is(err, db.ErrNotFound) {
+	editPath, err := s.svc.ScoreEditPath(ctx, account.ID, chi.URLParam(r, "id"), editID)
+	if errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "edit not found", http.StatusNotFound)
 		return
 	}
@@ -678,7 +679,7 @@ func (s *Server) handleEditReview(w http.ResponseWriter, r *http.Request) {
 		page, _ = strconv.Atoi(p)
 	}
 
-	if _, err := s.db.GetScoreSourcePath(ctx, account.ID, idParam); errors.Is(err, db.ErrNotFound) {
+	if _, err := s.svc.ScoreSourcePath(ctx, account.ID, idParam); errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "score not found", http.StatusNotFound)
 		return
 	} else if err != nil {
@@ -687,8 +688,8 @@ func (s *Server) handleEditReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	runID, err := s.db.LatestRunID(ctx, idParam)
-	if errors.Is(err, db.ErrNotFound) {
+	runID, err := s.svc.LatestRunID(ctx, idParam)
+	if errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "run not found", http.StatusNotFound)
 		return
 	}
@@ -698,8 +699,8 @@ func (s *Server) handleEditReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	editPath, err := s.db.RunEditPath(ctx, runID, key)
-	if errors.Is(err, db.ErrNotFound) {
+	editPath, err := s.svc.RunEditPath(ctx, runID, key)
+	if errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "edit not found", http.StatusNotFound)
 		return
 	}
@@ -727,8 +728,8 @@ func (s *Server) handleSaved(w http.ResponseWriter, r *http.Request) {
 	idParam := chi.URLParam(r, "id")
 
 	w.Header().Set("Content-Type", "application/json")
-	sr, err := s.db.GetSavedResult(ctx, account.ID, idParam)
-	if errors.Is(err, db.ErrNotFound) {
+	sr, err := s.svc.SavedResult(ctx, account.ID, idParam)
+	if errors.Is(err, service.ErrNotFound) {
 		json.NewEncoder(w).Encode(map[string]any{"saved": false})
 		return
 	}
@@ -753,7 +754,7 @@ func (s *Server) handleSaveResult(w http.ResponseWriter, r *http.Request) {
 	idParam := chi.URLParam(r, "id")
 
 	// Сохраняем последний export (создаём или обновляем запись)
-	if err := s.db.SaveLatestResult(ctx, account.ID, idParam); errors.Is(err, db.ErrNotFound) {
+	if err := s.svc.SaveLatestResult(ctx, account.ID, idParam); errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "export not found", http.StatusNotFound)
 		return
 	} else if err != nil {
@@ -771,7 +772,7 @@ func (s *Server) handleDeleteSaved(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	idParam := chi.URLParam(r, "id")
 
-	if err := s.db.DeleteSavedResult(ctx, account.ID, idParam); err != nil {
+	if err := s.svc.DeleteSavedResult(ctx, account.ID, idParam); err != nil {
 		log.Printf("delete saved: %v", err)
 		http.Error(w, "failed to delete", http.StatusInternalServerError)
 		return
@@ -786,8 +787,8 @@ func (s *Server) handleSavedDownload(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	idParam := chi.URLParam(r, "id")
 
-	filePath, err := s.db.SavedExportPath(ctx, account.ID, idParam)
-	if errors.Is(err, db.ErrNotFound) {
+	filePath, err := s.svc.SavedExportPath(ctx, account.ID, idParam)
+	if errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "saved result not found", http.StatusNotFound)
 		return
 	}
@@ -811,8 +812,8 @@ func (s *Server) handleSavedReview(w http.ResponseWriter, r *http.Request) {
 		page, _ = strconv.Atoi(p)
 	}
 
-	filePath, err := s.db.SavedExportPath(ctx, account.ID, idParam)
-	if errors.Is(err, db.ErrNotFound) {
+	filePath, err := s.svc.SavedExportPath(ctx, account.ID, idParam)
+	if errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "saved result not found", http.StatusNotFound)
 		return
 	}
@@ -839,7 +840,7 @@ func (s *Server) handleDeleteScore(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	idParam := chi.URLParam(r, "id")
 
-	if err := s.db.DeleteScore(ctx, account.ID, idParam); errors.Is(err, db.ErrNotFound) {
+	if err := s.svc.DeleteScore(ctx, account.ID, idParam); errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	} else if err != nil {
@@ -859,14 +860,14 @@ func (s *Server) handleDeleteResult(w http.ResponseWriter, r *http.Request) {
 	idParam := chi.URLParam(r, "id")
 
 	// Удаляем saved
-	if err := s.db.DeleteSavedResult(ctx, account.ID, idParam); err != nil {
+	if err := s.svc.DeleteSavedResult(ctx, account.ID, idParam); err != nil {
 		log.Printf("delete result: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
 	// Отменяем все runs
-	if err := s.db.CancelActiveRuns(ctx, account.ID, idParam, "Удалено пользователем"); err != nil {
+	if err := s.svc.CancelActiveRuns(ctx, account.ID, idParam, "Удалено пользователем"); err != nil {
 		log.Printf("delete result: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return

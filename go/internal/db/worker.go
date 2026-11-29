@@ -3,27 +3,33 @@ package db
 import (
 	"context"
 	"fmt"
+
+	"github.com/go-juicedev/juice"
 )
 
 // ScoreSource — исходник партитуры для воркера.
 type ScoreSource struct {
-	SourcePath string `db:"source_path"`
-	Title      string `db:"title"`
+	SourcePath string `column:"source_path"`
+	Title      string `column:"title"`
 }
 
 // GetScoreSource возвращает путь и название партитуры (без проверки владельца: вызывает только воркер);
 // ErrNotFound, если записи нет.
 func (d *DB) GetScoreSource(ctx context.Context, scoreID string) (*ScoreSource, error) {
-	return queryOne[ScoreSource](ctx, d, `SELECT source_path, title FROM score WHERE id = #{id}`, P("id", scoreID))
+	src, err := juice.QueryContext[ScoreSource](ctx, d.j.Engine(), "scores.get_source", juice.H{"id": scoreID})
+	if err != nil {
+		return nil, err
+	}
+	return &src, nil
 }
 
 // GetScoreAuthors возвращает композитора и автора слов партитуры; ErrNotFound, если записи нет.
 func (d *DB) GetScoreAuthors(ctx context.Context, scoreID string) (composer, lyricist *string, err error) {
 	type row struct {
-		Composer *string `db:"composer"`
-		Lyricist *string `db:"lyricist"`
+		Composer *string `column:"composer"`
+		Lyricist *string `column:"lyricist"`
 	}
-	r, err := queryOne[row](ctx, d, `SELECT composer, lyricist FROM score WHERE id = #{id}`, P("id", scoreID))
+	r, err := juice.QueryContext[row](ctx, d.j.Engine(), "scores.get_authors", juice.H{"id": scoreID})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -32,13 +38,12 @@ func (d *DB) GetScoreAuthors(ctx context.Context, scoreID string) (composer, lyr
 
 // FillScorePassport записывает распознанные композитора, автора слов и темп только в пустые поля партитуры.
 func (d *DB) FillScorePassport(ctx context.Context, scoreID, composer, lyricist, tempo string) error {
-	if _, err := d.Exec(ctx, `
-		UPDATE score SET
-		  composer = COALESCE(NULLIF(composer, ''), NULLIF(#{composer}, '')),
-		  lyricist = COALESCE(NULLIF(lyricist, ''), NULLIF(#{lyricist}, '')),
-		  tempo    = COALESCE(NULLIF(tempo, ''),    NULLIF(#{tempo}, ''))
-		WHERE id = #{id}`,
-		P("id", scoreID), P("composer", composer), P("lyricist", lyricist), P("tempo", tempo)); err != nil {
+	if _, err := juice.ExecContext(ctx, d.j.Engine(), "scores.fill_passport", juice.H{
+		"id":       scoreID,
+		"composer": composer,
+		"lyricist": lyricist,
+		"tempo":    tempo,
+	}); err != nil {
 		return fmt.Errorf("fill score passport: %w", err)
 	}
 	return nil
@@ -46,7 +51,7 @@ func (d *DB) FillScorePassport(ctx context.Context, scoreID, composer, lyricist,
 
 // SetRunPassport сохраняет паспорт, распознанный движком (JSON).
 func (d *DB) SetRunPassport(ctx context.Context, runID int64, passportJSON string) error {
-	if _, err := d.Exec(ctx, `UPDATE run SET passport = #{passport}::jsonb WHERE id = #{id}`, P("id", runID), P("passport", passportJSON)); err != nil {
+	if _, err := juice.ExecContext(ctx, d.j.Engine(), "runs.set_passport", juice.H{"id": runID, "passport": passportJSON}); err != nil {
 		return fmt.Errorf("set run passport: %w", err)
 	}
 	return nil
@@ -54,7 +59,7 @@ func (d *DB) SetRunPassport(ctx context.Context, runID int64, passportJSON strin
 
 // SetRunProgress записывает прогресс запуска в процентах.
 func (d *DB) SetRunProgress(ctx context.Context, runID int64, progress int) error {
-	if _, err := d.Exec(ctx, `UPDATE run SET progress = #{progress} WHERE id = #{id}`, P("id", runID), P("progress", progress)); err != nil {
+	if _, err := juice.ExecContext(ctx, d.j.Engine(), "runs.set_progress", juice.H{"id": runID, "progress": progress}); err != nil {
 		return fmt.Errorf("set run progress: %w", err)
 	}
 	return nil
@@ -62,9 +67,12 @@ func (d *DB) SetRunProgress(ctx context.Context, runID int64, progress int) erro
 
 // AddExport регистрирует файл результата запуска (sha256 — hex).
 func (d *DB) AddExport(ctx context.Context, runID int64, kind, path, sha256Hex string) error {
-	if _, err := d.Exec(ctx,
-		`INSERT INTO export (run_id, kind, path, sha256) VALUES (#{run}, #{kind}, #{path}, decode(#{sha}, 'hex'))`,
-		P("run", runID), P("kind", kind), P("path", path), P("sha", sha256Hex)); err != nil {
+	if _, err := juice.ExecContext(ctx, d.j.Engine(), "runs.add_export", juice.H{
+		"run":  runID,
+		"kind": kind,
+		"path": path,
+		"sha":  sha256Hex,
+	}); err != nil {
 		return fmt.Errorf("add export: %w", err)
 	}
 	return nil
@@ -84,18 +92,16 @@ type PageStatus struct {
 
 // SavePageStatus создаёт или обновляет состояние страницы запуска.
 func (d *DB) SavePageStatus(ctx context.Context, p PageStatus) error {
-	if _, err := d.Exec(ctx, `
-		INSERT INTO run_page (run_id, page, status, measures, bad_measures, notes, seconds, warnings)
-		VALUES (#{run}, #{page}, #{status}, #{measures}, #{bad}, #{notes}, #{seconds}, #{warnings}::jsonb)
-		ON CONFLICT (run_id, page) DO UPDATE SET
-		  status = EXCLUDED.status,
-		  measures = EXCLUDED.measures,
-		  bad_measures = EXCLUDED.bad_measures,
-		  notes = EXCLUDED.notes,
-		  seconds = EXCLUDED.seconds,
-		  warnings = EXCLUDED.warnings`,
-		P("run", p.RunID), P("page", p.Page), P("status", p.Status), P("measures", p.Measures),
-		P("bad", p.BadMeasures), P("notes", p.Notes), P("seconds", p.Seconds), P("warnings", p.WarningsJSON)); err != nil {
+	if _, err := juice.ExecContext(ctx, d.j.Engine(), "runs.save_page_status", juice.H{
+		"run":      p.RunID,
+		"page":     p.Page,
+		"status":   p.Status,
+		"measures": p.Measures,
+		"bad":      p.BadMeasures,
+		"notes":    p.Notes,
+		"seconds":  p.Seconds,
+		"warnings": p.WarningsJSON,
+	}); err != nil {
 		return fmt.Errorf("save page status: %w", err)
 	}
 	return nil

@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"fmt"
+
+	"github.com/go-juicedev/juice"
 )
 
 // NewSyntheticPiece — произведение для синтетического набора (origin='synthetic', license='owns', truth_level='pseudo').
@@ -16,37 +18,64 @@ type NewSyntheticPiece struct {
 // UpsertSyntheticPiece создаёт произведение или обновляет путь эталона у существующего (ключ — название и origin);
 // возвращает id.
 func (d *DB) UpsertSyntheticPiece(ctx context.Context, p NewSyntheticPiece) (int64, error) {
-	id, err := Scalar[int64](ctx, d, `
-		INSERT INTO piece (title, doc_type, origin, license, truth_path, truth_level, split)
-		VALUES (#{title}, #{doc_type}, 'synthetic', 'owns', #{truth}, 'pseudo', #{split})
-		ON CONFLICT (title, origin) DO UPDATE SET truth_path = EXCLUDED.truth_path
-		RETURNING id AS v`,
-		P("title", p.Title), P("doc_type", p.DocType), P("truth", p.TruthPath), P("split", p.Split))
+	row, err := juice.QueryContext[scalarRow[int64]](ctx, d.j.Engine(), "dataset.upsert_piece", juice.H{
+		"title":    p.Title,
+		"doc_type": p.DocType,
+		"truth":    p.TruthPath,
+		"split":    p.Split,
+	})
 	if err != nil {
 		return 0, fmt.Errorf("upsert piece %q: %w", p.Title, err)
 	}
-	return id, nil
+	return row.V, nil
 }
 
 // AddPageSegSample добавляет обучающую картинку страницы; сообщает, была ли запись создана
 // (картинка с таким sha256 уже есть — не ошибка). renderJSON — параметры отрисовки (JSON), sha256Hex — хеш картинки.
 func (d *DB) AddPageSegSample(ctx context.Context, pieceID int64, imagePath, renderJSON, sha256Hex string) (bool, error) {
-	n, err := d.Exec(ctx, `
-		INSERT INTO sample (piece_id, kind, image_path, render, sha256)
-		VALUES (#{piece}, 'page_seg', #{path}, #{render}::jsonb, decode(#{sha}, 'hex'))
-		ON CONFLICT (sha256) DO NOTHING`,
-		P("piece", pieceID), P("path", imagePath), P("render", renderJSON), P("sha", sha256Hex))
+	res, err := juice.ExecContext(ctx, d.j.Engine(), "dataset.add_sample", juice.H{
+		"piece":  pieceID,
+		"path":   imagePath,
+		"render": renderJSON,
+		"sha":    sha256Hex,
+	})
+	if err != nil {
+		return false, fmt.Errorf("add sample %s: %w", imagePath, err)
+	}
+	n, err := res.RowsAffected()
 	if err != nil {
 		return false, fmt.Errorf("add sample %s: %w", imagePath, err)
 	}
 	return n > 0, nil
 }
 
+// Audit пишет событие в audit_log; details кодируется в JSON (nil → NULL).
+func (d *DB) Audit(ctx context.Context, accountID int64, action, targetType, targetID string, details any) error {
+	var js *string
+	if details != nil {
+		raw, err := MarshalJSONParam(details)
+		if err != nil {
+			return err
+		}
+		js = &raw
+	}
+	if _, err := juice.ExecContext(ctx, d.j.Engine(), "dataset.audit", juice.H{
+		"account": accountID,
+		"action":  action,
+		"ttype":   targetType,
+		"tid":     targetID,
+		"details": js,
+	}); err != nil {
+		return fmt.Errorf("audit %s: %w", action, err)
+	}
+	return nil
+}
+
 // ListSourcePaths возвращает различные пути источников всех партитур по возрастанию.
 func (d *DB) ListSourcePaths(ctx context.Context) ([]string, error) {
-	rows, err := queryAll[struct {
-		Path string `db:"source_path"`
-	}](ctx, d, `SELECT DISTINCT source_path FROM score ORDER BY source_path`)
+	rows, err := juice.QueryListContext[struct {
+		Path string `column:"source_path"`
+	}](ctx, d.j.Engine(), "dataset.list_source_paths", juice.H{})
 	if err != nil {
 		return nil, fmt.Errorf("list source paths: %w", err)
 	}

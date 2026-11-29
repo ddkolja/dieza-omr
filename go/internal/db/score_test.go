@@ -68,9 +68,9 @@ func TestScoreHeaderAndPassportState(t *testing.T) {
 		t.Fatal("passport must not be empty after header was saved")
 	}
 	type hdr struct {
-		Composer *string `db:"composer"`
-		Lyricist *string `db:"lyricist"`
-		Tempo    *string `db:"tempo"`
+		Composer *string `column:"composer"`
+		Lyricist *string `column:"lyricist"`
+		Tempo    *string `column:"tempo"`
 	}
 	rows, _ := db.Query[hdr](ctx, d, `SELECT composer, lyricist, tempo FROM score WHERE id = #{id}`, db.P("id", id))
 	if rows[0].Composer == nil || *rows[0].Composer != "Bach" || rows[0].Lyricist != nil || rows[0].Tempo == nil || *rows[0].Tempo != "Allegro" {
@@ -90,10 +90,10 @@ func TestPatchScore(t *testing.T) {
 	str := func(s string) *string { return &s }
 	read := func() (title string, composer, lyricist, tempo *string) {
 		type r struct {
-			Title    string  `db:"title"`
-			Composer *string `db:"composer"`
-			Lyricist *string `db:"lyricist"`
-			Tempo    *string `db:"tempo"`
+			Title    string  `column:"title"`
+			Composer *string `column:"composer"`
+			Lyricist *string `column:"lyricist"`
+			Tempo    *string `column:"tempo"`
 		}
 		rows, err := db.Query[r](ctx, d, `SELECT title, composer, lyricist, tempo FROM score WHERE id = #{id}`, db.P("id", id))
 		if err != nil || len(rows) != 1 {
@@ -250,8 +250,8 @@ func TestAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	type rec struct {
-		Action  string  `db:"action"`
-		Details *string `db:"details"`
+		Action  string  `column:"action"`
+		Details *string `column:"details"`
 	}
 	rows, err := db.Query[rec](ctx, d, `SELECT action, details::text AS details FROM audit_log ORDER BY id`)
 	if err != nil || len(rows) != 2 {

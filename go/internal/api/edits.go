@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"dieza-omr/internal/db"
+	"dieza-omr/internal/service"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -34,7 +35,7 @@ func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
 		// Это run ID — найдём score
 		var err error
 		scoreID, err = s.scoreIDFromRunID(ctx, idParam, account.ID)
-		if errors.Is(err, db.ErrNotFound) {
+		if errors.Is(err, service.ErrNotFound) {
 			http.Error(w, "not found", http.StatusNotFound)
 			return
 		}
@@ -46,7 +47,7 @@ func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Возвращаем в очередь последний прерванный run (проверка владельца — в самом запросе)
-	if err := s.db.ResumeRun(ctx, account.ID, scoreID); errors.Is(err, db.ErrNotFound) {
+	if err := s.svc.ResumeRun(ctx, account.ID, scoreID); errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "нет прерванной обработки", http.StatusNotFound)
 		return
 	} else if err != nil {
@@ -71,8 +72,8 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 	scoreID := idParam
 	if rid, err := strconv.ParseInt(idParam, 10, 64); err == nil {
 		runID = rid
-		ref, err := s.db.GetRunRef(ctx, account.ID, runID)
-		if errors.Is(err, db.ErrNotFound) {
+		ref, err := s.svc.RunRef(ctx, account.ID, runID)
+		if errors.Is(err, service.ErrNotFound) {
 			http.Error(w, "run not found", http.StatusNotFound)
 			return
 		}
@@ -83,8 +84,8 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 		}
 		status, scoreID = ref.Status, ref.ScoreID
 	} else {
-		active, err := s.db.LatestActiveRun(ctx, account.ID, idParam)
-		if errors.Is(err, db.ErrNotFound) {
+		active, err := s.svc.LatestActiveRun(ctx, account.ID, idParam)
+		if errors.Is(err, service.ErrNotFound) {
 			// Нечего останавливать — отдаём текущую карточку задания
 			s.writeJobCard(w, r, account, idParam)
 			return
@@ -102,7 +103,7 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := s.db.CancelRun(ctx, runID, "Распознавание остановлено"); err != nil {
+	if _, err := s.svc.CancelRun(ctx, runID, "Распознавание остановлено"); err != nil {
 		log.Printf("cancel: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -123,8 +124,8 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 		runID, _ = strconv.ParseInt(idParam, 10, 64)
 	} else {
 		var err error
-		runID, err = s.db.LatestRunIDInStatus(ctx, account.ID, idParam, "confirm")
-		if errors.Is(err, db.ErrNotFound) {
+		runID, err = s.svc.LatestRunIDInStatus(ctx, account.ID, idParam, "confirm")
+		if errors.Is(err, service.ErrNotFound) {
 			http.Error(w, "паспорт не нужен", http.StatusConflict)
 			return
 		}
@@ -135,8 +136,8 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	ref, err := s.db.GetRunRef(ctx, account.ID, runID)
-	if errors.Is(err, db.ErrNotFound) {
+	ref, err := s.svc.RunRef(ctx, account.ID, runID)
+	if errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "run not found", http.StatusNotFound)
 		return
 	}
@@ -171,7 +172,7 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 
 	passportJSON, _ := json.Marshal(body)
-	if err := s.db.ConfirmRun(ctx, runID, string(passportJSON)); errors.Is(err, db.ErrNotFound) {
+	if err := s.svc.ConfirmRun(ctx, runID, string(passportJSON)); errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "паспорт уже подтверждён или распознавание не запущено", http.StatusConflict)
 		return
 	} else if err != nil {
@@ -281,7 +282,7 @@ func (s *Server) persistPitchEdit(ctx context.Context, runID int64, source, id s
 	editID := fmt.Sprintf("%d_%s", runID, strings.TrimSuffix(filepath.Base(f.Name()), ".musicxml"))
 
 	// Serialize only version assignment and publication, not source reads or XML work.
-	number, err := s.db.AddPitchEdit(ctx, db.NewPitchEdit{
+	number, err := s.svc.AddPitchEdit(ctx, db.NewPitchEdit{
 		ID: editID, RunID: runID, Source: source, SourceSHA256: sourceHash, SHA256: outputHash, Path: f.Name(),
 		ChangeJSON: mustJSON(map[string]string{"type": "note_pitch", "note_id": id}), NoteID: id, PitchJSON: mustJSON(pitch),
 	})
@@ -309,7 +310,7 @@ func (s *Server) readScoreSource(w http.ResponseWriter, r *http.Request, account
 	var ref *db.SourceRef
 	var err error
 	if source == "saved" && allowSaved {
-		ref, err = s.db.SavedScoreSource(ctx, account.ID, scoreID)
+		ref, err = s.svc.SavedScoreSource(ctx, account.ID, scoreID)
 	} else {
 		kind, key, found := strings.Cut(source, ":")
 		idx, idxErr := strconv.Atoi(key)
@@ -318,12 +319,12 @@ func (s *Server) readScoreSource(w http.ResponseWriter, r *http.Request, account
 			return 0, nil, false
 		}
 		if kind == "export" {
-			ref, err = s.db.LatestExportSource(ctx, account.ID, scoreID, idx)
+			ref, err = s.svc.LatestExportSource(ctx, account.ID, scoreID, idx)
 		} else {
-			ref, err = s.db.LatestEditSource(ctx, account.ID, scoreID, key)
+			ref, err = s.svc.LatestEditSource(ctx, account.ID, scoreID, key)
 		}
 	}
-	if errors.Is(err, db.ErrNotFound) || (err == nil && (ref.Path == nil || *ref.Path == "")) {
+	if errors.Is(err, service.ErrNotFound) || (err == nil && (ref.Path == nil || *ref.Path == "")) {
 		http.Error(w, "score source not found", http.StatusNotFound)
 		return 0, nil, false
 	}
@@ -367,8 +368,8 @@ func mustJSON(v any) string {
 	return string(b)
 }
 
-// scoreIDFromRunID находит score ID по run ID; db.ErrNotFound, если запуска нет или он чужой.
+// scoreIDFromRunID находит score ID по run ID; service.ErrNotFound, если запуска нет или он чужой.
 func (s *Server) scoreIDFromRunID(ctx context.Context, runIDStr string, accountID int64) (string, error) {
 	runID, _ := strconv.ParseInt(runIDStr, 10, 64)
-	return s.db.ScoreIDForRun(ctx, accountID, runID)
+	return s.svc.ScoreIDForRun(ctx, accountID, runID)
 }

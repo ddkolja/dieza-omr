@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Конфиг juice: окружение берётся из переменных окружения (provider="env"),
+  DSN в файле не хранится.
+-->
+<configuration>
+  <environments default="prod">
+    <environment id="prod" provider="env">
+      <dataSource>${OMR_DATABASE_URL}</dataSource>
+      <driver>pgx</driver>
+      <maxIdleConnNum>2</maxIdleConnNum>
+      <maxOpenConnNum>20</maxOpenConnNum>
+      <maxConnLifetime>1800</maxConnLifetime>
+      <maxIdleConnLifetime>300</maxIdleConnLifetime>
+    </environment>
+  </environments>
+  <mappers pattern="mappers/*.xml"/>
+</configuration>

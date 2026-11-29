@@ -19,6 +19,7 @@ import (
 
 	"dieza-omr/internal/db"
 	"dieza-omr/internal/filestore"
+	"dieza-omr/internal/service"
 )
 
 // countOMRSheets — число листов (sheet#N) в .omr zip.
@@ -97,8 +98,8 @@ func (s *Server) handleUploadScore(w http.ResponseWriter, r *http.Request) {
 	sha256Hex := hex.EncodeToString(hasher.Sum(nil))
 
 	// Проверка дубликата
-	existingScoreID, err := s.db.FindScoreIDByHash(ctx, account.ID, sha256Hex)
-	if err != nil && !errors.Is(err, db.ErrNotFound) {
+	existingScoreID, err := s.svc.FindScoreIDByHash(ctx, account.ID, sha256Hex)
+	if err != nil && !errors.Is(err, service.ErrNotFound) {
 		log.Printf("find duplicate score: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -107,12 +108,12 @@ func (s *Server) handleUploadScore(w http.ResponseWriter, r *http.Request) {
 		// Дубликат — возвращаем существующий; если паспорт не заполнен, досознаём OCR
 		var passportEmpty bool
 		var existingPath string
-		if state, err := s.db.GetScorePassportState(ctx, existingScoreID); err != nil {
+		if state, err := s.svc.ScorePassportState(ctx, existingScoreID); err != nil {
 			log.Printf("load duplicate score state: %v", err)
 		} else {
 			passportEmpty, existingPath = state.PassportEmpty, state.SourcePath
 		}
-		if migrated, err := filestore.Ensure(ctx, s.db, existingPath); err != nil {
+		if migrated, err := filestore.Ensure(ctx, s.svc, existingPath); err != nil {
 			log.Printf("migrate duplicate source: %v", err)
 		} else {
 			existingPath = migrated
@@ -175,7 +176,7 @@ func (s *Server) handleUploadScore(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Создание записи в БД
-	score, err := s.db.CreateScore(ctx, db.NewScore{
+	score, err := s.svc.CreateScore(ctx, db.NewScore{
 		AccountID:    account.ID,
 		Title:        title,
 		SourcePath:   filePath,
@@ -190,7 +191,7 @@ func (s *Server) handleUploadScore(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Логирование
-	if err := s.db.Audit(ctx, account.ID, "upload", "score", score.ID, map[string]any{"title": title, "size": len(fileBytes)}); err != nil {
+	if err := s.svc.Audit(ctx, account.ID, "upload", "score", score.ID, map[string]any{"title": title, "size": len(fileBytes)}); err != nil {
 		log.Printf("audit upload: %v", err)
 	}
 

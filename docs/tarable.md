@@ -17,8 +17,6 @@
 | P0-6 | P0 | Ошибки БД в worker = «нет задач» | open |
 | P0-7 | P0 | `OMR_SECRET` не валидируется; два формата токена | open |
 | P0-8 | P0 | Manifest `migrate.sh` не знает `004`–`005` | решение принято: переход на Atlas |
-| P1-1 | P1 | SQL размазан по HTTP-хендлерам | open |
-| P1-2 | P1 | Второй (мёртвый) движок `internal/engine` | исправлено: пакет удалён в `a021868` |
 | P1-3 | P1 | Дубли: PDF-детект, рендер, ORT-обёртки, путь модели | open |
 | P1-4 | P1 | Этап «паспорт» (`confirm`) недостижим | open |
 | P1-5 | P1 | `tiff`/`webp` принимаются, но не декодируются; `cp` | open |
@@ -97,7 +95,7 @@
 ### P0-5. Очередь без reclaim, одинаковый `workerID`
 
 - **Факты:** `DequeueRun` берёт только `status='queued'`
-  (`go/internal/db/db.go:172-186`), `locked_at` нигде не проверяется;
+  (`go/internal/db/queries/mappers/runs.xml`, statement `dequeue`), `locked_at` нигде не проверяется;
   `workerID` жёстко `"worker-1"` (`go/cmd/worker/main.go:41`).
 - **Последствие:** задача после падения worker навсегда в `running`; UI висит;
   `runtime-check.sh` не может пройти (требует пустую очередь); несколько
@@ -147,37 +145,11 @@
   меняет порядок выкладки.
 - **Решение:** отдельным решением от 28.11.2026 самописный runner заменяется на
   Atlas CLI: `atlas migrate diff/apply/lint`, ledger `atlas_schema_revisions`,
-  существующие базы переводятся через `atlas migrate apply --baseline`. План,
-  параметры подключения и фазы — [MIGRATIONS-PLAN.md](MIGRATIONS-PLAN.md).
+  существующие базы переводятся через `atlas migrate apply --baseline`.
+  Правила применения — [DATABASE.md](DATABASE.md), раздел 2.
   **Исполнено в репозитории:** `atlas.hcl`, `migrations/atlas.sum`, `deploy/atlas-migrate.sh`, `deploy/migrate.sh` удалён, `tests/migrate.sh` переписан на Atlas. Пункт закрывается после baseline на проде (фаза 2, прод).
 
 ## P1 — архитектурные дефекты
-
-### P1-1. SQL размазан по HTTP-хендлерам
-
-- **Факты:** прямые `s.db.Pool().Query/Exec` в `upload.go`, `runs.go`, `edits.go`,
-  `nometer.go`, `billing.go`, `admin.go`; `internal/db` покрывает лишь часть.
-- **Последствие:** бизнес-правила в SQL внутри HTTP-слоя; изменение схемы
-  правится в N местах (см. P0-1).
-- **Критерий закрытия:** все запросы к таблицам продукта — в `internal/db`
-  (по агрегатам: scores, runs, exports, accesses, billing); хендлеры не
-  импортируют `pgxpool`.
-
-### P1-2. Второй (мёртвый) движок `internal/engine`
-
-- **Факты:** `engine.RecognizePage` вызывается только из `engine.ProcessFile`,
-  а тот — из `engine.ProcessToMusicXML`, у которого ноль вызывающих
-  (`go/internal/engine/engine.go:27,162,188`). Внутри — эвристика «каждые 4 ноты
-  = такт» (`engine.go:71-99`). Реальный движок — `internal/dieza` + `internal/ml`.
-- **Последствие:** два конвейера с одинаковыми именами модулей; правки не туда.
-- **Исправлено:** пакет `go/internal/engine` и каталог `engine/{ingest,layout,reader,
-  theory,assemble,export}` удалены в `a021868` вместе с прочим мёртвым кодом. В
-  `go/internal/` остались `engines` (внешние движки по `OMR_ENGINE_*_CMD`), `dieza`
-  и `ml` — продуктовый путь один, дублей `layout`/`reader`/`export` нет (проверено
-  по дереву `go/internal` и CodeGraph). Статус в реестре — закрыт.
-- **Критерий закрытия:** `internal/engine` удалён или вынесен в
-  `internal/engineprototype` без сборки в процессы; grep/CodeGraph не находит
-  двух `layout`/`reader`/`export` в продуктовом пути.
 
 ### P1-3. Дубли инфраструктурного кода
 
@@ -308,7 +280,8 @@
 
 ### P2-2. Download `OFFSET` по всем runs скора
 
-`SELECT e.path ... ORDER BY e.id LIMIT 1 OFFSET $3` (`download.go:81-91`) —
+`SELECT e.path ... ORDER BY e.id LIMIT 1 OFFSET $3` (`go/internal/db/queries/mappers/scores.xml`,
+statement `export_path_by_index`) —
 в отличие от review (последний run). Критерий: выбор по `run_id` или
 фиксированный «последний экспорт» с явным контрактом.
 
@@ -324,9 +297,9 @@
 
 ### P2-5. `verifyToken`: горутина на каждый запрос
 
-`go func(){ UPDATE api_token ... }()` без ограничения и контекста
-(`auth.go:103-107`). Критерий: пакетное/дебаунс-обновление или отказ от записи
-на каждом запросе.
+`go func(){ TouchAPIToken ... }()` без ограничения и контекста
+(`go/internal/service/account.go`, `AccountByAPIToken`). Критерий: пакетное/дебаунс-обновление
+или отказ от записи на каждом запросе.
 
 ### P2-6. nginx rate-limit 6 r/m на загрузку
 
@@ -353,7 +326,6 @@
 3. P0-5, P0-6 — reclaim очереди, уникальный `workerID`, различение ошибок БД,
    backoff.
 4. P0-4 — канонический контракт клиент↔сервер.
-5. P1-1 — вынести SQL в `internal/db`.
-6. P1-2, P1-3 — удалить мёртвый движок, свести ORT и резолв модели.
-7. P1-4, P1-11 — достроить или удалить паспорт и неиспользуемые таблицы.
-8. P1-10 — синхронизировать `make build` и `release.sh`, `go mod tidy`.
+5. P1-3 — свести ORT и резолв модели.
+6. P1-4, P1-11 — достроить или удалить паспорт и неиспользуемые таблицы.
+7. P1-10 — синхронизировать `make build` и `release.sh`, `go mod tidy`.

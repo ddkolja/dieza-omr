@@ -1,23 +1,24 @@
 package db
 
 import (
+	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 )
 
-// Типы-посредники для PostgreSQL-специфики поверх gobatis (результаты spike — docs/GOBATIS-MIGRATION.md, раздел 3).
+// Типы-посредники для PostgreSQL-специфики поверх juice (результаты spike — docs/GOBATIS-MIGRATION.md, раздел 3).
 //
 // Чтение: драйвер отдаёт bytea/jsonb/int4[] как string, поэтому эти типы реализуют sql.Scanner.
-// Запись: gobatis разворачивает срезы в список `(1,2,3)` и портит []byte, поэтому в SQL
-// такие параметры передаются строкой с явным кастом: `#{p}::int4[]`, `#{p}::jsonb`, `decode(#{p}, 'hex')`
-// (см. IntArray.Param, JSONParam, HexParam).
+// Запись: срезы и []byte не передаются напрямую — значение уходит строкой с явным кастом:
+// `#{p}::int4[]`, `#{p}::jsonb`, `decode(#{p}, 'hex')` (см. IntArray.Param, JSONParam, HexParam).
 
-// ErrNotFound возвращается, когда запрос по ключу не дал строк (аналог pgx.ErrNoRows).
-var ErrNotFound = errors.New("db: not found")
+// ErrNotFound возвращается, когда запрос по ключу не дал строк.
+// Это встроенная ошибка database/sql (juice возвращает её из QueryContext без строк),
+// поэтому отдельного собственного значения не заводим.
+var ErrNotFound = sql.ErrNoRows
 
 // IntArray — колонка int4[] как []int. Пустой и NULL-массив читаются как nil/пустой срез.
 type IntArray []int

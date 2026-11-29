@@ -54,7 +54,7 @@ func (s *Server) accountFromRequest(r *http.Request) (*db.Account, error) {
 
 	if c, e := r.Cookie(CookieName); e == nil && c.Value != "" {
 		if id, e := s.fromCookie(c.Value); e == nil {
-			if acc, e := s.db.GetAccountByID(ctx, id); e == nil && acc != nil {
+			if acc, e := s.svc.AccountByID(ctx, id); e == nil && acc != nil {
 				return acc, nil
 			}
 		}
@@ -76,7 +76,7 @@ func (s *Server) accountFromRequest(r *http.Request) (*db.Account, error) {
 			}
 			// администратор WordPress остаётся администратором и в omr
 			if p.Admin != acc.IsAdmin {
-				if err := s.db.SetAdmin(ctx, acc.ID, p.Admin); err == nil {
+				if err := s.svc.SetAdmin(ctx, acc.ID, p.Admin); err == nil {
 					acc.IsAdmin = p.Admin
 				}
 			}

@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Модуль billing: подписки Stripe, чеки App Store и выданные ими права.
+  В файле только SQL и теги разметки; бизнес-логика — в Go.
+  Символы «&lt;» в сравнениях экранируются (&lt;=).
+-->
+<mapper namespace="billing">
+
+  <insert id="upsert_subscription">
+    INSERT INTO stripe_subscription (account_id, stripe_subscription_id, status, current_period_end)
+    VALUES (#{account}, #{sub}, 'active', #{end})
+    ON CONFLICT (account_id) DO UPDATE
+    SET stripe_subscription_id = EXCLUDED.stripe_subscription_id,
+        status = EXCLUDED.status,
+        current_period_end = EXCLUDED.current_period_end,
+        updated_at = now()
+  </insert>
+
+  <select id="subscription_account">
+    SELECT account_id AS v
+    FROM stripe_subscription
+    WHERE stripe_subscription_id = #{sub}
+  </select>
+
+  <update id="update_subscription">
+    UPDATE stripe_subscription
+    SET status = #{status}, current_period_end = #{end}, updated_at = now()
+    WHERE account_id = #{account}
+  </update>
+
+  <update id="mark_past_due">
+    UPDATE stripe_subscription
+    SET status = 'past_due', updated_at = now()
+    WHERE account_id = #{account}
+  </update>
+
+  <insert id="grant_entitlement">
+    INSERT INTO entitlement (account_id, source, external_id, valid_from, valid_until, note)
+    VALUES (#{account}, #{source}, #{ext}, now(), #{until}, #{note})
+    ON CONFLICT (account_id, source, external_id) DO UPDATE
+    SET valid_until = EXCLUDED.valid_until
+  </insert>
+
+  <delete id="revoke_stripe_entitlement">
+    DELETE FROM entitlement
+    WHERE account_id = #{account} AND source = 'stripe' AND external_id = #{sub}
+  </delete>
+
+  <select id="receipt_account">
+    SELECT account_id AS v
+    FROM appstore_receipt
+    WHERE original_transaction_id = #{tx}
+  </select>
+
+  <insert id="grant_appstore">
+    INSERT INTO entitlement (account_id, source, external_id, valid_from, valid_until, note)
+    SELECT a.id, 'appstore', #{tx}, now(), #{until}, 'App Store subscription'
+    FROM account a
+    JOIN appstore_receipt ar ON ar.account_id = a.id
+    WHERE ar.original_transaction_id = #{tx}
+    ON CONFLICT (account_id, source, external_id) DO UPDATE
+    SET valid_until = EXCLUDED.valid_until
+  </insert>
+
+  <delete id="revoke_appstore">
+    DELETE FROM entitlement
+    WHERE source = 'appstore' AND external_id = #{tx}
+  </delete>
+
+</mapper>

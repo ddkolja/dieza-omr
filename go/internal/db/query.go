@@ -5,116 +5,157 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"reflect"
 
-	batis "github.com/gobatis/gobatis"
-	"github.com/gobatis/gobatis/logger"
+	"github.com/go-juicedev/juice"
+	sqllib "github.com/go-juicedev/juice/sql"
 )
 
 // Param — именованный параметр запроса: в SQL он пишется как #{name} и уходит на сервер связанным ($n).
-type Param = batis.NameValue
+type Param struct {
+	name  string
+	value any
+}
 
 // P создаёт именованный параметр. Нетипизированный nil превращается в nil-указатель:
-// gobatis не умеет связывать «пустой» reflect.Value, а в БД оба варианта уходят как NULL.
+// иначе драйвер не может вывести тип параметра, а в БД оба варианта уходят как NULL.
 func P(name string, value any) Param {
 	if value == nil {
 		value = (*string)(nil)
 	}
-	return batis.Param(name, value)
+	return Param{name: name, value: value}
+}
+
+// paramMap собирает параметры в map для juice.
+func paramMap(params []Param) juice.H {
+	m := make(juice.H, len(params))
+	for _, p := range params {
+		m[p.name] = p.value
+	}
+	return m
+}
+
+// scalarRow — обёртка для statement'ов, возвращающих одну колонку v (SELECT ... AS v).
+type scalarRow[T any] struct {
+	V T `column:"v"`
 }
 
 // runner — общий интерфейс для обычной сессии и транзакции.
 type runner interface {
-	session(ctx context.Context) *batis.DB
-	// execute выполняет оператор без выборки; число строк — RowsAffected для DB
-	// и число строк RETURNING для Tx (tx.Exec в gobatis коммитит транзакцию, см. Tx.execute).
+	raw(sql string) juice.Runner
+	manager() juice.Manager
+	// execute выполняет оператор без выборки и возвращает число затронутых строк.
 	execute(ctx context.Context, sql string, params []Param) (int64, error)
 }
 
-func (d *DB) session(ctx context.Context) *batis.DB { return d.b.WithContext(ctx) }
+func (d *DB) manager() juice.Manager { return d.j.Engine() }
+
+func (t *Tx) manager() juice.Manager { return t.tx }
+
+// stmtAll выполняет statement из XML-маппера и сканирует все строки.
+func stmtAll[T any](ctx context.Context, r runner, id string, params juice.H) ([]T, error) {
+	out, err := juice.QueryListContext[T](ctx, r.manager(), id, params)
+	if isMalformedKey(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (d *DB) raw(sql string) juice.Runner { return d.j.Raw(sql) }
 
 func (d *DB) execute(ctx context.Context, sql string, params []Param) (int64, error) {
-	r := d.b.WithContext(ctx).Exec(sql, params...)
-	if isMalformedKey(r.Error) {
+	res, err := d.raw(sql).Update(ctx, paramMap(params))
+	if isMalformedKey(err) {
 		return 0, nil
 	}
-	if r.Error != nil {
-		return 0, r.Error
+	if err != nil {
+		return 0, err
 	}
-	n, err := r.RowsAffected()
+	n, err := res.RowsAffected()
 	if err != nil {
 		return 0, fmt.Errorf("rows affected: %w", err)
 	}
 	return n, nil
 }
 
-// Tx — транзакция. Записи внутри неё идут через Query (а не Exec): Exec в gobatis сам делает Commit.
-type Tx struct{ b *batis.DB }
+// Tx — транзакция поверх juice.
+type Tx struct {
+	tx *juice.BasicTxManager
+}
 
-func (t *Tx) session(ctx context.Context) *batis.DB { return t.b.WithContext(ctx) }
+func (t *Tx) raw(sql string) juice.Runner { return t.tx.Raw(sql) }
 
 func (t *Tx) execute(ctx context.Context, sql string, params []Param) (int64, error) {
-	var sink []struct{}
-	r := t.b.WithContext(ctx).Query(sql, params...).Scan(&sink)
-	if isMalformedKey(r.Error) {
+	res, err := t.raw(sql).Update(ctx, paramMap(params))
+	if isMalformedKey(err) {
 		return 0, nil
 	}
-	if r.Error != nil {
-		return 0, r.Error
+	if err != nil {
+		return 0, err
 	}
-	return int64(len(sink)), nil
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("rows affected: %w", err)
+	}
+	return n, nil
 }
 
 // InTx выполняет fn в транзакции: Commit при nil, иначе Rollback. Паника тоже откатывает транзакцию.
 func (d *DB) InTx(ctx context.Context, fn func(tx *Tx) error) (err error) {
-	tx := d.b.WithContext(ctx).Begin()
-	if tx.Error != nil {
-		return fmt.Errorf("begin transaction: %w", tx.Error)
+	txm := d.j.ContextTx(ctx, nil)
+	if err := txm.Begin(); err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
 	}
 	done := false
 	defer func() {
 		if done {
 			return
 		}
-		if rb := tx.Rollback(); rb.Error != nil {
-			slog.Error("rollback transaction", "err", rb.Error)
+		if rb := txm.Rollback(); rb != nil {
+			slog.Error("rollback transaction", "err", rb)
 		}
 	}()
-	if err = fn(&Tx{b: tx}); err != nil {
+	if err = fn(&Tx{tx: txm}); err != nil {
 		return err
 	}
 	done = true
-	if c := tx.Commit(); c.Error != nil {
-		return fmt.Errorf("commit transaction: %w", c.Error)
+	if c := txm.Commit(); c != nil {
+		return fmt.Errorf("commit transaction: %w", c)
 	}
 	return nil
 }
 
-// Exec выполняет оператор и возвращает RowsAffected (в Tx — число строк RETURNING).
+// Exec выполняет оператор и возвращает RowsAffected.
 func (d *DB) Exec(ctx context.Context, sql string, params ...Param) (int64, error) {
 	return d.execute(ctx, sql, params)
 }
 
-// Exec выполняет оператор внутри транзакции; возвращает число строк RETURNING.
+// Exec выполняет оператор внутри транзакции и возвращает RowsAffected.
 func (t *Tx) Exec(ctx context.Context, sql string, params ...Param) (int64, error) {
 	return t.execute(ctx, sql, params)
 }
 
 // ExecScript выполняет многооператорный SQL-скрипт без параметров (миграции тестовой схемы).
 func (d *DB) ExecScript(ctx context.Context, script string) error {
-	if _, err := d.b.DB().ExecContext(ctx, script); err != nil {
+	if _, err := d.j.DB().ExecContext(ctx, script); err != nil {
 		return err
 	}
 	return nil
 }
 
-// queryAll сканирует все строки в []T (T — структура с тегами db:"column").
+// queryAll сканирует все строки в []T (T — структура с тегами column:"...").
 func queryAll[T any](ctx context.Context, r runner, sql string, params ...Param) ([]T, error) {
-	var out []T
-	err := r.session(ctx).Query(sql, params...).Scan(&out).Error
-	if isMalformedKey(err) {
-		return nil, nil
+	rows, err := r.raw(sql).Select(ctx, paramMap(params))
+	if err != nil {
+		if isMalformedKey(err) {
+			return nil, nil
+		}
+		return nil, err
 	}
+	defer func() { _ = rows.Close() }()
+	out, err := sqllib.List[T](rows)
 	if err != nil {
 		return nil, err
 	}
@@ -151,14 +192,9 @@ func Scalar[T any](ctx context.Context, d *DB, sql string, params ...Param) (T, 
 	return scalar[T](ctx, d, sql, params...)
 }
 
-// ScalarTx — Scalar внутри транзакции.
-func ScalarTx[T any](ctx context.Context, tx *Tx, sql string, params ...Param) (T, error) {
-	return scalar[T](ctx, tx, sql, params...)
-}
-
 func scalar[T any](ctx context.Context, r runner, sql string, params ...Param) (T, error) {
 	type row struct {
-		V T `db:"v"`
+		V T `column:"v"`
 	}
 	var zero T
 	got, err := queryOne[row](ctx, r, sql, params...)
@@ -166,21 +202,4 @@ func scalar[T any](ctx context.Context, r runner, sql string, params ...Param) (
 		return zero, err
 	}
 	return got.V, nil
-}
-
-// quietLogger не печатает значения параметров (в них бывают токены и промокоды):
-// ошибки возвращаются вызывающему, а не пишутся в stdout.
-type quietLogger struct{ explain logger.Logger }
-
-func newQuietLogger() logger.Logger { return quietLogger{explain: logger.Default} }
-
-func (quietLogger) Debugf(string, ...any) {}
-func (quietLogger) Infof(string, ...any)  {}
-func (quietLogger) Warnf(string, ...any)  {}
-func (quietLogger) Errorf(format string, a ...any) {
-	slog.Error(fmt.Sprintf(format, a...))
-}
-func (quietLogger) Trace(string, string, bool, error, *logger.SQLTrace) {}
-func (q quietLogger) Explain(rv reflect.Value, escaper string) (string, error) {
-	return q.explain.Explain(rv, escaper)
 }

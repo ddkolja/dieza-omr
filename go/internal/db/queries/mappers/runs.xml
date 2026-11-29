@@ -1,0 +1,209 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Модуль runs: запуски распознавания, их страницы, экспорты и сохранённый результат.
+  В файле только SQL и теги разметки; бизнес-логика — в Go.
+  Фильтр владения партитуры пишется в каждом запросе явно (без <include>).
+  Сравнения с «&lt;» в XML экранируются.
+-->
+<mapper namespace="runs">
+
+  <select id="score_card">
+    SELECT title, source_path, page_count, created_at, composer, lyricist, tempo
+    FROM score
+    WHERE id = #{score} AND account_id = #{account} AND deleted_at IS NULL
+  </select>
+
+  <select id="score_source_path">
+    SELECT source_path AS v
+    FROM score
+    WHERE id = #{score} AND account_id = #{account} AND deleted_at IS NULL
+  </select>
+
+  <select id="score_page_count">
+    SELECT page_count AS v
+    FROM score
+    WHERE id = #{score} AND account_id = #{account} AND deleted_at IS NULL
+  </select>
+
+  <update id="delete_score">
+    UPDATE score
+    SET deleted_at = now()
+    WHERE id = #{score} AND account_id = #{account} AND deleted_at IS NULL
+  </update>
+
+  <select id="latest_run">
+    SELECT id, status, engine_version, engine, progress, error, pages, passport, passport_confirmed, queued_at, started_at, finished_at
+    FROM run
+    WHERE score_id = #{score}
+    ORDER BY queued_at DESC, id DESC
+    LIMIT 1
+  </select>
+
+  <select id="latest_run_id">
+    SELECT id AS v
+    FROM run
+    WHERE score_id = #{score}
+    ORDER BY queued_at DESC, id DESC
+    LIMIT 1
+  </select>
+
+  <select id="latest_run_id_for_account">
+    SELECT r.id AS v
+    FROM run r
+    JOIN score s ON s.id = r.score_id
+    WHERE s.id = #{score} AND s.account_id = #{account} AND s.deleted_at IS NULL
+    ORDER BY r.queued_at DESC, r.id DESC
+    LIMIT 1
+  </select>
+
+  <update id="cancel_active_runs">
+    UPDATE run
+    SET status = 'canceled', error = #{reason}, finished_at = now()
+    WHERE score_id = #{score} AND status IN ('queued', 'running', 'confirm')
+      AND score_id IN (SELECT id FROM score WHERE account_id = #{account} AND deleted_at IS NULL)
+  </update>
+
+  <select id="list_exports">
+    SELECT id, kind, path
+    FROM export
+    WHERE run_id = #{run}
+    ORDER BY id
+  </select>
+
+  <select id="export_path_by_index">
+    SELECT path AS v
+    FROM export
+    WHERE run_id = #{run}
+    ORDER BY id
+    LIMIT 1 OFFSET #{index}
+  </select>
+
+  <select id="account_export_path">
+    SELECT e.path AS v
+    FROM export e
+    JOIN run r ON r.id = e.run_id
+    JOIN score s ON s.id = r.score_id
+    WHERE e.id = #{export} AND s.account_id = #{account} AND s.deleted_at IS NULL
+  </select>
+
+  <select id="list_edits_brief">
+    SELECT id, number, finished_at, created_at
+    FROM edit
+    WHERE run_id = #{run}
+    ORDER BY number
+  </select>
+
+  <select id="list_edits">
+    SELECT id, number, source, source_sha256, sha256, change, created_at, finished_at
+    FROM edit
+    WHERE run_id = #{run}
+    ORDER BY number
+  </select>
+
+  <select id="run_edit_path">
+    SELECT path AS v
+    FROM edit
+    WHERE id = #{edit} AND run_id = #{run}
+  </select>
+
+  <select id="score_edit_path">
+    SELECT e.path AS v
+    FROM edit e
+    JOIN run r ON r.id = e.run_id
+    JOIN score s ON s.id = r.score_id
+    WHERE e.id = #{edit} AND s.account_id = #{account} AND s.deleted_at IS NULL AND s.id::text = #{score}
+  </select>
+
+  <select id="saved_result">
+    SELECT sr.export_id, sr.saved_at, r.finished_at AS run_finished_at
+    FROM saved_result sr
+    LEFT JOIN export e ON e.id = sr.export_id
+    LEFT JOIN run r ON r.id = e.run_id
+    WHERE sr.score_id = #{score}
+      AND sr.score_id IN (SELECT id FROM score WHERE account_id = #{account} AND deleted_at IS NULL)
+  </select>
+
+  <select id="saved_export_path">
+    SELECT e.path AS v
+    FROM saved_result sr
+    JOIN export e ON e.id = sr.export_id
+    WHERE sr.score_id = #{score}
+      AND sr.score_id IN (SELECT id FROM score WHERE account_id = #{account} AND deleted_at IS NULL)
+  </select>
+
+  <insert id="save_latest_result">
+    INSERT INTO saved_result (score_id, export_id, saved_at, finished_at)
+    SELECT s.id, e.id, now(), now()
+    FROM score s
+    JOIN run r ON r.score_id = s.id
+    JOIN export e ON e.run_id = r.id
+    WHERE s.id = #{score} AND s.account_id = #{account} AND s.deleted_at IS NULL
+    ORDER BY e.id DESC
+    LIMIT 1
+    ON CONFLICT (score_id) DO UPDATE
+    SET export_id = EXCLUDED.export_id, saved_at = now(), finished_at = now()
+  </insert>
+
+  <select id="overrides">
+    SELECT passport_confirmed
+    FROM run
+    WHERE id = #{id}
+  </select>
+
+  <insert id="enqueue">
+    INSERT INTO run (score_id, status, pages, engine_version, engine, passport_confirmed)
+    VALUES (#{score}, 'queued', #{pages}::int4[], #{version}, #{engine}, #{passport}::jsonb)
+    RETURNING id, score_id, status, pages, engine_version, engine, model_set_id, progress, error, locked_by, locked_at, queued_at, started_at, finished_at
+  </insert>
+
+  <update id="dequeue">
+    UPDATE run
+    SET status = 'running', locked_by = #{worker}, locked_at = now(), started_at = now()
+    WHERE id = (
+      SELECT id FROM run WHERE status = 'queued' ORDER BY queued_at LIMIT 1 FOR UPDATE SKIP LOCKED
+    )
+    RETURNING id, score_id, status, pages, engine_version, engine, model_set_id, progress, error, locked_by, locked_at, queued_at, started_at, finished_at
+  </update>
+
+  <update id="complete">
+    UPDATE run
+    SET status = #{status}, error = #{err}, finished_at = now(), locked_by = NULL
+    WHERE id = #{id}
+  </update>
+
+  <update id="set_passport">
+    UPDATE run
+    SET passport = #{passport}::jsonb
+    WHERE id = #{id}
+  </update>
+
+  <update id="set_progress">
+    UPDATE run
+    SET progress = #{progress}
+    WHERE id = #{id}
+  </update>
+
+  <insert id="add_export">
+    INSERT INTO export (run_id, kind, path, sha256)
+    VALUES (#{run}, #{kind}, #{path}, decode(#{sha}, 'hex'))
+  </insert>
+
+  <insert id="save_page_status">
+    INSERT INTO run_page (run_id, page, status, measures, bad_measures, notes, seconds, warnings)
+    VALUES (#{run}, #{page}, #{status}, #{measures}, #{bad}, #{notes}, #{seconds}, #{warnings}::jsonb)
+    ON CONFLICT (run_id, page) DO UPDATE
+    SET status = EXCLUDED.status,
+        measures = EXCLUDED.measures,
+        bad_measures = EXCLUDED.bad_measures,
+        notes = EXCLUDED.notes,
+        seconds = EXCLUDED.seconds,
+        warnings = EXCLUDED.warnings
+  </insert>
+
+  <delete id="delete_saved_result">
+    DELETE FROM saved_result
+    WHERE score_id = #{score}
+      AND score_id IN (SELECT id FROM score WHERE account_id = #{account} AND deleted_at IS NULL)
+  </delete>
+
+</mapper>

@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"dieza-omr/internal/db"
+	"dieza-omr/internal/service"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -31,8 +32,8 @@ func (s *Server) handleDownloadExport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Проверка прав и путь к файлу
-	filePath, err := s.db.ExportPath(ctx, account.ID, runID, exportID)
-	if errors.Is(err, db.ErrNotFound) {
+	filePath, err := s.svc.ExportPathByID(ctx, account.ID, runID, exportID)
+	if errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "export not found", http.StatusNotFound)
 		return
 	}
@@ -66,8 +67,8 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Находим export по score ID и индексу
-	path, err := s.db.ScoreExportPathByIndex(ctx, account.ID, idParam, index)
-	if errors.Is(err, db.ErrNotFound) {
+	path, err := s.svc.ScoreExportPathByIndex(ctx, account.ID, idParam, index)
+	if errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "export not found", http.StatusNotFound)
 		return
 	}

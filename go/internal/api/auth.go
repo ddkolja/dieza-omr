@@ -6,12 +6,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"dieza-omr/internal/db"
+	"dieza-omr/internal/service"
 )
 
 type ctxKey int
@@ -71,11 +71,10 @@ func (s *Server) verifySession(ctx context.Context, sessionValue string) (*db.Ac
 		diezaUID = (diezaUID << 8) | int64(b)
 	}
 
-	// Поиск или создание пользователя
-	account, err := s.db.GetAccountByDiezaUID(ctx, diezaUID)
-	if errors.Is(err, db.ErrNotFound) {
-		// Создать нового
-		account, err = s.db.CreateAccount(ctx, diezaUID, "")
+	// Поиск или создание пользователя (сценарий сервиса).
+	account, err := s.svc.AccountByDiezaUID(ctx, diezaUID)
+	if errors.Is(err, service.ErrNotFound) {
+		return nil, nil
 	}
 	if err != nil {
 		return nil, err
@@ -89,19 +88,12 @@ func (s *Server) verifyToken(ctx context.Context, token string) (*db.Account, er
 	// Хеш токена
 	hash := sha256.Sum256([]byte(token))
 
-	// Поиск в базе
+	// Поиск в базе (сервис сам отмечает last_used).
 	hashHex := hex.EncodeToString(hash[:])
-	account, err := s.db.GetAccountByAPIToken(ctx, hashHex)
+	account, err := s.svc.AccountByAPIToken(ctx, hashHex)
 	if err != nil {
 		return nil, err
 	}
-
-	// Обновление last_used
-	go func() {
-		if err := s.db.TouchAPIToken(context.Background(), hashHex); err != nil {
-			log.Printf("touch api token: %v", err)
-		}
-	}()
 
 	return account, nil
 }

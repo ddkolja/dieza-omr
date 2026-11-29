@@ -117,12 +117,12 @@ func TestSavePageStatusUpserts(t *testing.T) {
 	run, _ := d.EnqueueRun(ctx, score, []int{1}, "v", "go", nil)
 
 	type page struct {
-		Status   string  `db:"status"`
-		Measures int     `db:"measures"`
-		Bad      int     `db:"bad_measures"`
-		Notes    int     `db:"notes"`
-		Seconds  float32 `db:"seconds"`
-		Warnings string  `db:"warnings"`
+		Status   string  `column:"status"`
+		Measures int     `column:"measures"`
+		Bad      int     `column:"bad_measures"`
+		Notes    int     `column:"notes"`
+		Seconds  float32 `column:"seconds"`
+		Warnings string  `column:"warnings"`
 	}
 	read := func() []page {
 		rows, err := db.Query[page](ctx, d, `SELECT status, measures, bad_measures, notes, seconds, warnings::text AS warnings FROM run_page WHERE run_id = #{r} ORDER BY page`, db.P("r", run.ID))

@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Модуль edits: правки запусков, подтверждение паспорта, возобновление и отмена.
+  В файле только SQL и теги разметки; бизнес-логика — в Go.
+  Незавершённые статусы перечисляются в тексте: ('queued', 'running', 'confirm').
+  Сравнения с «&lt;» в XML экранируются.
+-->
+<mapper namespace="edits">
+
+  <select id="run_ref">
+    SELECT r.score_id, r.status
+    FROM run r
+    JOIN score s ON s.id = r.score_id
+    WHERE r.id = #{run} AND s.account_id = #{account} AND s.deleted_at IS NULL
+  </select>
+
+  <select id="latest_active_run">
+    SELECT r.id, r.status
+    FROM run r
+    JOIN score s ON s.id = r.score_id
+    WHERE s.id = #{score} AND s.account_id = #{account} AND s.deleted_at IS NULL
+      AND r.status IN ('queued', 'running', 'confirm')
+    ORDER BY r.queued_at DESC, r.id DESC
+    LIMIT 1
+  </select>
+
+  <select id="latest_run_id_in_status">
+    SELECT r.id AS v
+    FROM run r
+    JOIN score s ON s.id = r.score_id
+    WHERE s.id = #{score} AND s.account_id = #{account} AND s.deleted_at IS NULL AND r.status = #{status}
+    ORDER BY r.queued_at DESC, r.id DESC
+    LIMIT 1
+  </select>
+
+  <update id="resume_run">
+    UPDATE run
+    SET status = 'queued', error = NULL, progress = 0, locked_by = NULL, locked_at = NULL
+    WHERE id = (
+      SELECT r.id FROM run r JOIN score s ON s.id = r.score_id
+      WHERE r.score_id = #{score} AND s.account_id = #{account} AND s.deleted_at IS NULL
+        AND r.status IN ('error', 'canceled')
+      ORDER BY r.queued_at DESC, r.id DESC LIMIT 1
+    )
+  </update>
+
+  <update id="cancel_run">
+    UPDATE run
+    SET status = 'canceled', error = #{reason}, finished_at = now(), locked_by = NULL
+    WHERE id = #{run} AND status IN ('queued', 'running', 'confirm')
+  </update>
+
+  <update id="confirm_run">
+    UPDATE run
+    SET passport_confirmed = #{passport}::jsonb, status = 'queued', progress = 0,
+        error = NULL, locked_by = NULL, locked_at = NULL
+    WHERE id = #{run} AND status = 'confirm'
+  </update>
+
+  <select id="saved_score_source">
+    SELECT e.run_id, e.path
+    FROM saved_result sr
+    JOIN score s ON s.id = sr.score_id
+    JOIN export e ON e.id = sr.export_id
+    JOIN run r ON r.id = e.run_id AND r.score_id = s.id
+    WHERE s.id::text = #{score} AND s.account_id = #{account} AND s.deleted_at IS NULL
+  </select>
+
+  <select id="latest_export_source">
+    WITH latest AS (
+      SELECT r.id FROM run r JOIN score s ON s.id = r.score_id
+      WHERE s.id::text = #{score} AND s.account_id = #{account} AND s.deleted_at IS NULL
+      ORDER BY r.queued_at DESC, r.id DESC LIMIT 1
+    )
+    SELECT e.run_id, e.path
+    FROM export e
+    JOIN latest l ON l.id = e.run_id
+    ORDER BY e.id
+    LIMIT 1 OFFSET #{index}
+  </select>
+
+  <select id="latest_edit_source">
+    WITH latest AS (
+      SELECT r.id FROM run r JOIN score s ON s.id = r.score_id
+      WHERE s.id::text = #{score} AND s.account_id = #{account} AND s.deleted_at IS NULL
+      ORDER BY r.queued_at DESC, r.id DESC LIMIT 1
+    )
+    SELECT e.run_id, e.path
+    FROM edit e
+    JOIN latest l ON l.id = e.run_id
+    WHERE e.id = #{edit}
+  </select>
+
+  <select id="lock_run">
+    SELECT id
+    FROM run
+    WHERE id = #{run}
+    FOR NO KEY UPDATE
+  </select>
+
+  <insert id="insert_pitch_edit">
+    INSERT INTO edit (id, run_id, source, source_sha256, sha256, path, change, note_id, pitch, number, finished_at)
+    VALUES (#{id}, #{run}, #{source}, decode(#{src_sha}, 'hex'), decode(#{sha}, 'hex'), #{path}, #{change}, #{note}, #{pitch},
+            (SELECT COALESCE(MAX(number), 0) + 1 FROM edit WHERE run_id = #{run}),
+            (SELECT finished_at FROM run WHERE id = #{run}))
+    RETURNING number AS v
+  </insert>
+
+</mapper>

@@ -18,7 +18,7 @@ func billingDB(t *testing.T) *db.DB {
 func entitlementUntil(t *testing.T, d *db.DB, accountID int64, source, ext string) (time.Time, bool) {
 	t.Helper()
 	rows, err := db.Query[struct {
-		Until time.Time `db:"valid_until"`
+		Until time.Time `column:"valid_until"`
 	}](context.Background(), d,
 		`SELECT valid_until FROM entitlement WHERE account_id = #{a} AND source = #{s} AND external_id = #{e}`,
 		db.P("a", accountID), db.P("s", source), db.P("e", ext))
@@ -59,8 +59,8 @@ func TestStripeSubscriptionLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	type sub struct {
-		Status string    `db:"status"`
-		End    time.Time `db:"current_period_end"`
+		Status string    `column:"status"`
+		End    time.Time `column:"current_period_end"`
 	}
 	rows, _ := db.Query[sub](ctx, d, `SELECT status, current_period_end FROM stripe_subscription WHERE account_id = #{a}`, db.P("a", acc.ID))
 	if len(rows) != 1 || rows[0].Status != "active" || !rows[0].End.Equal(end2) {

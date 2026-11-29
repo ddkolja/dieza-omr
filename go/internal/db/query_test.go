@@ -10,8 +10,8 @@ import (
 )
 
 type scratchRow struct {
-	ID    int64   `db:"id"`
-	Label *string `db:"label"`
+	ID    int64   `column:"id"`
+	Label *string `column:"label"`
 }
 
 func scratch(t *testing.T) *db.DB {

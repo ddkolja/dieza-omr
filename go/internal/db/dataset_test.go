@@ -21,11 +21,11 @@ func TestSyntheticPieceAndSamples(t *testing.T) {
 		t.Fatalf("same (title, origin) must return the same id: %d vs %d, %v", again, id, err)
 	}
 	type piece struct {
-		Origin  string `db:"origin"`
-		License string `db:"license"`
-		Level   string `db:"truth_level"`
-		Truth   string `db:"truth_path"`
-		Split   string `db:"split"`
+		Origin  string `column:"origin"`
+		License string `column:"license"`
+		Level   string `column:"truth_level"`
+		Truth   string `column:"truth_path"`
+		Split   string `column:"split"`
 	}
 	rows, _ := db.Query[piece](ctx, d, `SELECT origin, license, truth_level, truth_path, split FROM piece WHERE id = #{id}`, db.P("id", id))
 	if len(rows) != 1 || rows[0] != (piece{"synthetic", "owns", "pseudo", "/t/a2.musicxml", "train"}) {
