@@ -1,4 +1,6 @@
-# AGENTS.md — Проект по распознованию нот Dieza OMR
+# AGENTS.md — Проект по распознаванию нот Dieza OMR
+
+Единственный свод правил проекта. Перед работой прочитать: этот файл, `docs/trouble.md` (реестр проблем) и `docs/CICD.md`.
 Для поиска по коду и понимания структуры сначала вызывай codegraph_*. grep только если CodeGraph вернул пусто
 
 ## Документация (on-demand, не в постоянный context)
@@ -16,7 +18,7 @@
 
 ## Размещение md-файлов (конвенция)
 
-- **Проектные доки** ( относится: ARCHITECTURE, TESTING, UI, qa, format) — в `docs/`, коммитятся.
+- **Проектные доки** (ARCHITECTURE, TESTING, UI, qa, format, CICD) — в `docs/`, коммитятся.
 - **Личные/рабочие md** (планы фаз, заметки, черновики, fix-plan и т.п.) — в `.hermes/plans/` (не коммитятся; каталог скилла plan).
 
 ## Структура: где лежит Go-код
@@ -81,6 +83,7 @@ go/internal/dbtest  # одноразовая схема в dieza_omr_test для
 - Применять схему только через `atlas migrate apply` (обёртка `make migrate`); SQL-файлы вручную не запускать, применённые миграции не править.
 - Новый DDL: `atlas migrate diff <name>` либо новый файл + `atlas migrate hash`, затем `atlas migrate lint`.
 - Atlas — единственный runner: на проде baseline и миграции до `006` применены через `atlas-migrate.sh` (самописный `migrate.sh` удалён).
+- На проде миграции применяет автовыкладка (`deploy/ci/ci-deploy.sh`: `migrate status` → `apply`, только вперёд); вручную — `deploy/prod-deploy.sh --migrated`, команды и подготовка файлов — `docs/DATABASE.md`.
 
 ## Тестирование
 
@@ -88,6 +91,7 @@ go/internal/dbtest  # одноразовая схема в dieza_omr_test для
 - Моки через ручные stub'ы или gomock; table-driven tests для чистых функций.
 - Интеграционные тесты: `*_integration_test.go` с билд-тегом `//go:build integration`.
 - E2E-тесты (запуск полного приложения) — билд-тег `//go:build e2e`. Их запускает ТОЛЬКО главный планировщик один раз за фазу; исполнители/суб-агенты их не запускают. Команда: `go test -tags e2e ./...`.
+- Локальный `make check`: нужен ONNX Runtime (`brew install onnxruntime`, `ORT_SHARED_LIBRARY_PATH=/opt/homebrew/lib/libonnxruntime.dylib`); подробности и фикстуры (`three-pages.pdf` пустая, для смоука — `smoke-score.pdf`) — `docs/TESTING.md`.
 
 ## Зависимости и Git
 
@@ -102,7 +106,9 @@ go/internal/dbtest  # одноразовая схема в dieza_omr_test для
 - **«Сосна» (движок `go`) на `omr.dieza.net` распознаётся идеально** — подтверждено владельцем 2026-11-29 (повторно; больше не переспрашивать) (`docs/quality-log.md`). Любое изменение движка, просмотрщика (`app/static/score.js`) или слоя БД не должно ухудшить «Сосну». Результаты не на проде не считаются результатами: проверять на проде.
 - Перед правкой просмотрщика: `go test ./test/viewer_check` (Chrome headless; `VIEWER_XML=путь.musicxml go run ./test/viewer_check` — на выводе движка с прода). Не упрощать правила `breakWordsOverRests`, `dashChains`, единый размер шапки (`pageHead`) без замера на фикстурах «Сосна» и «Ныне отпущаеши».
 - **БД:** SQL только в `go/internal/db/queries/mappers/*.xml` (juice), HTTP-слой — через `go/internal/service`; правила — `docs/DATABASE.md`, раздел 10. После любых правок слоя данных — `go test ./internal/db/`.
-- **Прод-сервер** (ssh-алиас `sniper`, PostgreSQL 19 на `:5433`, база `dieza_omr`). Бинарники — `/opt/dieza-omr/bin/{api,worker}`, статика — `/home/ubuntu/dieza-omr/app/static`, сервисы `dieza-omr-api`, `dieza-omr-worker` (systemd, пользователь `ubuntu`). Перед записью в боевую БД — `pg_dump` (`/usr/lib/postgresql/19/bin/pg_dump`, по умолчанию стоит 17) в `/var/backups/dieza-omr/`. `deploy/deploy.sh` (предсобранные бинарники, root) не используется — только `deploy/prod-deploy.sh`.
+- **Открытый доступ (временно):** `OMR_OPEN_ACCESS=1` в `/opt/dieza-omr/.env` делает `Entitled` истинным для любого аккаунта (права в БД не меняются). Включён на проде по просьбе владельца «пока доводим до ума» — пока владелец не сказал иначе, оставлять как есть. **Закрыть:** убрать строку из `.env` (есть `.env.pre-openaccess`) и `systemctl restart dieza-omr-api`.
+- Подписывать cookie сессии боевым секретом и действовать от имени реальных аккаунтов нельзя; проверки на проде — в браузере владельца или по логам и БД (чтение).
+- **Прод-сервер** (ssh-алиас `sniper`, PostgreSQL 19 на `:5433`, база `dieza_omr`). Бинарники — `/opt/dieza-omr/bin/{api,worker}`, статика — `/home/ubuntu/dieza-omr/app/static`, сервисы `dieza-omr-api`, `dieza-omr-worker` (systemd, пользователь `ubuntu`). Перед записью в боевую БД — `pg_dump` (`/usr/lib/postgresql/19/bin/pg_dump`; в PATH по умолчанию стоит 17) в `/var/backups/dieza-omr/`. Ручной дамп: `sudo -u postgres /usr/lib/postgresql/19/bin/pg_dump -p 5433 -Fc dieza_omr | sudo tee /var/backups/dieza-omr/dieza_omr-pre-<метка>.dump >/dev/null` (`pg_dump -f` от `postgres` в этот каталог падает с Permission denied), проверка — `pg_restore -l`. Автовыкладка делает дамп сама перед миграциями (`predeploy-*.dump`, последние 30). `deploy/deploy.sh` (предсобранные бинарники, root) не используется — только автовыкладка, аварийно `deploy/prod-deploy.sh`.
 
 ## CI/CD и выкладка на прод (ОБЯЗАТЕЛЬНЫЙ процесс: GitHub Actions → сервер)
 
@@ -110,11 +116,11 @@ go/internal/dbtest  # одноразовая схема в dieza_omr_test для
 
 1. **Рабочий цикл ИИ после правки:** `make check` локально (с `OMR_TEST_DATABASE_URL`, тестовая БД, не боевая) → коммит → `git push origin main` → **дождаться результата Actions и проверить прод** (`gh run watch`, `gh run list`; затем прогон на проде по `docs/trouble.md`). Считать задачу сделанной можно только когда job `deploy` зелёный и проверка на проде выполнена.
 2. Пайплайн `.github/workflows/ci-cd.yml`: shellcheck, проверка миграций, gofmt изменённых файлов, `go build/vet/test` на одноразовом PostgreSQL, smoke (реальные API+worker+модель), сборка linux/amd64, выкладка, health-check, **автоматический откат при неудаче**, уведомление в Telegram. PR и ветки кроме `main` на прод не выкладываются.
-3. **Прод руками не менять и бинарники руками не копировать.** Исключение — авария при недоступном GitHub Actions: `deploy/prod-deploy.sh [--dry-run] [--no-check] [--migrated] api|worker|all|static` (требует `HEAD == origin/main`, чистое дерево), и затем записать причину в `docs/worklog.md`.
+3. **Прод руками не менять и бинарники руками не копировать.** Исключение — авария при недоступном GitHub Actions: `deploy/prod-deploy.sh [--dry-run] [--no-check] [--migrated] api|worker|all|static` (требует `HEAD == origin/main`, чистое дерево), и затем записать причину в `docs/worklog.md`. Перед перезапуском воркера вручную — проверить, что нет активных запусков (`run.status` в `queued`/`running`); автовыкладка это проверяет сама (ждёт до 10 минут).
 4. Одна выкладка за раз: `concurrency: omr-production-deploy` в Actions и `flock` на сервере. Не запускать выкладку, пока идёт другая; не перезапускать упавший deploy вслепую — сначала прочитать лог.
 5. **Миграции** — только вперёд и **обратно совместимые** с предыдущей версией кода (expand/contract): не удалять/переименовывать/менять тип/`SET NOT NULL` за одну выкладку (`deploy/ci/migration-lint.sh` это блокирует; исключение — `-- ci:allow-destructive <причина>`). Применённые миграции не править. Перед миграцией сервер сам делает `pg_dump` (`/var/backups/dieza-omr/predeploy-*.dump`); восстановление БД из дампа — только по решению владельца.
 6. **Откат:** автоматический при провале health-check; вручную — Actions → `rollback` или `ssh omr-deploy@СЕРВЕР rollback`. Схему БД откат не меняет.
-7. **Секреты** (`DEPLOY_*`, `TELEGRAM_*`) — только в GitHub Secrets; в репозиторий, логи, коммиты, чат не попадают. Ключ деплоя — отдельный пользователь `omr-deploy` с ограниченной командой; не расширять его права.
+7. **Секреты** (`DEPLOY_*`, `TELEGRAM_*`, ключи, `.env`) — только в GitHub Secrets/на сервере; не читать их в вывод, не коммитить и не писать в чат — в репозиторий, логи и коммиты они не попадают. Ключ деплоя — отдельный пользователь `omr-deploy` с ограниченной командой; не расширять его права.
 8. **Сервер общий:** на нём работают чужие проекты (sellbuy, cheki, avito, WordPress-сайты, docker, MariaDB, второй PostgreSQL). Выкладка трогает только `dieza-omr-{api,worker}`, `/opt/dieza-omr`, `app/static` OMR и БД `dieza_omr`. Не останавливать другие сервисы, не менять nginx/systemd/`.env` без отдельного решения владельца и аудита.
 9. **SSH на сервер:** не делать серию неудачных попыток входа — `fail2ban` блокирует IP (ban ≈ 10 минут, блокируется и владелец). Команды с опциями ssh в zsh собирать массивом или запускать через `bash -c`.
 10. **Результат считается только по проду** (`omr.dieza.net`): после выкладки поставить в очередь запуск того же скора, дождаться `done`, сверить с печатью и «Сосной»; итог записать в `docs/trouble.md`, ход работ — в `docs/worklog.md`.
