@@ -1,5 +1,7 @@
 -- 008_account_identity_telegram.sql: текущие аккаунты — вход через Telegram
 --
+-- ci:allow-destructive разовая коррекция данных: 007 разметила существующие аккаунты как dieza, переносим их в telegram по решению владельца. account_identity старый код не читает, dieza_uid он только пишет (NOT NULL снят в 007), поэтому откат кода не ломается.
+--
 -- Решение владельца (2026-11-30): все аккаунты, заведённые до появления
 -- account_identity, пришли через Telegram; dieza_uid до этого служил хранилищем
 -- ключа любого входа (Telegram id, hash(sub) Apple). Переносим ключ в identity
