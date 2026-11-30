@@ -1,0 +1,15 @@
+# Единые концы строк: LF. Миграции и atlas.sum хешируются по байтам,
+# поэтому CRLF в рабочей копии ломает checksum (`atlas migrate apply` → checksum mismatch).
+* text=auto eol=lf
+
+# Бинарные файлы — без преобразования.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.pdf binary
+*.zip binary
+*.onnx binary
+*.dump binary
+*.woff binary
+*.woff2 binary
