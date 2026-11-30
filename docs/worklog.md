@@ -81,3 +81,9 @@
 - Перечитан код входа на `main` (`6ca4b1b`): баг не исправлен; уточнена механика — `service.AccountByDiezaUID` при промахе создаёт аккаунт, поэтому возвращающийся пользователь попадает в зомби `dieza_uid=0`, а ошибка `UPDATE` только логируется. Та же коллизия возможна через Telegram (тот же `dieza_uid`).
 - `docs/trouble.md`: P0-2 расширен (механика, решение через `account_identity(provider, subject)`, ограничение по уже существующим Apple-аккаунтам), добавлены P0-9 (гонка в кэше Apple JWKS → `fatal error`, паники на форме токена) и P0-10 (`state`/`nonce` не проверяются → login CSRF); сводка обновлена: 49 открыто / 9 частично / 10 исправлено / 68 всего.
 - `docs/tarable.md`: те же пункты и уточнённые факты. Код не менялся; масштаб на проде не проверен (с этой машины `ssh sniper` не резолвится).
+
+### Ключ входа по провайдеру: миграция 007 (2026-11-30)
+- `migrations/007_account_identity.sql`: таблица `account_identity(account_id, provider, subject, email, email_verified, created_at, last_login)`, `PRIMARY KEY (provider, subject)`, `UNIQUE (account_id, provider)`; `account.dieza_uid` стал NULL-допустимым (остаётся ключом SSO dieza.net); бэкфилл существующих аккаунтов dieza.net (`dieza_uid` 1…999999999) — точно и без потери данных.
+- `atlas.sum` пересчитан (`atlas migrate hash`; atlas v1.4.3 скачан во временный каталог, локально не установлен) и сверен с blob-версиями файлов из `HEAD` — то есть с тем, что уедет на сервер; `atlas migrate validate` — ok.
+- `docs/DATABASE.md`: схема таблицы, соответствие коду, запись про `account.email` (почта — в `account_identity.email`).
+- Код входа не менялся: следующий шаг — слой данных (`GetAccountByIdentity`, создание аккаунта с привязкой) и три хендлера.

@@ -17,8 +17,10 @@
 
 - PostgreSQL 19 (и на локальной машине, и на сервере; проверено на 19.0), одна база на весь продукт; единственная схема
   приложения — `public` (проверяется при выкладке, `deploy/runtime-check.sh:12-13`).
-- Пользователи живут в едином входе dieza.net; здесь хранится только
-  `account.dieza_uid` и локальный профиль.
+- Пользователи входят через dieza.net, Telegram, Apple (и почту); в базе хранится
+  локальный профиль `account` и ключи входа `account_identity` — пара
+  `(provider, subject)`, уникальная для каждого способа входа. `account.dieza_uid`
+  остаётся ключом единого входа dieza.net и равен NULL для остальных провайдеров.
 - Файлы (исходники, результаты, правки, модели) в базе **не хранятся** —
   только пути в `OMR_STORAGE_PATH`. Content-addressing: одинаковые исходники не
   дублируются (`score.source_sha256`).
@@ -68,7 +70,8 @@ Ledger — таблица `atlas_schema_revisions.atlas_schema_revisions` (от�
 
 | Таблица | Назначение | Ключевое |
 |---|---|---|
-| `account` | локальный аккаунт | `id bigserial`, `dieza_uid bigint UNIQUE NOT NULL`, `display_name`, `is_admin`, `created_at`, `deleted_at` |
+| `account` | локальный аккаунт | `id bigserial`, `dieza_uid bigint UNIQUE NULL` (NULL для Apple/Telegram/почты), `display_name`, `is_admin`, `created_at`, `deleted_at` |
+| `account_identity` | ключ входа по провайдеру (007) | `provider` (`dieza`/`telegram`/`apple`/`email`), `subject` (dieza/telegram — десятичный id, apple — `sub`, email — адрес), `email` + `email_verified` для склейки по подтверждённой почте, `last_login`; `PRIMARY KEY(provider, subject)`, `UNIQUE(account_id, provider)` |
 | `entitlement` | любое право на распознавание | `source in (stripe,appstore,grant,promo)`, `external_id`, `valid_from/valid_until`, `UNIQUE(source, external_id, account_id)` |
 | `promo_code` | промокод | `code` PK, `days`, `max_uses NULL=без лимита`, `used`, `active` |
 | `api_token` | токены приложений | `token_hash bytea` PK, `account_id`, `last_used` |
@@ -134,6 +137,7 @@ gold|silver|pseudo|none`, `split in train|val|test`), `sample` (`piece_id`,
 | Таблица | Кто использует | Статус |
 |---|---|---|
 | `account` | `db.GetAccountBy*`, `CreateAccount`, `SetAdmin`; `sso.go`; `admin.go`; `billing.go` | используется |
+| `account_identity` | пока никто: миграция `007`, код входа переводится на `(provider, subject)` (P0-2) | создана, не читается |
 | `entitlement` | `db.Entitled`, `RedeemPromo`, `admin.go`, `billing.go` | используется |
 | `promo_code` | `db.RedeemPromo`, `admin.go` | используется |
 | `promo_redemption` | `db.RedeemPromo` | используется |
@@ -181,7 +185,7 @@ queued ──DequeueRun──► running ──worker──► done
 
 | Объект | Где используется | Последствие |
 |---|---|---|
-| `account.email` | поиск пользователя в админке (`db.SearchAccounts`) | колонки нет в миграциях, поэтому поиск идёт по `dieza_uid` и имени; раньше запрос по почте падал, а страница админки при поиске паниковала |
+| `account.email` | поиск пользователя в админке (`db.SearchAccounts`) | в `account` колонки нет; почта хранится в `account_identity.email` (007). Поиск в админке идёт по `dieza_uid` и имени; раньше запрос по почте падал, а страница админки при поиске паниковала |
 
 Одновременно `make migrate mode=check` сверяет схему БД с `migrations/` и
 сообщит о расхождении на базе, созданной вручную; код, обращающийся к объектам

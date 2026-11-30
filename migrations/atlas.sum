@@ -1,7 +1,8 @@
-h1:eR73LZF2IYBF3wCMlIh+WA9pC5+/MGkksKMhjA9aVlk=
+h1:1WjYiU6TLZVgY7MiVcofjmAkmTRG2vWZz2wwssh3Jzg=
 001_initial.sql h1:ZJW/vcFsYj3BbimuRyafrxAh1hc9IEVSBv9U7rkhtOo=
 002_support_promo.sql h1:G23OFe9QuxxLHk6V5lIwL82mei1/7ZQcsdR+vu7VhWc=
 003_edit_table.sql h1:r6cjwKc0wt4Gfimi+m3LHqLmhZoFlCIuH2Ei6qhtxxg=
 004_score_passport.sql h1:ymEWrfQWMLdnP2TSpj7dWxmd3o+buyZGD/XS1l0q8IQ=
 005_run_engine.sql h1:U+QB/P2n2o9f2X6u4nEEZSykKnEPAwcJj+serxYfLHI=
 006_billing.sql h1:yDj3CqmvtV6CrzbIHmzT0oMEEiXjGF7VB9QM1wp6gvM=
+007_account_identity.sql h1:iWMiUtHtt13627hLhe6hGeRx2XPQl+syVljt16RPXfM=
