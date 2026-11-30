@@ -22,9 +22,10 @@ type Server struct {
 	svc    *service.Service
 	router *chi.Mux
 
-	// Apple JWKS cache
-	appleJWKS        map[string]interface{}
-	appleJWKSFetched time.Time
+	// Кэш ключей Apple: разобранные ключи, время загрузки и мьютекс (одновременные
+	// входы не должны гонять map — иначе fatal error: concurrent map read and map write).
+	appleKeys        []appleKey
+	appleKeysFetched time.Time
 	appleJWKSMu      sync.Mutex
 }
 

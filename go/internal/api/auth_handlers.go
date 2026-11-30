@@ -219,14 +219,9 @@ func (s *Server) handleAuthApple(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
-// verifyAppleIDToken проверяет Apple ID token (JWT) через JWKS
+// verifyAppleIDToken проверяет Apple ID token (JWT) через JWKS.
+// Все значения из токена берутся с проверкой типа: битый токен даёт отказ, а не панику.
 func (s *Server) verifyAppleIDToken(ctx context.Context, idToken string) (map[string]interface{}, error) {
-	// Получаем JWKS от Apple (кэшируем)
-	jwks, err := s.getAppleJWKS(ctx)
-	if err != nil {
-		return nil, err
-	}
-
 	// Парсим заголовок чтобы найти kid
 	parts := strings.Split(idToken, ".")
 	if len(parts) != 3 {
@@ -234,40 +229,30 @@ func (s *Server) verifyAppleIDToken(ctx context.Context, idToken string) (map[st
 	}
 	headerBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("decode token header: %w", err)
 	}
 	var header map[string]interface{}
 	if err := json.Unmarshal(headerBytes, &header); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("decode token header: %w", err)
 	}
 	kid, _ := header["kid"].(string)
 	if kid == "" {
 		return nil, fmt.Errorf("no kid in header")
 	}
 
-	// Находим ключ
-	var keyData map[string]interface{}
-	for _, k := range jwks["keys"].([]interface{}) {
-		km := k.(map[string]interface{})
-		if km["kid"] == kid {
-			keyData = km
+	keys, err := s.appleKeysCached(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var pubKey *rsa.PublicKey
+	for _, k := range keys {
+		if k.kid == kid {
+			pubKey = &rsa.PublicKey{N: k.n, E: k.e}
 			break
 		}
 	}
-	if keyData == nil {
-		return nil, fmt.Errorf("key not found")
-	}
-
-	// Собираем RSA публичный ключ
-	nBytes, _ := base64.RawURLEncoding.DecodeString(keyData["n"].(string))
-	eBytes, _ := base64.RawURLEncoding.DecodeString(keyData["e"].(string))
-	var e int
-	for _, b := range eBytes {
-		e = e*256 + int(b)
-	}
-	pubKey := &rsa.PublicKey{
-		N: new(big.Int).SetBytes(nBytes),
-		E: e,
+	if pubKey == nil {
+		return nil, fmt.Errorf("apple key %s not found", kid)
 	}
 
 	// Верифицируем подпись
@@ -286,48 +271,114 @@ func (s *Server) verifyAppleIDToken(ctx context.Context, idToken string) (map[st
 		return nil, err
 	}
 
-	// Проверяем aud (client_id)
-	aud := claims["aud"]
-	if aud != s.cfg.AppleClientID {
+	// Проверяем aud (client_id): Apple может прислать строку или массив.
+	audOK := false
+	switch aud := claims["aud"].(type) {
+	case string:
+		audOK = aud == s.cfg.AppleClientID
+	case []interface{}:
+		for _, a := range aud {
+			if v, ok := a.(string); ok && v == s.cfg.AppleClientID {
+				audOK = true
+				break
+			}
+		}
+	}
+	if !audOK {
 		return nil, fmt.Errorf("invalid audience")
 	}
 
 	// Проверяем iss
-	iss := claims["iss"]
-	if iss != "https://appleid.apple.com" {
+	if iss, _ := claims["iss"].(string); iss != "https://appleid.apple.com" {
 		return nil, fmt.Errorf("invalid issuer")
 	}
 
 	// Проверяем exp
-	if exp, ok := claims["exp"].(float64); ok {
-		if time.Now().Unix() > int64(exp) {
-			return nil, fmt.Errorf("token expired")
-		}
+	exp, ok := claims["exp"].(float64)
+	if !ok {
+		return nil, fmt.Errorf("no exp in claims")
+	}
+	if time.Now().Unix() > int64(exp) {
+		return nil, fmt.Errorf("token expired")
 	}
 
-	// Проверяем nonce если есть (state)
+	// sub — ключ входа Apple; без него аутентифицировать некого.
+	if sub, _ := claims["sub"].(string); sub == "" {
+		return nil, fmt.Errorf("no sub in claims")
+	}
+
 	return claims, nil
 }
 
-// getAppleJWKS получает JWKS от Apple с кэшированием
-func (s *Server) getAppleJWKS(ctx context.Context) (map[string]interface{}, error) {
-	if s.appleJWKS != nil && time.Since(s.appleJWKSFetched) < 24*time.Hour {
-		return s.appleJWKS, nil
+// appleKey — разобранный публичный ключ Apple (kid + RSA-компоненты).
+type appleKey struct {
+	kid string
+	n   *big.Int
+	e   int
+}
+
+// appleKeysCached отдаёт ключи Apple из кэша (24 часа) или скачивает JWKS.
+// Мьютекс держится на всё время загрузки и на копирование среза: параллельные
+// первые входы получают консистентные ключи и не портят состояние гонкой.
+func (s *Server) appleKeysCached(ctx context.Context) ([]appleKey, error) {
+	s.appleJWKSMu.Lock()
+	defer s.appleJWKSMu.Unlock()
+
+	if len(s.appleKeys) > 0 && time.Since(s.appleKeysFetched) < 24*time.Hour {
+		return append([]appleKey(nil), s.appleKeys...), nil
 	}
+
 	client := &http.Client{Timeout: 10 * time.Second}
-	req, _ := http.NewRequestWithContext(ctx, "GET", "https://appleid.apple.com/auth/keys", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://appleid.apple.com/auth/keys", nil)
+	if err != nil {
+		return nil, fmt.Errorf("apple jwks request: %w", err)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("apple jwks: %w", err)
 	}
 	defer resp.Body.Close()
-	var jwks map[string]interface{}
-	if err := json.NewDecoder(resp.Body).Decode(&jwks); err != nil {
-		return nil, err
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("apple jwks: HTTP %d", resp.StatusCode)
 	}
-	s.appleJWKS = jwks
-	s.appleJWKSFetched = time.Now()
-	return jwks, nil
+
+	var body struct {
+		Keys []struct {
+			Kid string `json:"kid"`
+			N   string `json:"n"`
+			E   string `json:"e"`
+		} `json:"keys"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
+		return nil, fmt.Errorf("apple jwks: %w", err)
+	}
+
+	keys := make([]appleKey, 0, len(body.Keys))
+	for _, k := range body.Keys {
+		nBytes, err := base64.RawURLEncoding.DecodeString(k.N)
+		if err != nil {
+			return nil, fmt.Errorf("apple jwks: key %q: %w", k.Kid, err)
+		}
+		eBytes, err := base64.RawURLEncoding.DecodeString(k.E)
+		if err != nil {
+			return nil, fmt.Errorf("apple jwks: key %q: %w", k.Kid, err)
+		}
+		var e int
+		for _, b := range eBytes {
+			e = e<<8 | int(b)
+		}
+		if len(nBytes) == 0 || e == 0 {
+			return nil, fmt.Errorf("apple jwks: key %q пустой", k.Kid)
+		}
+		keys = append(keys, appleKey{kid: k.Kid, n: new(big.Int).SetBytes(nBytes), e: e})
+	}
+	if len(keys) == 0 {
+		return nil, fmt.Errorf("apple jwks: нет ключей")
+	}
+
+	s.appleKeys = keys
+	s.appleKeysFetched = time.Now()
+	return append([]appleKey(nil), keys...), nil
 }
 
 // newToken создаёт токен для приложения (Bearer)

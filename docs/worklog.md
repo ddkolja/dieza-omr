@@ -96,3 +96,8 @@
 - `.gitattributes`: LF для всех текстовых файлов, рабочая копия переведена в LF — `atlas migrate hash` локально совпадает с `atlas.sum` в репозитории (раньше CRLF давал `checksum mismatch`).
 - Локальная проверка: PostgreSQL 18 (`localhost:5432`), применены `001`–`008` на чистой `dieza_mig_test`, бэкфилл проверен на тестовых строках; `go test ./internal/db/` и `go test ./internal/api/ -run TestAppleIdentityBySubject` — зелёные.
 - Не проверено локально: `-race` (на Windows нет cgo/gcc) и полный `make check` с Verovio/ONNX — прогонит CI.
+
+### Кэш ключей Apple — P0-9 (2026-11-30)
+- `getAppleJWKS` (map без блокировки → `fatal error: concurrent map read and map write`) заменён на `appleKeysCached`: разобранные `[]appleKey` под `s.appleJWKSMu`, проверка `StatusCode`, ограничение тела ответа, копия среза наружу.
+- `verifyAppleIDToken`: `sub`/`n`/`e`/`aud`/`exp` с проверкой типа, `aud` строкой и массивом, обязательный `sub`; битый токен → отказ вместо паники. Тест `TestVerifyAppleIDToken` покрывает валидный токен, `aud` массивом, отсутствие `sub`/`exp`, чужой `aud`/`iss`, просрочку, чужую подпись и мусор.
+- `-race` локально недоступен (Windows без cgo); тест гонки — в CI.
