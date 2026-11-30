@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -61,7 +62,7 @@ func (s *Server) accountFromRequest(r *http.Request) (*db.Account, error) {
 	}
 	if c, e := r.Cookie("sid"); e == nil && c.Value != "" {
 		if uid := s.diezaSID(c.Value); uid > 0 {
-			return s.getOrCreateAccount(ctx, uid, "", "dieza")
+			return s.getOrCreateAccount(ctx, "dieza", strconv.FormatInt(uid, 10), "", &uid)
 		}
 	}
 	if c, e := r.Cookie("dn_sso"); e == nil && c.Value != "" {
@@ -70,7 +71,7 @@ func (s *Server) accountFromRequest(r *http.Request) (*db.Account, error) {
 			if name == "" {
 				name = p.Login
 			}
-			acc, err := s.getOrCreateAccount(ctx, p.UID, name, "dieza")
+			acc, err := s.getOrCreateAccount(ctx, "dieza", strconv.FormatInt(p.UID, 10), name, &p.UID)
 			if err != nil {
 				return nil, err
 			}

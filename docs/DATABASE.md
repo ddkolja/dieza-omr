@@ -21,6 +21,10 @@
   локальный профиль `account` и ключи входа `account_identity` — пара
   `(provider, subject)`, уникальная для каждого способа входа. `account.dieza_uid`
   остаётся ключом единого входа dieza.net и равен NULL для остальных провайдеров.
+  Миграция `008` перенесла существующие аккаунты в `provider='telegram'` (решение
+  владельца: регистрация была через Telegram) и очистила `dieza_uid`; чтение
+  `account.dieza_uid` в запросах оборачивается в `coalesce(..., 0)`, чтобы NULL не
+  терялся в Go-структуре (`int64`).
 - Файлы (исходники, результаты, правки, модели) в базе **не хранятся** —
   только пути в `OMR_STORAGE_PATH`. Content-addressing: одинаковые исходники не
   дублируются (`score.source_sha256`).
@@ -137,7 +141,7 @@ gold|silver|pseudo|none`, `split in train|val|test`), `sample` (`piece_id`,
 | Таблица | Кто использует | Статус |
 |---|---|---|
 | `account` | `db.GetAccountBy*`, `CreateAccount`, `SetAdmin`; `sso.go`; `admin.go`; `billing.go` | используется |
-| `account_identity` | пока никто: миграция `007`, код входа переводится на `(provider, subject)` (P0-2) | создана, не читается |
+| `account_identity` | `db.GetAccountByIdentity`, `CreateAccountWithIdentity`; `service.AccountByIdentity`; вход dieza/telegram/apple (P0-2) | используется |
 | `entitlement` | `db.Entitled`, `RedeemPromo`, `admin.go`, `billing.go` | используется |
 | `promo_code` | `db.RedeemPromo`, `admin.go` | используется |
 | `promo_redemption` | `db.RedeemPromo` | используется |

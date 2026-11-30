@@ -3,6 +3,7 @@ package db_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -226,16 +227,87 @@ func TestAPITokenLookup(t *testing.T) {
 	}
 }
 
-func TestSetAccountDiezaUID(t *testing.T) {
+func TestAccountIdentity(t *testing.T) {
 	d := dbtest.Open(t)
 	ctx := context.Background()
-	acc := dbtest.Account(t, d, 9651)
-	if err := d.SetAccountDiezaUID(ctx, acc.ID, 424242); err != nil {
-		t.Fatal(err)
+
+	sub := "001234.abcdef.0001" // sub Apple — строка, в dieza_uid не помещается
+	first, err := d.CreateAccountWithIdentity(ctx, "apple", sub, nil, "Анна")
+	if err != nil {
+		t.Fatalf("create with identity: %v", err)
 	}
-	got, err := d.GetAccountByDiezaUID(ctx, 424242)
-	if err != nil || got.ID != acc.ID {
-		t.Fatalf("after SetAccountDiezaUID: %+v, %v", got, err)
+	if first.DiezaUID != 0 {
+		t.Fatalf("Apple-аккаунт не должен занимать dieza_uid: %d", first.DiezaUID)
+	}
+
+	// Повторный вход — тот же аккаунт.
+	again, err := d.GetAccountByIdentity(ctx, "apple", sub)
+	if err != nil || again.ID != first.ID {
+		t.Fatalf("find by identity: %+v, %v", again, err)
+	}
+
+	// Тот же subject у другого провайдера — другой аккаунт, пространства не смешиваются.
+	other, err := d.CreateAccountWithIdentity(ctx, "telegram", sub, nil, "Борис")
+	if err != nil || other.ID == first.ID {
+		t.Fatalf("same subject of another provider: %+v, %v", other, err)
+	}
+
+	// Гонка: повторная привязка занятого ключа — ErrIdentityTaken, второй аккаунт откатывается.
+	if _, err := d.CreateAccountWithIdentity(ctx, "apple", sub, nil, "дубль"); !errors.Is(err, db.ErrIdentityTaken) {
+		t.Fatalf("second bind: want ErrIdentityTaken, got %v", err)
+	}
+
+	// Единый вход dieza.net: пишет dieza_uid и находится и по identity, и по UID.
+	uid := int64(424242)
+	dz, err := d.CreateAccountWithIdentity(ctx, "dieza", "424242", &uid, "Владелец")
+	if err != nil {
+		t.Fatalf("dieza identity: %v", err)
+	}
+	if dz.DiezaUID != uid {
+		t.Fatalf("dieza account must keep dieza_uid: %+v", dz)
+	}
+	if byUID, err := d.GetAccountByDiezaUID(ctx, uid); err != nil || byUID.ID != dz.ID {
+		t.Fatalf("by dieza uid: %+v, %v", byUID, err)
+	}
+	if byID, err := d.GetAccountByIdentity(ctx, "dieza", "424242"); err != nil || byID.ID != dz.ID {
+		t.Fatalf("by identity: %+v, %v", byID, err)
+	}
+
+	// Параллельные первые входы одного человека: ровно один аккаунт, остальные получают
+	// ErrIdentityTaken и перечитывают его (в API это делает service.AccountByIdentity).
+	const parallel = 8
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	ids := map[int64]bool{}
+	taken := 0
+	for i := 0; i < parallel; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			acc, err := d.CreateAccountWithIdentity(ctx, "apple", "sub-race", nil, "гонка")
+			mu.Lock()
+			defer mu.Unlock()
+			if errors.Is(err, db.ErrIdentityTaken) {
+				taken++
+				return
+			}
+			if err != nil {
+				t.Errorf("parallel create: %v", err)
+				return
+			}
+			ids[acc.ID] = true
+		}()
+	}
+	wg.Wait()
+	if len(ids) != 1 || taken != parallel-1 {
+		t.Fatalf("parallel first sign-ins: created %d accounts, taken %d, want 1 and %d", len(ids), taken, parallel-1)
+	}
+	final, err := d.GetAccountByIdentity(ctx, "apple", "sub-race")
+	if err != nil {
+		t.Fatalf("find after race: %v", err)
+	}
+	if !ids[final.ID] {
+		t.Fatalf("identity points to account %d, created was %v", final.ID, ids)
 	}
 }
 

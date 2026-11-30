@@ -107,10 +107,47 @@ func (d *DB) TouchAPIToken(ctx context.Context, tokenHashHex string) error {
 	return err
 }
 
-// SetAccountDiezaUID записывает внешний идентификатор аккаунта (вход через Apple).
-func (d *DB) SetAccountDiezaUID(ctx context.Context, accountID, diezaUID int64) error {
-	_, err := juice.ExecContext(ctx, d.j.Engine(), "account.set_dieza_uid", juice.H{"id": accountID, "uid": diezaUID})
-	return err
+// GetAccountByIdentity находит аккаунт по ключу входа (provider, subject); ErrNotFound, если его нет.
+func (d *DB) GetAccountByIdentity(ctx context.Context, provider, subject string) (*Account, error) {
+	account, err := juice.QueryContext[Account](ctx, d.j.Engine(), "account.find_identity",
+		juice.H{"provider": provider, "subject": subject})
+	if err != nil {
+		return nil, err
+	}
+	return &account, nil
+}
+
+// CreateAccountWithIdentity создаёт аккаунт и привязывает к нему ключ входа в одной транзакции.
+// diezaUID передаётся только для единого входа dieza.net; для Apple/Telegram — nil.
+// При гонке (ключ уже занят) транзакция откатывается вместе с созданным аккаунтом и
+// возвращается ErrIdentityTaken — вызывающий перечитывает аккаунт через GetAccountByIdentity.
+func (d *DB) CreateAccountWithIdentity(ctx context.Context, provider, subject string, diezaUID *int64, displayName string) (*Account, error) {
+	var created *Account
+	err := d.InTx(ctx, func(tx *Tx) error {
+		account, err := juice.QueryContext[Account](ctx, tx.tx, "account.create",
+			juice.H{"uid": diezaUID, "name": displayName})
+		if err != nil {
+			return fmt.Errorf("create account: %w", err)
+		}
+		res, err := juice.ExecContext(ctx, tx.tx, "account.bind_identity",
+			juice.H{"account": account.ID, "provider": provider, "subject": subject})
+		if err != nil {
+			return fmt.Errorf("bind identity %s: %w", provider, err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("bind identity %s: %w", provider, err)
+		}
+		if n == 0 {
+			return ErrIdentityTaken
+		}
+		created = &account
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return created, nil
 }
 
 // Score представляет загруженную партитуру.

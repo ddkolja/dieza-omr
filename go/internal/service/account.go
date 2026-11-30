@@ -9,18 +9,26 @@ import (
 	"dieza-omr/internal/db"
 )
 
-// AccountByDiezaUID находит аккаунт единого входа или создаёт его при первом входе.
-func (s *Service) AccountByDiezaUID(ctx context.Context, diezaUID int64) (*db.Account, error) {
-	account, err := s.db.GetAccountByDiezaUID(ctx, diezaUID)
-	if errors.Is(err, db.ErrNotFound) {
-		account, err = s.db.CreateAccount(ctx, diezaUID, "")
-		if errors.Is(err, db.ErrNotFound) {
-			// Аккаунт исчез между выборкой и вставкой — трактуем как «не найден».
-			return nil, ErrNotFound
-		}
+// AccountByIdentity находит аккаунт по ключу входа (provider, subject) или создаёт его
+// при первом входе. diezaUID передаётся только для единого входа dieza.net (nil для
+// Apple/Telegram). Одновременные первые входы одного человека дают один аккаунт:
+// проигравший гонку перечитывает уже созданный.
+func (s *Service) AccountByIdentity(ctx context.Context, provider, subject, displayName string, diezaUID *int64) (*db.Account, error) {
+	account, err := s.db.GetAccountByIdentity(ctx, provider, subject)
+	if err == nil {
+		return account, nil
+	}
+	if !errors.Is(err, db.ErrNotFound) {
+		return nil, fmt.Errorf("account by identity %s: %w", provider, err)
+	}
+
+	account, err = s.db.CreateAccountWithIdentity(ctx, provider, subject, diezaUID, displayName)
+	if errors.Is(err, db.ErrIdentityTaken) {
+		// Ключ привязал параллельный вход — отдаём его аккаунт.
+		account, err = s.db.GetAccountByIdentity(ctx, provider, subject)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("account by dieza uid: %w", err)
+		return nil, fmt.Errorf("create account by identity %s: %w", provider, err)
 	}
 	return account, nil
 }
@@ -44,14 +52,6 @@ func (s *Service) AccountByID(ctx context.Context, accountID int64) (*db.Account
 		return nil, fmt.Errorf("account by id: %w", err)
 	}
 	return account, nil
-}
-
-// SetAccountDiezaUID привязывает внешний идентификатор аккаунта (вход через Apple).
-func (s *Service) SetAccountDiezaUID(ctx context.Context, accountID, diezaUID int64) error {
-	if err := s.db.SetAccountDiezaUID(ctx, accountID, diezaUID); err != nil {
-		return fmt.Errorf("set dieza uid: %w", err)
-	}
-	return nil
 }
 
 // SearchAccounts ищет аккаунты по подстроке для админки.

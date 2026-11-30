@@ -87,3 +87,12 @@
 - `atlas.sum` пересчитан (`atlas migrate hash`; atlas v1.4.3 скачан во временный каталог, локально не установлен) и сверен с blob-версиями файлов из `HEAD` — то есть с тем, что уедет на сервер; `atlas migrate validate` — ok.
 - `docs/DATABASE.md`: схема таблицы, соответствие коду, запись про `account.email` (почта — в `account_identity.email`).
 - Код входа не менялся: следующий шаг — слой данных (`GetAccountByIdentity`, создание аккаунта с привязкой) и три хендлера.
+
+### Вход по `(provider, subject)` — P0-2 (2026-11-30)
+- Решение владельца: текущие аккаунты — вход через Telegram. Миграция `008` переносит `dieza_uid` в `account_identity` как `provider='telegram'` и очищает `dieza_uid`; `007` остаётся в истории (её разметка `dieza` была неверна и удалена в `008`; на прод уехала деплоем `551f43f`).
+- Схема: `account_identity` (`PRIMARY KEY (provider, subject)`, `UNIQUE (account_id, provider)`), `account.dieza_uid` NULL; чтение — `coalesce(dieza_uid, 0)`, чтобы Go-структура осталась `int64`.
+- Код: `db.GetAccountByIdentity`, `db.CreateAccountWithIdentity` (одна транзакция; при занятом ключе откат + `ErrIdentityTaken`), `service.AccountByIdentity` (при гонке перечитывает), все точки входа переведены на `(provider, subject)`: dieza (`sid`, `dn_sso`, старый cookie) — UID десятичной строкой, Telegram — его id, Apple — `sub`. `hashString` и `SetAccountDiezaUID` удалены.
+- Тесты: `TestAccountIdentity` (db: одинаковый subject у разных провайдеров → разные аккаунты, повторный вход → тот же, 8 параллельных первых входов → один аккаунт), `TestAppleIdentityBySubject` (API: два `sub` → два аккаунта, повторный вход → тот же, Telegram id == UID dieza.net → разные аккаунты).
+- `.gitattributes`: LF для всех текстовых файлов, рабочая копия переведена в LF — `atlas migrate hash` локально совпадает с `atlas.sum` в репозитории (раньше CRLF давал `checksum mismatch`).
+- Локальная проверка: PostgreSQL 18 (`localhost:5432`), применены `001`–`008` на чистой `dieza_mig_test`, бэкфилл проверен на тестовых строках; `go test ./internal/db/` и `go test ./internal/api/ -run TestAppleIdentityBySubject` — зелёные.
+- Не проверено локально: `-race` (на Windows нет cgo/gcc) и полный `make check` с Verovio/ONNX — прогонит CI.

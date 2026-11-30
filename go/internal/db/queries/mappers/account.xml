@@ -11,7 +11,7 @@
 <mapper namespace="account">
 
   <select id="find">
-    SELECT id, dieza_uid, display_name, is_admin, created_at, deleted_at
+    SELECT id, coalesce(dieza_uid, 0) AS dieza_uid, display_name, is_admin, created_at, deleted_at
     FROM account
     WHERE deleted_at IS NULL
     <if test="id != nil">AND id = #{id}</if>
@@ -21,17 +21,27 @@
   <insert id="create">
     INSERT INTO account (dieza_uid, display_name)
     VALUES (#{uid}, #{name})
-    RETURNING id, dieza_uid, display_name, is_admin, created_at, deleted_at
+    RETURNING id, coalesce(dieza_uid, 0) AS dieza_uid, display_name, is_admin, created_at, deleted_at
   </insert>
 
-  <update id="set_dieza_uid">
-    UPDATE account
-    SET dieza_uid = #{uid}
-    WHERE id = #{id}
-  </update>
+  <!-- find_identity: вход по паре (provider, subject); provider — dieza/telegram/apple/email.
+       dieza_uid в ответе обнуляется для аккаунтов без единого входа dieza.net. -->
+  <select id="find_identity">
+    SELECT a.id, coalesce(a.dieza_uid, 0) AS dieza_uid, a.display_name, a.is_admin, a.created_at, a.deleted_at
+    FROM account_identity i
+    JOIN account a ON a.id = i.account_id
+    WHERE i.provider = #{provider} AND i.subject = #{subject} AND a.deleted_at IS NULL
+  </select>
+
+  <!-- bind_identity: привязка ключа входа. DO NOTHING при гонке — вызывающий перечитывает find_identity. -->
+  <insert id="bind_identity">
+    INSERT INTO account_identity (account_id, provider, subject)
+    VALUES (#{account}, #{provider}, #{subject})
+    ON CONFLICT DO NOTHING
+  </insert>
 
   <select id="by_api_token">
-    SELECT a.id, a.dieza_uid, a.display_name, a.is_admin, a.created_at, a.deleted_at
+    SELECT a.id, coalesce(a.dieza_uid, 0) AS dieza_uid, a.display_name, a.is_admin, a.created_at, a.deleted_at
     FROM api_token t
     JOIN account a ON a.id = t.account_id
     WHERE t.token_hash = decode(#{hash}, 'hex') AND a.deleted_at IS NULL
@@ -50,7 +60,7 @@
   <select id="search">
     SELECT id, dieza_uid, display_name
     FROM account
-    WHERE dieza_uid::text ILIKE #{pattern} OR display_name ILIKE #{pattern}
+    WHERE coalesce(dieza_uid, 0)::text ILIKE #{pattern} OR display_name ILIKE #{pattern}
     ORDER BY id
     LIMIT #{limit}
   </select>

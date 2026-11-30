@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -19,6 +20,9 @@ import (
 // Это встроенная ошибка database/sql (juice возвращает её из QueryContext без строк),
 // поэтому отдельного собственного значения не заводим.
 var ErrNotFound = sql.ErrNoRows
+
+// ErrIdentityTaken — ключ входа (provider, subject) уже привязан к другому аккаунту.
+var ErrIdentityTaken = errors.New("identity already bound")
 
 // IntArray — колонка int4[] как []int. Пустой и NULL-массив читаются как nil/пустой срез.
 type IntArray []int

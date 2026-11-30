@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"dieza-omr/internal/db"
@@ -72,7 +73,7 @@ func (s *Server) verifySession(ctx context.Context, sessionValue string) (*db.Ac
 	}
 
 	// Поиск или создание пользователя (сценарий сервиса).
-	account, err := s.svc.AccountByDiezaUID(ctx, diezaUID)
+	account, err := s.svc.AccountByIdentity(ctx, "dieza", strconv.FormatInt(diezaUID, 10), "", &diezaUID)
 	if errors.Is(err, service.ErrNotFound) {
 		return nil, nil
 	}

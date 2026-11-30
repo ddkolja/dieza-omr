@@ -9,7 +9,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -22,7 +21,6 @@ import (
 	"time"
 
 	"dieza-omr/internal/db"
-	"dieza-omr/internal/service"
 )
 
 const (
@@ -72,7 +70,7 @@ func (s *Server) handleAuthApp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Ищем или создаём аккаунт
-	acc, err := s.getOrCreateAccount(ctx, uid, name, "dieza")
+	acc, err := s.getOrCreateAccount(ctx, "dieza", strconv.FormatInt(uid, 10), name, &uid)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -110,7 +108,7 @@ func (s *Server) handleAuthTelegram(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Ищем или создаём аккаунт
-	acc, err := s.getOrCreateAccount(ctx, tgUser.ID, tgUser.Name, "telegram")
+	acc, err := s.getOrCreateAccount(ctx, "telegram", strconv.FormatInt(tgUser.ID, 10), tgUser.Name, nil)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -193,18 +191,12 @@ func (s *Server) handleAuthApple(w http.ResponseWriter, r *http.Request) {
 		name = strings.Split(email, "@")[0]
 	}
 
-	// Ищем или создаём аккаунт
-	acc, err := s.getOrCreateAccount(ctx, 0, name, "apple")
+	// Ключ входа Apple — sub из id_token; dieza_uid не занимаем.
+	acc, err := s.getOrCreateAccount(ctx, "apple", sub, name, nil)
 	if err != nil {
+		log.Printf("apple identity: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
-	}
-	// Обновляем apple_sub если есть
-	if acc.DiezaUID == 0 {
-		// Для Apple используем sub как уникальный ID (храним в dieza_uid или отдельно)
-		if err := s.svc.SetAccountDiezaUID(ctx, acc.ID, hashString(sub)); err != nil {
-			log.Printf("set apple uid: %v", err)
-		}
 	}
 
 	// Ставим cookie
@@ -336,16 +328,6 @@ func (s *Server) getAppleJWKS(ctx context.Context) (map[string]interface{}, erro
 	s.appleJWKS = jwks
 	s.appleJWKSFetched = time.Now()
 	return jwks, nil
-}
-
-// hashString создаёт int64 хеш из строки для dieza_uid
-func hashString(s string) int64 {
-	h := sha256.Sum256([]byte(s))
-	var n int64
-	for i := 0; i < 8; i++ {
-		n = (n << 8) | int64(h[i])
-	}
-	return n
 }
 
 // newToken создаёт токен для приложения (Bearer)
@@ -522,19 +504,10 @@ func (s *Server) diezaProfile(sidValue string) map[string]string {
 	return profile
 }
 
-// getOrCreateAccount находит или создаёт аккаунт
-func (s *Server) getOrCreateAccount(ctx context.Context, uid int64, name, provider string) (*db.Account, error) {
-	// Ищем существующий
-	acc, err := s.svc.AccountByDiezaUID(ctx, uid)
-	if err == nil {
-		return acc, nil
-	}
-	if !errors.Is(err, service.ErrNotFound) {
-		return nil, err
-	}
-
-	// Создаём новый
-	return s.svc.AccountCreate(ctx, uid, name)
+// getOrCreateAccount находит или создаёт аккаунт по ключу входа (provider, subject).
+// diezaUID заполняется только для единого входа dieza.net.
+func (s *Server) getOrCreateAccount(ctx context.Context, provider, subject, name string, diezaUID *int64) (*db.Account, error) {
+	return s.svc.AccountByIdentity(ctx, provider, subject, name, diezaUID)
 }
 
 // cookieValue создаёт подписанное значение cookie

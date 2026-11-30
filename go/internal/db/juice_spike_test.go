@@ -2,6 +2,7 @@ package db_test
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -62,16 +63,20 @@ func TestJuiceSpike(t *testing.T) {
 		t.Fatalf("find by id: got uid %d", byID.DiezaUID)
 	}
 
-	// update
-	if _, err := juice.ExecContext(ctx, d.Engine(), "account.set_dieza_uid", juice.H{
-		"id":  acc.ID,
-		"uid": uid2,
+	// insert + select по ключу входа (account_identity)
+	if _, err := juice.ExecContext(ctx, d.Engine(), "account.bind_identity", juice.H{
+		"account":  acc.ID,
+		"provider": "dieza",
+		"subject":  strconv.FormatInt(uid2, 10),
 	}); err != nil {
-		t.Fatalf("set dieza uid: %v", err)
+		t.Fatalf("bind identity: %v", err)
 	}
-	updated, err := juice.QueryContext[juiceAccount](ctx, d.Engine(), "account.find", juice.H{"id": acc.ID, "uid": nil})
-	if err != nil || updated.DiezaUID != uid2 {
-		t.Fatalf("after update: %+v, err=%v", updated, err)
+	bound, err := juice.QueryContext[juiceAccount](ctx, d.Engine(), "account.find_identity", juice.H{
+		"provider": "dieza",
+		"subject":  strconv.FormatInt(uid2, 10),
+	})
+	if err != nil || bound.ID != acc.ID {
+		t.Fatalf("after bind: %+v, err=%v", bound, err)
 	}
 
 	// враждебное значение не должно исполняться как SQL

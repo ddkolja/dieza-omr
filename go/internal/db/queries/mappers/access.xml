@@ -50,7 +50,7 @@
   </insert>
 
   <select id="list_active_grants">
-    SELECT e.account_id, a.dieza_uid, a.display_name, e.valid_until, e.note
+    SELECT e.account_id, coalesce(a.dieza_uid, 0) AS dieza_uid, a.display_name, e.valid_until, e.note
     FROM entitlement e
     JOIN account a ON a.id = e.account_id
     WHERE e.source IN ('grant', 'admin') AND e.valid_until > now()
