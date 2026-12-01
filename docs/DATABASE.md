@@ -175,13 +175,13 @@ queued ──DequeueRun──► running ──worker──► done
 ```
 
 - `confirm` объявлен в CHECK, читается API/UI, но **ни один код его не
-  выставляет** — этап «паспорт» не реализован (см. [tarable.md](tarable.md), P1-4).
+  выставляет** — этап «паспорт» не реализован (см. [trouble.md](trouble.md), P1-4).
 - `error` и `canceled` допускают повторную постановку: `handleRecognize` ставит
   новый `run`, старые незавершённые переводит в `canceled`
   (`api/runs.go:279-283`); `handleResume` возвращает `error/canceled` в `queued`
   без нового `run` (`api/edits.go:25-70`).
 - Reclaim зависших `running` отсутствует: `locked_at` нигде не проверяется
-  (см. [tarable.md](tarable.md), P0-5).
+  (см. [trouble.md](trouble.md), P0-5).
 
 ## 6. Расхождения схемы и кода (критично)
 
@@ -293,7 +293,7 @@ queued ──DequeueRun──► running ──worker──► done
 - Neon — внешний хостинг БД: ветка `production` в Neon **не** означает, что
   приложение уже на неё переключено. Текущий код и миграции проверены против
   локального PostgreSQL; факт работы на Neon не подтверждён.
-- Расхождения схемы (P0-1 в [tarable.md](tarable.md)) нужно закрыть миграцией
+- Расхождения схемы (P0-1 в [trouble.md](trouble.md)) нужно закрыть миграцией
   `004` **до** первого развёртывания на чистой базе Neon — иначе `/billing` и
   админка упадут.
 - Лимиты и стоимость (compute, storage, branches) определяются тарифом Neon;

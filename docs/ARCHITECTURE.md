@@ -96,7 +96,7 @@ API и worker — **разные процессы с общим доступом
 | `internal/db` | **Единственное место с SQL** (в XML-мапперах): подключение (juice поверх pgx/stdlib), репозиторий-методы по доменам (`db.go`, `score.go`, `runs.go`, `edits.go`, `billing.go`, `admin.go`, `worker.go`, `dataset.go`), очередь, транзакции (`InTx`) | Правила — [DATABASE.md, раздел 10](DATABASE.md#10-слой-доступа-к-данным-juice) |
 | `internal/worker` | Цикл обработки, конвейер страницы, экспорт | `EngineVersion = "dieza-go-1.1"` |
 | `internal/dieza` | Порт Python-движка: `.omr` reader, хорды, голоса, метры, MusicXML, ML-адаптер | Реальный движок; ~15 файлов |
-| `internal/ml` | U-Net: ORT-обёртки, тайлинг, извлечение символов, синтетика, данные обучения | Содержит **две** ORT-обёртки (см. tarable.md, P1-3) |
+| `internal/ml` | U-Net: ORT-обёртки, тайлинг, извлечение символов, синтетика, данные обучения | Содержит **две** ORT-обёртки (см. trouble.md, P1-3) |
 | `internal/omr` | Примитивы: `Staff`, `Bin`, линии, системы | Используется диагностикой (`go/cmd/omr-*`) |
 | `internal/evaluate` | Сравнение MusicXML с эталоном | CLI-диагностика |
 | `internal/config` | Env-конфиг | Часть полей не используется (`ModelPath`) |
@@ -140,7 +140,7 @@ error|interrupted`), `stage`, `progress`, `exports[].kind="score"`, `saved.at`,
 - **iOS/macOS** (`apple/ScoreOMR`). Базовый URL зашит: `https://omr.dieza.net`
   (`API.swift:74`); токен — `Authorization: Bearer`; чек App Store —
   заголовок `X-Dieza-AppStore`. **Контракт приложения и Go-сервера разошёлся**
-  (см. tarable.md, P0-4).
+  (см. trouble.md, P0-4).
 
 ### 5.3. Аутентификация (четыре независимых механизма)
 
@@ -243,7 +243,7 @@ edits/run_<runID>/edit_*.musicxml    правки высоты нот (API)
 ## 7. Проблемы
 
 Найденные архитектурные проблемы, их факты, последствия и критерии закрытия
-сведены в отдельный реестр — [tarable.md](tarable.md).
+сведены в отдельный реестр — [trouble.md](trouble.md).
 
 ## 8. Мёртвый и дублирующийся код (сводка)
 
