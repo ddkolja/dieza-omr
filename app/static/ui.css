@@ -267,3 +267,14 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;border:1px solid var(--lin
 .field select{max-width:140px}
 @media(max-width:1500px){.section-mark{display:none}}
 @media(max-width:1300px){.logo-name{display:none}.nav a{padding:0 6px;font-size:13px}.field select{max-width:118px}.select-btn{max-width:80px}}
+
+/* Логотипы: маленькая ссылка на главный сайт + крупный логотип сервиса (единое правило для всех сервисов DIEZA.NET) */
+.home-link{display:flex;align-items:center;gap:7px;color:var(--muted);text-decoration:none;flex:none;opacity:.85}
+.home-link:hover{opacity:1}
+.home-link .logo-icon{width:22px;height:22px;border-radius:6px;font-size:12px}
+.home-link .logo-name{font-size:11px;color:var(--muted)}
+.svc-logo{display:flex;align-items:center;gap:11px;color:var(--ink);text-decoration:none;flex:none}
+.svc-logo img{display:block;border-radius:12px}
+.svc-name{display:flex;flex-direction:column;gap:3px;font:900 22px/1 Unbounded,sans-serif;letter-spacing:.3px}
+.svc-name small{font:600 10px/1 Inter,sans-serif;letter-spacing:1.4px;color:var(--muted);text-transform:uppercase}
+@media(max-width:800px){.home-link .logo-name{display:none}.svc-name small{display:none}.svc-name{font-size:19px}}

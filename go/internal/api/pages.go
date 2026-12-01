@@ -74,7 +74,7 @@ func simplePage(w http.ResponseWriter, body string) {
 	w.Header().Set("Cache-Control", "no-store")
 	fmt.Fprintf(w, `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DIEZA.NET OMR</title><link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/fonts.css"><link rel="stylesheet" href="/static/paid.css"></head>
-<body><div class="card"><div class="logo"><i>♯</i><b>DIEZA<span>.NET</span> OMR</b></div>%s
+<body><div class="card"><a class="home-link" href="https://dieza.net/" title="DIEZA.NET — главный сайт"><i>♯</i><b>DIEZA<span>.NET</span></b></a><a class="svc-logo" href="/"><img src="/static/omr-logo.svg" alt=""><span><b>OMR</b><small>Распознавание нот</small></span></a>%s
 <p class="small"><a href="/privacy">Конфиденциальность</a> · <a href="/support">Поддержка</a></p></div></body></html>`, body)
 }
 
