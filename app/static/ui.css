@@ -281,7 +281,8 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;border:1px solid var(--lin
 
 /* Аккаунт в шапке: имя и «Выйти» / «Войти» */
 .account{display:flex;align-items:center;gap:10px;margin-left:auto;flex:none;font:600 13px Inter,sans-serif}
-.account-name{color:var(--ink);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.account-name{color:var(--ink);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:none;padding:6px 10px;border-radius:9px}
+.account-name:hover{background:#f3f4f8;color:var(--accent)}
 .account-in,.account-out{color:var(--accent);text-decoration:none;padding:6px 12px;border:1px solid var(--line);border-radius:9px;white-space:nowrap}
 .account-in:hover,.account-out:hover{border-color:var(--accent)}
 @media(max-width:800px){.account-name{display:none}}
