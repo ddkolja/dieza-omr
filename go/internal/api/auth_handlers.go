@@ -395,12 +395,14 @@ func (s *Server) newToken(account *db.Account) string {
 
 // handleAuthLogout выходит из аккаунта
 func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{
-		Name:   CookieName,
-		Value:  "",
-		Path:   "/",
-		MaxAge: -1,
-	})
+	// Свой cookie сервиса.
+	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true})
+	// Единый вход dieza.net: sid (сервис входа) и dn_sso (WordPress) общие на .dieza.net;
+	// без их очистки человек остаётся вошедшим и «Выйти» не работает.
+	for _, name := range []string{"sid", "dn_sso"} {
+		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", Domain: ".dieza.net", MaxAge: -1, HttpOnly: true, Secure: true})
+		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true})
+	}
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 

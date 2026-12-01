@@ -278,3 +278,10 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;border:1px solid var(--lin
 .svc-name{display:flex;flex-direction:column;gap:3px;font:900 22px/1 Unbounded,sans-serif;letter-spacing:.3px}
 .svc-name small{font:600 10px/1 Inter,sans-serif;letter-spacing:1.4px;color:var(--muted);text-transform:uppercase}
 @media(max-width:800px){.home-link .logo-name{display:none}.svc-name small{display:none}.svc-name{font-size:19px}}
+
+/* Аккаунт в шапке: имя и «Выйти» / «Войти» */
+.account{display:flex;align-items:center;gap:10px;margin-left:auto;flex:none;font:600 13px Inter,sans-serif}
+.account-name{color:var(--ink);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.account-in,.account-out{color:var(--accent);text-decoration:none;padding:6px 12px;border:1px solid var(--line);border-radius:9px;white-space:nowrap}
+.account-in:hover,.account-out:hover{border-color:var(--accent)}
+@media(max-width:800px){.account-name{display:none}}

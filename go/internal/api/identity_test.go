@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"dieza-omr/internal/config"
@@ -52,5 +54,30 @@ func TestAppleIdentityBySubject(t *testing.T) {
 	}
 	if tg.ID == dz.ID {
 		t.Fatalf("Telegram id %d совпал с UID dieza.net: один аккаунт %d", uid, dz.ID)
+	}
+}
+
+func TestAuthLogoutClearsSharedCookies(t *testing.T) {
+	s := &Server{}
+	rec := httptest.NewRecorder()
+	s.handleAuthLogout(rec, httptest.NewRequest(http.MethodGet, "/auth/logout", nil))
+	if rec.Code != http.StatusFound {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	got := map[string]bool{}
+	for _, c := range rec.Result().Cookies() {
+		if c.MaxAge >= 0 {
+			t.Fatalf("cookie %s не удаляется: MaxAge=%d", c.Name, c.MaxAge)
+		}
+		key := c.Name
+		if c.Domain != "" {
+			key += "@" + c.Domain
+		}
+		got[key] = true
+	}
+	for _, want := range []string{CookieName, "sid@dieza.net", "dn_sso@dieza.net", "sid", "dn_sso"} {
+		if !got[want] {
+			t.Errorf("нет Set-Cookie на удаление %q (есть %v)", want, got)
+		}
 	}
 }
