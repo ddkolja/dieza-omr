@@ -268,7 +268,8 @@
 - **Проблема:** схема существовала в двух видах — `migrations/*.sql` и фактическая БД; ручные `ALTER`/`CREATE INDEX` обнаруживались только следующим `migrate check` и блокировали выкладку. Правки данных шли отдельными незаписанными скриптами, повторный запуск мог продублировать строки. `migration-lint` ломался на правке ещё не применённой миграции (две упавшие выкладки 30.11) и требовал ручного маркера в SQL.
 - **Решение:** источник истины — `schema.hcl` (`schema.sql` — тот же DDL для `dbtest` и ревью), цепочка `001–009` заморожена. На проде автовыкладка: `atlas schema diff` → `deploy/ci/schema-lint.sh` (блокирует `DROP`/`RENAME`/смену типа/`SET NOT NULL`/`TRUNCATE`/`DELETE FROM`; исключение — непустой `deploy/atlas/ALLOW_DESTRUCTIVE` с причиной) → `atlas schema apply` → `deploy/ci/data-migrate.sh` (`data/*.sql`, таблица `data_migration`, checksum, одна транзакция на файл).
 - **Проверено:** Atlas v0.38 на PostgreSQL 18 — `schema.sql` ≡ `schema.hcl` (24 таблицы, 163 колонки), цепочка `001–009` ≡ `schema.hcl`; `tests/migrate.sh` (apply/no-op, сохранность данных, дрейф, lint, data-migrate), `schema-lint` на разрушающем плане, откат транзакции при ошибке в data-файле.
-- **Осталось:** выкладка на прод и проверка, что автовыкладка проходит шаг схемы (`schemas are synced`), data-миграций пока нет.
+- **На проде:** выложено `ee91a38` (run 47402238577), `009` применена старым серверным `ci-deploy.sh` через `atlas migrate apply` (`1 migration, 2 sql statements`), api/worker `active`, `/health` 200. Новые серверные скрипты (`schema-lint.sh`, `data-migrate.sh`, новый `ci-deploy.sh`) ждут ручного `deploy/ci/setup-server.sh` — до этого прод продолжает жить на `migrate apply`.
+- **Осталось:** ручной `setup-server.sh` (переход на `schema apply`), прогон «Сосны» на проде и сверка — за владельцем.
 
 ## Архитектура и безопасность (реестр Эрика; P0 → P1 → P2)
 
