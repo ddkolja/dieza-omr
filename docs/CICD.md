@@ -5,7 +5,7 @@
 ## Схема
 
 ```
-push → [test: shellcheck, migration-lint, gofmt, build, vet, go test + PG]
+push → [test: shellcheck, schema-lint, gofmt, build, vet, go test + PG]
      → [smoke: реальные API + worker + модель на пустой БД]
      → [build: linux/amd64, CGO, пакет omr-bundle.tgz + MANIFEST]   (только main)
      → [deploy: ssh omr-deploy → ci-entry.sh → sudo ci-deploy.sh]   (только main, одна выкладка за раз)
@@ -20,8 +20,9 @@ Pull request и push в другие ветки проходят только `t
 |---|---|
 | Пайплайн | `.github/workflows/ci-cd.yml`, откат вручную — `.github/workflows/rollback.yml` |
 | Серверная часть | `deploy/ci/ci-deploy.sh`, `deploy/ci/ci-entry.sh`, одноразовая настройка `deploy/ci/setup-server.sh` |
-| Проверка миграций | `deploy/ci/migration-lint.sh` |
-| На сервере | `/opt/dieza-omr/deploy/{ci-deploy.sh,ci-entry.sh}` (root), `/opt/dieza-omr/deployed.log`, `/opt/dieza-omr/rollback.state`, резервные копии `/var/backups/dieza-omr/predeploy-<sha7>-<время>.dump` |
+| Проверка схемы | `deploy/ci/schema-lint.sh` (разрушающие изменения), `deploy/atlas-schema.sh` (`schema diff/apply/verify`) |
+| Data-миграции | `deploy/ci/data-migrate.sh`, файлы `data/*.sql` |
+| На сервере | `/opt/dieza-omr/deploy/{ci-deploy.sh,ci-entry.sh}` и `/opt/dieza-omr/deploy/ci/{schema-lint.sh,data-migrate.sh}` (root), `/opt/dieza-omr/deployed.log`, `/opt/dieza-omr/rollback.state`, резервные копии `/var/backups/dieza-omr/predeploy-<sha7>-<время>.dump` |
 | Аварийный ручной путь | `deploy/prod-deploy.sh` (с машины владельца, тот же результат) |
 
 ## Безопасность доступа
@@ -52,23 +53,26 @@ Pull request и push в другие ветки проходят только `t
 2. Проверка пакета (см. выше) и свободного места (> 2 ГБ).
 3. Ожидание завершения запусков распознавания (`run.status='running'`, до 10 минут; иначе выкладка отменяется, ничего не тронуто).
 4. **Резервная копия БД всегда:** `pg_dump -Fc dieza_omr` → `/var/backups/dieza-omr/predeploy-<sha7>-<время>.dump` (хранятся последние 30).
-5. Миграции Atlas (`migrate status`, затем `apply`, только вперёд).
+5. **Схема (декларативный Atlas):** `atlas schema diff` целевой БД с `schema.hcl` → `deploy/ci/schema-lint.sh` (разрушающие операции без `deploy/atlas/ALLOW_DESTRUCTIVE` останавливают выкладку) → `atlas schema apply --auto-approve` → `deploy/ci/data-migrate.sh` (`data/*.sql`, один раз, с checksum). Только вперёд; реестр `atlas_schema_revisions` не обновляется.
 6. Резервные копии бинарников `<имя>.pre-<sha7>` и статики `app/static.pre-<sha7>` (последние 3), запись точки отката в `rollback.state`.
 7. Атомарная замена бинарников (`install` + `mv`), статика `rsync --delete`, перезапуск **только** `dieza-omr-api` и `dieza-omr-worker`. Остальные сервисы сервера (sellbuy, cheki, avito, WordPress, docker-проекты, MariaDB, второй PostgreSQL) не затрагиваются.
 8. **Health-check:** локальный `127.0.0.1:8142/health` = 200, nginx+TLS+API через loopback (`curl --resolve omr.dieza.net:443:127.0.0.1 https://omr.dieza.net/health`) = 200, оба сервиса `active`, в журналах нет `panic`/`fatal error` с момента перезапуска (до 90 с). Прямой запрос к публичному адресу с самого сервера отдаёт 403 (обращение к собственному внешнему IP), а с адресов GitHub-раннеров внешний `/health` тоже отвечает не 200 — поэтому внешний код на раннере только информационный; после выкладки в Actions подтверждаются версия и состояние сервисов (`status`), а внешняя проверка выполняется отдельно (правило 10 в `AGENTS.md`: проверка на проде с обычного адреса).
 9. **Автоматический откат при неудаче:** возвращаются бинарники и статика из `.pre-<sha7>`, сервисы перезапускаются, health проверяется снова; запись `auto-rollback` в `deployed.log`; выкладка помечается как провалившаяся (job `deploy` красный, Telegram: «выкладка НЕ прошла»).
 
-## Миграции и откат
+## Схема, data-миграции и откат
 
-Откат возвращает **код**, схема БД остаётся новой. Поэтому каждая миграция обязана быть обратно совместимой с предыдущей версией кода (expand/contract):
-- одно изменение схемы — одна миграция; **добавлять** таблицы/колонки (nullable или с DEFAULT), индексы;
-- **удаление/переименование/смена типа/`SET NOT NULL`/`TRUNCATE`/`DELETE`** — только двумя выкладками: сначала код перестаёт использовать, потом отдельная миграция удаляет;
-- `deploy/ci/migration-lint.sh` в CI блокирует правку/удаление применённых миграций и разрушающие операции в новых; исключение — строка `-- ci:allow-destructive <причина>` в самом файле.
-- Полное восстановление БД из дампа — **ручное** действие (потеряет данные, записанные после выкладки): `pg_restore` из `predeploy-*.dump`, только по решению владельца.
+Схема `public` описана декларативно в `schema.hcl`; на проде автовыкладка приводит БД к нему через `atlas schema apply`. Откат возвращает **код**, схема БД остаётся новой. Поэтому каждое изменение схемы обязано быть обратно совместимым с предыдущей версией кода (expand/contract):
+
+- **добавлять** таблицы/колонки (nullable или с DEFAULT), индексы — за одну выкладку;
+- **удаление/переименование/смена типа/`SET NOT NULL`/`TRUNCATE`/`DELETE`** — только двумя выкладками: сначала код перестаёт использовать объект, потом отдельная выкладка удаляет его;
+- `deploy/ci/schema-lint.sh` блокирует разрушающий план `schema diff`; исключение — непустой `deploy/atlas/ALLOW_DESTRUCTIVE` с причиной в первой строке, добавленный в том же изменении;
+- правки данных — `data/NNN_name.sql`; `deploy/ci/data-migrate.sh` применяет файл один раз, в одной транзакции с записью в `data_migration`, и отказывается применять изменённый файл (checksum не совпал);
+- цепочка `migrations/001–009` заморожена как история; новые DDL в неё не пишутся;
+- полное восстановление БД из дампа — **ручное** действие (потеряет данные, записанные после выкладки): `pg_restore` из `predeploy-*.dump`, только по решению владельца.
 
 ## Потеря данных и конфигураций
 
-Выкладка не трогает: `/opt/dieza-omr/.env*`, `/var/lib/dieza-omr` (загрузки, результаты), `/opt/dieza-omr/models`, `/opt/dieza-omr/engines`, nginx и systemd-юниты, БД (кроме применения миграций). Заменяются только `bin/{api,worker,omr-bars}` и `app/static`; перед этим всегда есть `.pre-<sha7>` и дамп БД.
+Выкладка не трогает: `/opt/dieza-omr/.env*`, `/var/lib/dieza-omr` (загрузки, результаты), `/opt/dieza-omr/models`, `/opt/dieza-omr/engines`, nginx и systemd-юниты, БД (кроме применения `schema.hcl` и data-миграций). Заменяются только `bin/{api,worker,omr-bars}` и `app/static`; перед этим всегда есть `.pre-<sha7>` и дамп БД.
 
 ## Тестовое окружение
 
@@ -85,7 +89,7 @@ Job `notify` пишет в Telegram на каждый push в `main`: успех
 
 ```sh
 # ключ сгенерирован отдельно; публичный — на сервер, приватный — в секрет DEPLOY_SSH_KEY
-scp deploy/ci/{ci-deploy.sh,ci-entry.sh,setup-server.sh} KEY.pub ubuntu@СЕРВЕР:/tmp/omr-ci-setup/
+scp deploy/ci/{ci-deploy.sh,ci-entry.sh,setup-server.sh,schema-lint.sh,data-migrate.sh} KEY.pub ubuntu@СЕРВЕР:/tmp/omr-ci-setup/
 ssh ubuntu@СЕРВЕР 'cd /tmp/omr-ci-setup && sudo sh setup-server.sh KEY.pub'
 ```
 
@@ -106,4 +110,4 @@ ssh ubuntu@СЕРВЕР 'cd /tmp/omr-ci-setup && sudo sh setup-server.sh KEY.pub
 
 - Защита ветки `main` (обязательные проверки, запрет force-push) на бесплатном тарифе приватного репозитория недоступна: дисциплина держится правилами `AGENTS.md`.
 - Deploy идёт без ручного подтверждения (environment с reviewers недоступен на бесплатном тарифе): любой push в `main` с зелёными проверками уходит на прод.
-- Откат схемы БД автоматически не выполняется (см. «Миграции и откат»).
+- Откат схемы и data-миграций автоматически не выполняется (см. «Схема, data-миграции и откат»).

@@ -8,7 +8,11 @@ case "${OMR_STORAGE_PATH:-}" in /*) ;; *) fail 'OMR_STORAGE_PATH must be absolut
 [ -d "$OMR_STORAGE_PATH" ] && [ -r "$OMR_STORAGE_PATH" ] && [ -w "$OMR_STORAGE_PATH" ] && [ -x "$OMR_STORAGE_PATH" ] || fail 'shared storage is not usable'
 # Suppress command output that may include connection details.
 export PGCONNECT_TIMEOUT=5 PGOPTIONS='-c statement_timeout=10000 -c default_transaction_read_only=on'
-OMR_ATLAS_DATABASE_URL=${OMR_ATLAS_DATABASE_URL:-$OMR_DATABASE_URL} sh "$bundle/atlas-migrate.sh" check >/dev/null 2>&1 || fail 'database or migration ledger not ready (run migration status separately)'
+# Схема БД должна совпадать со schema.hcl; нужен пустой OMR_ATLAS_DEV_URL (только чтение).
+[ -n "${OMR_ATLAS_DEV_URL:-}" ] || fail 'OMR_ATLAS_DEV_URL is required for the schema check'
+OMR_ATLAS_ROOT=$bundle OMR_ATLAS_DATABASE_URL=${OMR_ATLAS_DATABASE_URL:-$OMR_DATABASE_URL} \
+    sh "$bundle/atlas-schema.sh" diff 2>/dev/null | grep -q '^Schemas are synced' \
+    || fail 'schema drift: database does not match schema.hcl'
 schema=$(psql -XAtw -v ON_ERROR_STOP=1 -d "$OMR_DATABASE_URL" -c 'SELECT current_schema()' 2>/dev/null) || fail 'cannot check application search path'
 [ "$schema" = public ] || fail 'expected public as the application schema'
 deps=$(ldd "$bundle/bin/$role" 2>&1) || fail 'cannot inspect candidate dynamic dependencies'

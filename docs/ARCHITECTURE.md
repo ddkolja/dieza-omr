@@ -178,8 +178,8 @@ JWT сверяется с JWKS `https://appleid.apple.com/auth/keys`, `aud` =
 
 ### 5.5. PostgreSQL
 
-Пул `database/sql` (juice поверх pgx/stdlib): `MaxOpenConns=20`, `MaxIdleConns=2` (`go/internal/db/engine_juice.go`, `openJuice`). Миграции — Atlas (`make migrate`, `deploy/atlas-migrate.sh`,
-`atlas.hcl`, `migrations/atlas.sum`, ревизии в `atlas_schema_revisions`). Подробно — в
+Пул `database/sql` (juice поверх pgx/stdlib): `MaxOpenConns=20`, `MaxIdleConns=2` (`go/internal/db/engine_juice.go`, `openJuice`). Схема — декларативный Atlas (`schema.hcl`, `schema.sql`, `make schema-diff`/`schema-apply`, `deploy/atlas-schema.sh`;
+реестр `atlas_schema_revisions` заморожен на `009`), правки данных — `data/*.sql` через `deploy/ci/data-migrate.sh`. Подробно — в
 [DATABASE.md](DATABASE.md).
 
 ### 5.6. Файловое хранилище (`OMR_STORAGE_PATH`)

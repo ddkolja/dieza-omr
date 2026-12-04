@@ -1,17 +1,17 @@
 # База данных Dieza OMR: схема и миграции
 
 > Вынесено из [ARCHITECTURE.md](ARCHITECTURE.md). Источник правды по DDL —
-> файлы `migrations/*.sql`; код, который их использует, — только `go/internal/db`
-> (описание слоя доступа — раздел 10). Файлы применяются только через
-> `make migrate` (Atlas, `deploy/atlas-migrate.sh`).
+> декларативный `schema.hcl`; `schema.sql` — тот же DDL в plain SQL для
+> `dbtest` и ревью. Код, который использует схему, — только `go/internal/db`
+> (описание слоя доступа — раздел 10). На проде схема приводится к `schema.hcl`
+> командой `atlas schema apply` (обёртка `deploy/atlas-schema.sh`).
 
-> **Состояние на main:** файлов миграций пять — `001_initial.sql`,
-> `002_support_promo.sql`, `003_edit_table.sql`, `004_score_passport.sql`,
-> `005_run_engine.sql`. Ниже подробно разобраны `001`–`003` (это состояние
-> исходной ветки); `004` добавила паспорт партитуры, `005` — поля запуска.
-> Рекомендация «добавить `004_stripe_appstore.sql`» устарела: следующий
-> свободный номер — `006`. С переходом на Atlas (28.11.2026) `004`/`005` применяются
-> наравне с `001`–`003`; проблема P0-8 закрыта (см. раздел 2).
+> **Состояние на main:** `migrations/001–009` — замороженная история (последняя,
+> `009_data_migration.sql`, добавила таблицу учёта data-миграций). Новые DDL в
+> `migrations/` не пишутся: схема меняется в `schema.hcl`, данные — файлами
+> `data/*.sql`. Ниже подробно разобраны `001`–`003` (исходная ветка); `004`
+> добавила паспорт партитуры, `005` — поля запуска, `006` — оплату, `007`/`008` —
+> `account_identity`.
 
 ## 1. Общее
 
@@ -31,40 +31,54 @@
 - Соединения: пул `database/sql` (juice поверх pgx/stdlib), `MaxOpenConns=20`, `MaxIdleConns=2`
   (`go/internal/db/engine_juice.go`, `openJuice`).
 
-## 2. Механика миграций (Atlas)
+## 2. Механика схемы (декларативный Atlas)
 
-> **Решение от 28.11.2026, исполнено:** схема ведётся через Atlas CLI.
-> Самописный `deploy/migrate.sh` и
-> ledger `omr_schema_migrations` — исторические; в репозитории скрипта больше нет
-> (см. git-историю).
+> **Решение от 04.12.2026:** схема `public` ведётся декларативно. Источник
+> истины — `schema.hcl`; `schema.sql` — сгенерированный plain DDL (для `dbtest`,
+> ревью и пустой БД). Цепочка `migrations/001–009` заморожена как история.
+> Самописный `deploy/migrate.sh`, ledger `omr_schema_migrations` и обёртка
+> `deploy/atlas-migrate.sh` — исторические; в репозитории их больше нет.
 
-Единственный поддерживаемый способ менять схему — `make migrate`, обёртка
-`deploy/atlas-migrate.sh` над `atlas` (конфиг — `atlas.hcl`, env `local`/`prod`;
-URL берутся из `OMR_ATLAS_DATABASE_URL` и `OMR_ATLAS_DEV_URL`). Режимы:
+Схема меняется правкой `schema.hcl`: на проде `atlas schema apply` сравнивает
+целевую БД с файлом и приводит её к нему (в автовыкладке — `deploy/ci/ci-deploy.sh`,
+вручную — `deploy/atlas-schema.sh`). Режимы обёртки:
 
-| Режим | Что делает |
+| Команда | Что делает |
 |---|---|
-| `status` | READ ONLY, `atlas migrate status`: текущая версия, выполненные и ожидающие файлы |
-| `check` | READ ONLY, падает, если есть ожидающие файлы; при заданном `OMR_ATLAS_DEV_URL` дополнительно сверяет схему БД с `migrations/` (`atlas schema diff`, дрейф → ошибка) |
-| `apply` | применяет недостающие файлы, каждый — в своей транзакции, и записывает ревизии |
-| `baseline NNN` | помечает версии до `NNN` применёнными **без выполнения DDL** (для существующей базы после сверки схемы) |
+| `make schema-diff` | READ ONLY: `atlas schema diff` целевой БД с `schema.hcl`, печатает план |
+| `make schema-apply` | `atlas schema apply`; нужен `OMR_ATLAS_TARGET=dev\|prod`, для `dev` — `OMR_ATLAS_TARGET_URL`, `OMR_ATLAS_AUTO_APPROVE=1` |
+| `make schema-verify` | READ ONLY: `schema.sql` ≡ `schema.hcl`; с `OMR_ATLAS_VERIFY_MIGRATIONS=1` — ещё и цепочка `migrations/` |
+| `make schema-sql` | DDL из пустой БД по `schema.hcl` (нужен `OMR_ATLAS_EMPTY_URL`) |
+| `make data-apply` | применяет `data/*.sql` (нужен `OMR_DATABASE_URL`) |
 
-Ledger — таблица `atlas_schema_revisions.atlas_schema_revisions` (отдельная схема
-`atlas_schema_revisions`, создаётся Atlas). Контрольные суммы файлов — в
-`migrations/atlas.sum`; изменить применённый файл без пересчёта `atlas.sum`
-нельзя, а сам пересчёт (`atlas migrate hash`) — осознанное действие.
+Параметры: `OMR_ATLAS_DATABASE_URL` — целевая БД, `OMR_ATLAS_DEV_URL` — пустая
+БД той же major-версии для нормализации (Atlas пишет туда только временные
+объекты). Всегда передаётся `--exclude atlas_schema_revisions`, иначе Atlas
+предложил бы удалить старый реестр ревизий.
 
 Важно:
 
-- На непустой базе без ledger `apply` отказывается работать
-  («connected database is not clean») — нужен `baseline` по фактической схеме.
-- `atlas migrate lint` в Atlas ≥ 0.38 — только Pro (`atlas login`), в
-  бесплатной версии недоступен; вместо него гейтом служит `check` (ожидающие
-  файлы + дрейф) и ревью SQL.
-- Новая миграция — это файл `NNN_name.sql` + обновлённый `atlas.sum`
-  (`make migration name=NNN_name` делает оба шага).
-- `release.sh` доставляет `migrations/`, `atlas.hcl` и `atlas-migrate.sh` в
-  релиз; бинарь `atlas` на сервере должен быть в `PATH`.
+- Реестр `atlas_schema_revisions` заморожен: `schema apply` его не обновляет,
+  `migrate apply` на проде больше не используется. Смешивать оба режима на
+  одной БД нельзя.
+- Разрушающие операции (`DROP TABLE/COLUMN`, `RENAME`, смена типа,
+  `SET NOT NULL`, `TRUNCATE`, `DELETE FROM`) блокирует
+  `deploy/ci/schema-lint.sh`: CI читает план `schema diff` до применения схемы.
+  Исключение — непустой `deploy/atlas/ALLOW_DESTRUCTIVE` с причиной в первой
+  строке, добавленный в том же изменении.
+- Откат кода схему не откатывает: изменения обязаны быть обратно совместимыми
+  (expand/contract).
+- `schema apply` не умеет `CREATE INDEX CONCURRENTLY`: большие индексы
+  создаются вручную в окно низкой нагрузки, затем `schema apply` видит готовый
+  индекс.
+- Правки данных декларативно не выражаются: `data/NNN_name.sql` + строка в
+  `data_migration` (`deploy/ci/data-migrate.sh`), файл применяется один раз, в
+  одной транзакции с записью; повторная сумма контролируется.
+- `migrations/` и `atlas.sum` не удалять: это замороженная история; реестр на
+  проде остаётся на версии `009`.
+- `release.sh` (аварийный путь) доставляет `schema.hcl`, `schema.sql`, `data/`,
+  `atlas.hcl` и `atlas-schema.sh`; бинарь `atlas` на сервере —
+  `/opt/dieza-omr/bin/atlas`.
 
 ## 3. DDL по файлам
 
@@ -163,7 +177,8 @@ gold|silver|pseudo|none`, `split in train|val|test`), `sample` (`piece_id`,
 | `eval_result` | — | **не используется** |
 | `stripe_subscription` | `billing.go` | миграция `006_billing.sql` |
 | `appstore_receipt` | `billing.go` | миграция `006_billing.sql` |
-| `atlas_schema_revisions.atlas_schema_revisions` | Atlas (`make migrate`) | создаётся Atlas; старая `omr_schema_migrations` — историческая |
+| `data_migration` | `deploy/ci/data-migrate.sh`, `make data-apply` | учёт одноразовых data-миграций (`data/*.sql`) |
+| `atlas_schema_revisions.atlas_schema_revisions` | заморожен на версии `009` | исторический реестр Atlas; `schema apply` его не обновляет |
 
 ## 5. Реальные переходы статусов `run`
 
@@ -191,36 +206,38 @@ queued ──DequeueRun──► running ──worker──► done
 |---|---|---|
 | `account.email` | поиск пользователя в админке (`db.SearchAccounts`) | в `account` колонки нет; почта хранится в `account_identity.email` (007). Поиск в админке идёт по `dieza_uid` и имени; раньше запрос по почте падал, а страница админки при поиске паниковала |
 
-Одновременно `make migrate mode=check` сверяет схему БД с `migrations/` и
-сообщит о расхождении на базе, созданной вручную; код, обращающийся к объектам
-вне миграций, проверкой не обнаруживается: расхождение проявляется на чистой базе
-(или при чтении кода). Пока эти объекты не описаны отдельной
-миграцией, окружение не воспроизводимо.
+Одновременно `make schema-diff` сверяет фактическую БД с `schema.hcl` и
+сообщит о расхождении; код, обращающийся к объектам вне `schema.hcl`, проверкой
+не обнаруживается: расхождение проявляется на чистой базе (или при чтении кода).
+Пока такие объекты не описаны в `schema.hcl`/`schema.sql`, окружение не
+воспроизводимо.
 
-Рекомендация: добавить `004_stripe_appstore.sql` с идемпотентным
-`CREATE TABLE IF NOT EXISTS` для трёх объектов, пересчитать `atlas.sum`
-(`atlas migrate hash`); либо удалить соответствующий код до появления
-миграций.
+Добавлять пропущенное нужно правкой `schema.hcl` и `schema.sql` (и, при
+необходимости, data-миграцией), а не ручным SQL в БД.
 
-## 7. Как добавить миграцию
+## 7. Как изменить схему
 
-1. `make migration name=004_short_name` — создаёт `migrations/004_short_name.sql`.
-2. Написать DDL вперёд-совместимо: `CREATE TABLE IF NOT EXISTS`, индексы
-   `CREATE INDEX IF NOT EXISTS`; не удалять/не переименовывать существующее без
-   отдельного плана (fingerprint ломается намеренно — это защита).
-3. Пересчитать `atlas.sum` (`make migration` делает это сам; для файла,
-   созданного вручную — `atlas migrate hash --dir file://migrations`).
-4. Для существующей базы без ledger — `make migrate mode=baseline through=NNN`
-   по фактической схеме.
-5. Прогнать `make migrate mode=status` на тестовой БД, затем `apply`, затем `check`; `check` на базе приложения — обязательный шаг перед выкладкой
-   (`make check`).
+1. Правка `schema.hcl` — таблицы, колонки, ограничения, индексы, комментарии.
+2. Обновить `schema.sql` тем же DDL (`OMR_ATLAS_EMPTY_URL=<пустая БД> make
+   schema-sql` показывает расхождение; перенести DDL вручную) и проверить
+   `make schema-verify` (`schema.sql` ≡ `schema.hcl`).
+3. Цепочка `migrations/` заморожена на `009`: новые DDL в неё не пишутся.
+   Сверка с ней (`OMR_ATLAS_VERIFY_MIGRATIONS=1`) нужна только для аудита
+   истории и после первого изменения схемы разойдётся — это нормально.
+4. Применить на dev-БД: `OMR_ATLAS_TARGET=dev OMR_ATLAS_TARGET_URL=<URL>
+   make schema-apply`, затем `make schema-diff` (должно быть no-op).
+5. На проде схему применяет автовыкладка (`schema diff` → `schema-lint` →
+   `schema apply` → `data-migrate.sh`); вручную — `deploy/prod-deploy.sh
+   --migrated` (аварийный путь) или `OMR_ATLAS_TARGET=prod make schema-apply`.
+6. Правки данных — отдельный файл `data/NNN_name.sql`; он применяется один раз,
+   в одной транзакции с записью в `data_migration`.
 
 ## 8. Диагностические запросы
 
 - Очередь и зависшие задачи:
   - `SELECT id, status, locked_by, locked_at, queued_at, started_at FROM run
     WHERE status IN ('queued','running') ORDER BY queued_at;`
-- Дрейф: `make migrate mode=check` (с `OMR_ATLAS_DEV_URL`) (всегда предпочтительнее ручного SQL).
+- Дрейф: `make schema-diff` (с `OMR_ATLAS_DEV_URL`) — всегда предпочтительнее ручного SQL.
 - Хранилище vs база: `SELECT id, source_path FROM score WHERE deleted_at IS NULL;`
   — сверять с содержимым `OMR_STORAGE_PATH/sources`.
 - Права: `SELECT a.id, a.dieza_uid, e.source, e.valid_until FROM account a
@@ -275,10 +292,11 @@ queued ──DequeueRun──► running ──worker──► done
 
 ### 9.3. Применение схемы и проверка
 
-1. `OMR_ATLAS_DATABASE_URL=<строка> make migrate mode=status` — на новой базе все
-   пять миграций будут `PENDING`.
-2. `make migrate mode=apply` — применит `001`–`005` и создаст ledger Atlas.
-3. `make migrate mode=check` — должен пройти без ожидающих файлов.
+1. `OMR_ATLAS_DATABASE_URL=<строка> OMR_ATLAS_DEV_URL=<пустая dev-БД>
+   make schema-diff` — на пустой базе покажет весь DDL из `schema.hcl`.
+2. `OMR_ATLAS_TARGET=prod make schema-apply` (или автовыкладка) — приведёт базу
+   к `schema.hcl`.
+3. `make schema-diff` — должно быть `Schemas are synced`.
 4. Проверка приложением:
    - `make test` (unit, без БД) и `make check` (нужен
      `OMR_TEST_DATABASE_URL` — используйте отдельную тестовую базу Neon, не
@@ -332,7 +350,7 @@ queued ──DequeueRun──► running ──worker──► done
   `billing.go`, `admin.go`, `dataset.go`. Сценарии («найти или создать», права, оркестрация) — здесь;
   репозиторий остаётся источником данных.
 - **Миграции.** DDL — только Atlas; в Go DDL нет. Тестовая одноразовая схема (`internal/dbtest`) применяет
-  `migrations/*.sql` напрямую, минуя реестр Atlas, — осознанное исключение для disposable-схемы.
+  `schema.sql` напрямую, минуя Atlas, — осознанное исключение для disposable-схемы.
 - **Тесты.** `OMR_TEST_DATABASE_URL` указывает на `dieza_omr_test`; без неё интеграционные тесты честно
   пропускаются. Хелперы — `internal/dbtest` (`Open`, `OpenDSN`, `Account`, `Score`); для фикстур используется
   raw-путь `db.Query`/`db.Scalar`/`db.Exec` (он не участвует в продуктовых запросах).

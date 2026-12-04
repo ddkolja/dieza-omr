@@ -1,15 +1,23 @@
 # PostgreSQL — инструкции для Dieza OMR
 
-Действуют для SQL в `migrations/`. Go-доступ к БД находится в `go/internal/db/`; общий поток данных описан в [архитектуре](../docs/ARCHITECTURE.md), процедура выпуска — в [runbook](../docs/release-readiness.md).
+Действуют для SQL в `migrations/`. Go-доступ к БД находится в `go/internal/db/`; общий поток данных описан в [архитектуре](../docs/ARCHITECTURE.md), схема и её изменение — в [DATABASE.md](../docs/DATABASE.md).
 
-## Изменение схемы
+## Статус: история, не рабочий каталог
 
-- Не править уже применённый SQL-файл: добавлять новую миграцию с очередным номером. Не удалять таблицы или пользовательские данные без явного согласия владельца.
-- Миграции и замена бинарников — отдельные действия. Для чтения состояния использовать `make migrate mode=status` или `mode=check` с проверенной целевой БД; `mode=apply` меняет схему.
-- Схема ведётся через Atlas (`atlas.hcl`, `migrations/atlas.sum`, обёртка `deploy/atlas-migrate.sh`). Новый DDL — только новым файлом `NNN_name.sql` и `make migration name=NNN_name` (пересчитывает `atlas.sum`); правка применённого файла запрещена. `atlas migrate lint` в бесплатной версии недоступен (нужен Atlas Pro) — вместо него `make migrate mode=check`.
-- Для существующей БД без реестра Atlas (`atlas_schema_revisions`) сначала сверить резервную копию и фактическую схему с пустой БД той же major-версии PostgreSQL. `baseline` фиксирует подтверждённое состояние, а не исправляет расхождения.
+- `migrations/001–009` — **замороженная история**. Новые DDL сюда не добавляются: источник истины — корневой `schema.hcl`, затем `schema.sql`.
+- `atlas.sum` соответствует цепочке `001–009`; пересчитывать его без причины нельзя.
+- Ничего не удалять и не править в уже применённых файлах: реестр на проде заморожен на версии `009`.
+
+## Как менять схему
+
+- Правка `schema.hcl`, затем `schema.sql` (тот же DDL) и проверка `make schema-verify`.
+- Применение — только `atlas schema apply` (`deploy/atlas-schema.sh`, `make schema-apply`), не ручной SQL.
+- Разрушающие операции блокирует `deploy/ci/schema-lint.sh` (исключение — `deploy/atlas/ALLOW_DESTRUCTIVE` с причиной в первой строке).
+- Правки данных — `data/NNN_name.sql` + `deploy/ci/data-migrate.sh`; правила — `docs/DATABASE.md`, раздел 2.
+- Не удалять таблицы или пользовательские данные без явного согласия владельца.
 
 ## Проверка
 
-- Для изменений миграций запускать `sh tests/migrate.sh` и PostgreSQL-интеграцию через `OMR_TEST_DATABASE_URL=<URL отдельной test-БД> make check`.
+- `make schema-verify` (`schema.sql` ≡ `schema.hcl`); `OMR_ATLAS_VERIFY_MIGRATIONS=1 make schema-verify` — аудит истории.
+- `sh tests/migrate.sh` и PostgreSQL-интеграция через `OMR_TEST_DATABASE_URL=<URL отдельной test-БД> make check`.
 - Проверять определения таблиц, ограничения, индексы, права и совместимость кода в `go/internal/db/`. Секреты и URL production БД не печатать в логах и не помещать в Git.

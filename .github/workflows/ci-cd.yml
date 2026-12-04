@@ -20,6 +20,7 @@ permissions:
 env:
   ORT_VERSION: '1.32.0'
   VEROVIO_REF: 'version-6.4.1'
+  ATLAS_VERSION: 'v0.38.0'
 
 jobs:
   test:
@@ -46,14 +47,35 @@ jobs:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
       - name: Системные пакеты
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils shellcheck
-      - name: Линтинг скриптов (shellcheck)
-        run: shellcheck -s sh -S warning deploy/ci/*.sh deploy/prod-deploy.sh
-      - name: 'Миграции: обратная совместимость'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils shellcheck postgresql-client
+      - name: Atlas CLI
         run: |
-          base=${{ github.event.pull_request.base.sha || github.event.before }}
-          [ -n "$base" ] && [ "$base" != 0000000000000000000000000000000000000000 ] || base=$(git rev-parse HEAD~1 2>/dev/null || git rev-parse HEAD)
-          sh deploy/ci/migration-lint.sh "$base"
+          curl -fsSL "https://release.ariga.io/atlas/atlas-linux-amd64-${ATLAS_VERSION}" -o /usr/local/bin/atlas
+          chmod +x /usr/local/bin/atlas
+          atlas version
+      - name: Линтинг скриптов (shellcheck)
+        run: shellcheck -s sh -S warning deploy/ci/*.sh deploy/atlas-schema.sh deploy/prod-deploy.sh
+      - name: 'Схема: schema.hcl == schema.sql'
+        env:
+          PGPASSWORD: postgres
+        run: |
+          set -eu
+          base=postgres://postgres:postgres@localhost:5432
+          psql "$base/postgres" -c 'CREATE DATABASE dieza_omr_schema'
+          psql "$base/postgres" -c 'CREATE DATABASE dieza_omr_dev'
+          export OMR_ATLAS_DATABASE_URL="$base/dieza_omr_schema?sslmode=disable"
+          export OMR_ATLAS_DEV_URL="$base/dieza_omr_dev?sslmode=disable"
+          export OMR_ATLAS_TARGET_URL="$base/dieza_omr_schema?sslmode=disable"
+          export OMR_ATLAS_TARGET=dev
+          export OMR_ATLAS_AUTO_APPROVE=1
+          make schema-apply
+          make schema-verify
+          make schema-diff | tee /tmp/schema-plan.txt
+          grep -q '^Schemas are synced' /tmp/schema-plan.txt
+          printf 'ALTER TABLE account DROP COLUMN dieza_uid;\n' >/tmp/bad-plan.sql
+          if deploy/ci/schema-lint.sh /tmp/bad-plan.sql; then
+            echo 'schema-lint пропустил DROP COLUMN'; exit 1
+          fi
       - name: gofmt (изменённые файлы)
         run: |
           base=${{ github.event.pull_request.base.sha || github.event.before }}
@@ -152,8 +174,13 @@ jobs:
           cd ..
           mkdir -p bundle/static
           cp -r app/static/. bundle/static/
+          # Переходный период: старый ci-deploy.sh на сервере (до ручного setup-server.sh)
+          # ждёт migrations/ и применяет их через atlas migrate apply. Новый ci-deploy его игнорирует.
           cp -r migrations bundle/migrations
-          cp atlas.hcl bundle/atlas.hcl
+          mkdir -p data bundle/data bundle/deploy
+          cp -r data/. bundle/data/
+          cp -r deploy/atlas bundle/deploy/atlas
+          cp schema.hcl schema.sql atlas.hcl bundle/
           printf '%s' "$GITHUB_SHA" > bundle/VERSION
           (cd bundle && find . -type f ! -name MANIFEST | sort | xargs sha256sum > MANIFEST)
           tar -czf omr-bundle.tgz -C bundle .

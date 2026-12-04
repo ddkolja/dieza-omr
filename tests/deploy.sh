@@ -124,13 +124,15 @@ cp "$base/static/ui.js" "$base/static/index.html"
 ln -s "$base" "$ROOT/current"
 new_stage() {
     stage=$ROOT/incoming/stage.$1
-    mkdir -p "$stage/static" "$stage/migrations"
+    mkdir -p "$stage/static" "$stage/data"
     cp "$tmp/bin/"* "$stage/"
     printf '%s\n' "$1" > "$stage/api"
     printf '%s static\n' "$1" > "$stage/static/ui.js"
     cp "$stage/static/ui.js" "$stage/static/sample.pdf"
     cp "$stage/static/ui.js" "$stage/static/index.html"
-    cp deploy/atlas-migrate.sh deploy/runtime-check.sh atlas.hcl "$stage/"
+    cp schema.hcl schema.sql atlas.hcl "$stage/"
+    cp deploy/atlas-schema.sh deploy/runtime-check.sh "$stage/"
+    chmod 755 "$stage/atlas-schema.sh" "$stage/runtime-check.sh"
 }
 : > "$TRACE"
 new_stage good

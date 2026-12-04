@@ -51,17 +51,18 @@ else
     trusted_dir "$root/incoming"
     trusted_dir "$stage"
     # Stage is trusted root-only input, but refuse links/devices in the payload.
-    [ -d "$stage/static" ] && [ -d "$stage/migrations" ] || fail 'incomplete staged package'
+    [ -d "$stage/static" ] && [ -f "$stage/schema.hcl" ] || fail 'incomplete staged package'
     strange=$(find "$stage" ! -type d ! -type f -print)
     [ -z "$strange" ] || fail 'staged package contains a link or special file'
     candidate=$(mktemp -d "$root/releases/release.XXXXXX")
     chmod 0755 "$candidate"
     mkdir "$candidate/bin"
     for b in api worker omr-bars; do install -m 0755 "$stage/$b" "$candidate/bin/$b"; done
-    cp -R "$stage/static" "$stage/migrations" "$candidate/"
-    find "$candidate/static" "$candidate/migrations" -type d -exec chmod 0755 {} +
-    find "$candidate/static" "$candidate/migrations" -type f -exec chmod 0644 {} +
-    install -m 0644 "$stage/atlas-migrate.sh" "$stage/atlas.hcl" "$stage/runtime-check.sh" "$candidate/"
+    cp -R "$stage/static" "$stage/data" "$candidate/"
+    install -m 0644 "$stage/schema.hcl" "$stage/schema.sql" "$stage/atlas.hcl" "$candidate/"
+    find "$candidate/static" "$candidate/data" -type d -exec chmod 0755 {} +
+    find "$candidate/static" "$candidate/data" -type f -exec chmod 0644 {} +
+    install -m 0755 "$stage/atlas-schema.sh" "$stage/runtime-check.sh" "$candidate/"
 fi
 for bundle in "$old" "$candidate"; do
     [ -s "$bundle/static/ui.js" ] && [ -s "$bundle/static/index.html" ] || fail "missing frontend: $bundle"

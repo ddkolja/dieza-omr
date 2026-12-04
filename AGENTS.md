@@ -91,14 +91,15 @@ go/internal/dbtest  # одноразовая схема в dieza_omr_test для
 - Сетевые вызовы: `context.WithTimeout`; exponential backoff при реконнектах.
 - Логирование: `log/slog` (structured logging); `_ = err` — только с комментарием.
 
-## Миграции БД (Atlas)
+## Схема БД (декларативный Atlas)
 
-- Схема PostgreSQL ведётся через Atlas CLI; правила — `docs/DATABASE.md`, раздел 2.
-- URL целевой и dev-базы — только в `.env` (`OMR_ATLAS_DATABASE_URL`, `OMR_ATLAS_DEV_URL`); несекретные настройки — в `config.yaml` (`OMR_ATLAS_DIALECT`, `OMR_ATLAS_SCHEMA`, `OMR_ATLAS_MIGRATIONS_DIR`, `OMR_ATLAS_DEV_DATABASE`).
-- Применять схему только через `atlas migrate apply` (обёртка `make migrate`); SQL-файлы вручную не запускать, применённые миграции не править.
-- Новый DDL: `atlas migrate diff <name>` либо новый файл + `atlas migrate hash`, затем `atlas migrate lint`.
-- Atlas — единственный runner: на проде baseline и миграции до `006` применены через `atlas-migrate.sh` (самописный `migrate.sh` удалён).
-- На проде миграции применяет автовыкладка (`deploy/ci/ci-deploy.sh`: `migrate status` → `apply`, только вперёд); вручную — `deploy/prod-deploy.sh --migrated`, команды и подготовка файлов — `docs/DATABASE.md`.
+- Схема PostgreSQL описана декларативно: **источник истины — `schema.hcl`**, `schema.sql` — тот же DDL для `dbtest`/ревью; правила — `docs/DATABASE.md`, раздел 2.
+- URL целевой и dev-базы — только в `.env` (`OMR_ATLAS_DATABASE_URL`, `OMR_ATLAS_DEV_URL`); `config.yaml` их не содержит. Мёртвые `OMR_ATLAS_DIALECT/SCHEMA/MIGRATIONS_DIR/DEV_DATABASE` удалены.
+- Применять схему только через `atlas schema apply` (обёртка `deploy/atlas-schema.sh`, `make schema-apply`); SQL-файлы вручную не запускать.
+- Новый DDL — правка `schema.hcl` + `schema.sql`; `migrations/001–009` заморожены как история, новые файлы туда не пишутся, `migrate apply` на проде не используется.
+- Правки данных — только `data/NNN_*.sql` через `deploy/ci/data-migrate.sh` (один раз, checksum); `DELETE`/`TRUNCATE` в data-файлах — осознанное действие владельца.
+- Разрушающие изменения схемы (`DROP`, `RENAME`, смена типа, `SET NOT NULL`) блокирует `deploy/ci/schema-lint.sh`; исключение — непустой `deploy/atlas/ALLOW_DESTRUCTIVE` с причиной в первой строке, в том же изменении.
+- На проде схему применяет автовыкладка (`deploy/ci/ci-deploy.sh`: `schema diff` → `schema-lint` → `schema apply` → `data-migrate.sh`); вручную — `deploy/prod-deploy.sh --migrated`.
 
 ## Тестирование
 
@@ -130,10 +131,10 @@ go/internal/dbtest  # одноразовая схема в dieza_omr_test для
 Подробности — `docs/CICD.md`. Прод получает только то, что лежит в `origin/main` и прошло проверки в GitHub Actions. Сервер к репозиторию доступа не имеет.
 
 1. **Рабочий цикл ИИ после правки:** `make check` локально (с `OMR_TEST_DATABASE_URL`, тестовая БД, не боевая) → коммит → `git push origin main` → **дождаться результата Actions и проверить прод** (`gh run watch`, `gh run list`; затем прогон на проде по `docs/trouble.md`). Считать задачу сделанной можно только когда job `deploy` зелёный и проверка на проде выполнена.
-2. Пайплайн `.github/workflows/ci-cd.yml`: shellcheck, проверка миграций, gofmt изменённых файлов, `go build/vet/test` на одноразовом PostgreSQL, smoke (реальные API+worker+модель), сборка linux/amd64, выкладка, health-check, **автоматический откат при неудаче**, уведомление в Telegram. PR и ветки кроме `main` на прод не выкладываются.
+2. Пайплайн `.github/workflows/ci-cd.yml`: shellcheck, проверка схемы (`schema-lint`, `schema.hcl` ≡ `schema.sql`), gofmt изменённых файлов, `go build/vet/test` на одноразовом PostgreSQL, smoke (реальные API+worker+модель), сборка linux/amd64, выкладка, health-check, **автоматический откат при неудаче**, уведомление в Telegram. PR и ветки кроме `main` на прод не выкладываются.
 3. **Прод руками не менять и бинарники руками не копировать.** Исключение — авария при недоступном GitHub Actions: `deploy/prod-deploy.sh [--dry-run] [--no-check] [--migrated] api|worker|all|static` (требует `HEAD == origin/main`, чистое дерево), и затем записать причину в `docs/worklog.md`. Перед перезапуском воркера вручную — проверить, что нет активных запусков (`run.status` в `queued`/`running`); автовыкладка это проверяет сама (ждёт до 10 минут).
 4. Одна выкладка за раз: `concurrency: omr-production-deploy` в Actions и `flock` на сервере. Не запускать выкладку, пока идёт другая; не перезапускать упавший deploy вслепую — сначала прочитать лог.
-5. **Миграции** — только вперёд и **обратно совместимые** с предыдущей версией кода (expand/contract): не удалять/переименовывать/менять тип/`SET NOT NULL` за одну выкладку (`deploy/ci/migration-lint.sh` это блокирует; исключение — `-- ci:allow-destructive <причина>`). Применённые миграции не править. Перед миграцией сервер сам делает `pg_dump` (`/var/backups/dieza-omr/predeploy-*.dump`); восстановление БД из дампа — только по решению владельца.
+5. **Схема** — только вперёд и **обратно совместимая** с предыдущей версией кода (expand/contract): не удалять/переименовывать/менять тип/`SET NOT NULL` за одну выкладку (`deploy/ci/schema-lint.sh` блокирует такой план `schema diff`; исключение — непустой `deploy/atlas/ALLOW_DESTRUCTIVE` с причиной в первой строке). `migrations/` заморожены, новые DDL — только в `schema.hcl`. Перед применением сервер сам делает `pg_dump` (`/var/backups/dieza-omr/predeploy-*.dump`); восстановление БД из дампа — только по решению владельца.
 6. **Откат:** автоматический при провале health-check; вручную — Actions → `rollback` или `ssh omr-deploy@СЕРВЕР rollback`. Схему БД откат не меняет.
 7. **Секреты** (`DEPLOY_*`, `TELEGRAM_*`, ключи, `.env`) — только в GitHub Secrets/на сервере; не читать их в вывод, не коммитить и не писать в чат — в репозиторий, логи и коммиты они не попадают. Ключ деплоя — отдельный пользователь `omr-deploy` с ограниченной командой; не расширять его права.
 8. **Сервер общий:** на нём работают чужие проекты (sellbuy, cheki, avito, WordPress-сайты, docker, MariaDB, второй PostgreSQL). Выкладка трогает только `dieza-omr-{api,worker}`, `/opt/dieza-omr`, `app/static` OMR и БД `dieza_omr`. Не останавливать другие сервисы, не менять nginx/systemd/`.env` без отдельного решения владельца и аудита.

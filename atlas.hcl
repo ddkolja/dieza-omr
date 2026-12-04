@@ -1,7 +1,9 @@
-# Atlas: версионированные миграции PostgreSQL (см. docs/MIGRATIONS-PLAN.md).
+# Atlas: декларативная схема OMR (docs/DATABASE.md, раздел 2).
+# Источник истины — schema.hcl; migrations/001–009 — замороженная история.
 # Секреты и адреса — только в окружении:
-#   OMR_ATLAS_DATABASE_URL — целевая БД, OMR_ATLAS_DEV_URL — пустая dev-БД для lint/diff.
-# Файлы migrations/*.sql не переименовываются и после применения не правятся.
+#   OMR_ATLAS_DATABASE_URL — целевая БД, OMR_ATLAS_DEV_URL — пустая dev-БД для schema apply/diff.
+# Обёртка deploy/atlas-schema.sh передаёт --url/--to/--dev-url явно; env-блоки ниже
+# оставлены для запуска atlas CLI напрямую.
 
 env "local" {
   url = getenv("OMR_ATLAS_DATABASE_URL")

@@ -21,9 +21,9 @@ import (
 // применяет миграции и возвращает подключение, смотрящее в эту схему.
 // Без переменной тест пропускается.
 //
-// Миграции применяются напрямую из migrations/*.sql, минуя Atlas и его реестр ревизий
-// (atlas_schema_revisions): схема одноразовая, а запуск `atlas migrate apply` на каждый тест
-// слишком дорог. Цепочку Atlas проверяет tests/migrate.sh на отдельной базе.
+// Миграции применяются напрямую из schema.sql (источник истины — schema.hcl), минуя Atlas и его
+// реестр ревизий: схема одноразовая, а запуск `atlas schema apply` на каждый тест слишком дорог.
+// Совпадение schema.sql и schema.hcl проверяет tests/migrate.sh и CI.
 func Open(t *testing.T) *db.DB {
 	t.Helper()
 	d, _ := OpenDSN(t)
@@ -78,18 +78,13 @@ func OpenDSN(t *testing.T) (*db.DB, string) {
 	if active, err := db.Scalar[string](ctx, d, `SELECT current_schema() AS v`); err != nil || active != schema {
 		t.Fatal("refusing to migrate outside the disposable test schema")
 	}
-	files, err := filepath.Glob(filepath.Join(repoRoot(), "migrations", "*.sql"))
-	if err != nil || len(files) == 0 {
-		t.Fatalf("find migrations: %v", err)
+	path := filepath.Join(repoRoot(), "schema.sql")
+	sql, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read schema.sql: %v", err)
 	}
-	for _, path := range files {
-		sql, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := d.ExecScript(ctx, string(sql)); err != nil {
-			t.Fatalf("migration %s: %v", path, err)
-		}
+	if err := d.ExecScript(ctx, string(sql)); err != nil {
+		t.Fatalf("schema.sql: %v", err)
 	}
 	return d, u.String()
 }

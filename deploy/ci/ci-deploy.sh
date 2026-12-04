@@ -4,7 +4,7 @@
 # из forced-command ключа пользователя omr-deploy (deploy/ci/setup-server.sh). Устанавливается на сервер
 # администратором и принадлежит root: пользователь omr-deploy не может её изменить.
 #
-#   deploy <sha40>   читает tar.gz-пакет со stdin (bin/, migrations/, atlas.hcl, static/, MANIFEST), выкладывает
+#   deploy <sha40>   читает tar.gz-пакет со stdin (bin/, schema.hcl, schema.sql, data/, atlas.hcl, static/, MANIFEST), выкладывает
 #   rollback         возвращает предыдущую версию из последней резервной копии (миграции не откатываются)
 #   status           версия на проде, последние выкладки
 #
@@ -35,7 +35,8 @@ KEEP_STATIC=3
 say() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 fail() { say "ОШИБКА: $*"; exit 1; }
 psql_prod() { runuser -u postgres -- "$PGBIN/psql" -p "$PGPORT" -d "$PGDB" -Atc "$1"; }
-db_url() { grep -m1 '^OMR_DATABASE_URL=' "$ROOT/.env" | cut -d= -f2-; }
+db_url() { grep -m1 '^OMR_DATABASE_URL=' "$ROOT/.env" 2>/dev/null | cut -d= -f2- || true; }
+dev_url() { grep -m1 '^OMR_ATLAS_DEV_URL=' "$ROOT/.env" 2>/dev/null | cut -d= -f2- || true; }
 mask() { sed 's#postgres://[^[:space:]"]*#<url>#g'; }
 
 [ "$(id -u)" = 0 ] || fail 'нужен root (вызывать через sudo)'
@@ -159,19 +160,40 @@ runuser -u postgres -- "$PGBIN/pg_dump" -p "$PGPORT" -Fc "$PGDB" >"$dump"
 chmod 600 "$dump"
 ls -1t "$BACKUPS"/predeploy-*.dump 2>/dev/null | tail -n +"$((KEEP_DUMPS + 1))" | xargs -r rm -f
 
-# Миграции: только вперёд, до замены бинарников. Каждая миграция обязана быть обратно совместимой
-# с предыдущей версией кода (docs/CICD.md): автоматического отката схемы нет, откат — вернуть бинарники.
-if [ -d migrations ] && [ -f atlas.hcl ]; then
+# Схема: декларативный Atlas. Сначала план и schema-lint, затем schema apply.
+# Откат кода не откатывает схему, поэтому expand/contract обязателен (docs/CICD.md).
+if [ -f schema.hcl ] && [ -f atlas.hcl ]; then
     url=$(db_url)
+    devurl=$(dev_url)
     [ -n "$url" ] || fail 'в .env нет OMR_DATABASE_URL'
-    status=$(OMR_ATLAS_DATABASE_URL=$url "$BIN/atlas" migrate status --env prod 2>&1 | mask || true)
-    printf '%s\n' "$status" | grep -q '^Migration Status:' || fail "не удалось прочитать статус миграций: $status"
-    if printf '%s\n' "$status" | grep -q '^Migration Status: OK'; then
-        say 'миграций к применению нет'
-    else
-        say 'применяю миграции (Atlas)'
-        OMR_ATLAS_DATABASE_URL=$url "$BIN/atlas" migrate apply --env prod 2>&1 | mask || fail 'миграции не применились (БД не изменена или применена частично: см. дамп)'
+    [ -n "$devurl" ] || fail 'в .env нет OMR_ATLAS_DEV_URL (пустая dev-БД для schema apply)'
+    [ -x "$BIN/atlas" ] || fail "нет $BIN/atlas (Atlas CLI не установлен на сервере)"
+    plan="$stage/schema-plan.sql"
+    # Вывод Atlas идёт в файл, код возврата проверяется отдельно: без pipefail конвейер его теряет.
+    if ! OMR_ATLAS_DATABASE_URL=$url OMR_ATLAS_DEV_URL=$devurl \
+        "$BIN/atlas" schema diff --from "$url" --to "file://$PWD/schema.hcl" \
+        --dev-url "$devurl" --exclude atlas_schema_revisions >"$plan" 2>&1; then
+        mask <"$plan" >&2
+        fail 'schema diff не выполнился'
     fi
+    mask <"$plan" >"$plan.masked" && mv -f "$plan.masked" "$plan"
+    if grep -q '^Schemas are synced' "$plan"; then
+        say 'схема совпадает с schema.hcl'
+    else
+        "$ROOT/deploy/ci/schema-lint.sh" "$plan" \
+            || fail 'schema-lint: разрушающие изменения без deploy/atlas/ALLOW_DESTRUCTIVE'
+        say 'применяю schema.hcl (Atlas schema apply)'
+        if ! OMR_ATLAS_DATABASE_URL=$url OMR_ATLAS_DEV_URL=$devurl \
+            "$BIN/atlas" schema apply --url "$url" --to "file://$PWD/schema.hcl" \
+            --dev-url "$devurl" --exclude atlas_schema_revisions --auto-approve \
+            >"$stage/schema-apply.log" 2>&1; then
+            mask <"$stage/schema-apply.log" >&2
+            fail 'schema apply не применился (см. дамп)'
+        fi
+        mask <"$stage/schema-apply.log"
+    fi
+    PATH="$PGBIN:$PATH" "$ROOT/deploy/ci/data-migrate.sh" "$url" "$PWD/data" \
+        || fail 'data-миграции не применились'
 fi
 
 # Резервные копии бинарников и статики; точка отката записывается в $STATE.

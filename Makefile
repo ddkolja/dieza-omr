@@ -1,4 +1,4 @@
-.PHONY: build test check clean migrate
+.PHONY: build test check clean schema-diff schema-apply schema-verify schema-sql data-apply
 
 # Сборка всех бинарников
 build:
@@ -17,13 +17,19 @@ test:
 clean:
 	rm -rf bin/
 
-# Explicit migration mode and connection; see docs/release-readiness.md.
-migrate:
-	@sh deploy/atlas-migrate.sh "$${mode:-}" "$${through:-}"
+# Декларативная схема Atlas; URL баз и dev-БД — только в .env.
+schema-diff:
+	@sh deploy/atlas-schema.sh diff
 
-# Создание новой миграции (usage: make migration name=004_add_foo)
-migration:
-	@touch migrations/$(name).sql
-	@echo "-- Migration $(name)" > migrations/$(name).sql
-	@atlas migrate hash --dir file://migrations
-	@echo "Created migrations/$(name).sql"
+schema-apply:
+	@sh deploy/atlas-schema.sh apply
+
+schema-verify:
+	@sh deploy/atlas-schema.sh verify
+
+schema-sql:
+	@sh deploy/atlas-schema.sh sql
+
+# Одноразовые data-миграции (data/*.sql); на проде — через автовыкладку.
+data-apply:
+	@sh deploy/ci/data-migrate.sh "$${OMR_DATABASE_URL:-}"

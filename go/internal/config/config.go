@@ -19,12 +19,6 @@ type Config struct {
 	DiezaURL      string // единый вход dieza.net
 	AppleClientID string // Apple Sign In Service ID
 	ModelPath     string // путь к ONNX-модели U-Net (только env)
-
-	// Несекретные параметры Atlas (docs/MIGRATIONS-PLAN.md). URL баз — только env.
-	AtlasDialect       string
-	AtlasSchema        string
-	AtlasMigrationsDir string
-	AtlasDevDatabase   string
 }
 
 // fileConfig намеренно содержит только несекретные поля, которые оба процесса
@@ -34,10 +28,6 @@ type fileConfig struct {
 	Port               string `yaml:"OMR_PORT"`
 	DiezaURL           string `yaml:"OMR_DIEZA_URL"`
 	AppleClientID      string `yaml:"OMR_APPLE_CLIENT_ID"`
-	AtlasDialect       string `yaml:"OMR_ATLAS_DIALECT"`
-	AtlasSchema        string `yaml:"OMR_ATLAS_SCHEMA"`
-	AtlasMigrationsDir string `yaml:"OMR_ATLAS_MIGRATIONS_DIR"`
-	AtlasDevDatabase   string `yaml:"OMR_ATLAS_DEV_DATABASE"`
 }
 
 func readFile(path string, required bool) (fileConfig, error) {
@@ -85,23 +75,6 @@ func Load() (*Config, error) {
 		DiezaURL:      file.DiezaURL,
 		AppleClientID: file.AppleClientID,
 		ModelPath:     os.Getenv("OMR_MODEL_PATH"),
-
-		AtlasDialect:       file.AtlasDialect,
-		AtlasSchema:        file.AtlasSchema,
-		AtlasMigrationsDir: file.AtlasMigrationsDir,
-		AtlasDevDatabase:   file.AtlasDevDatabase,
-	}
-	if v := os.Getenv("OMR_ATLAS_DIALECT"); v != "" {
-		cfg.AtlasDialect = v
-	}
-	if v := os.Getenv("OMR_ATLAS_SCHEMA"); v != "" {
-		cfg.AtlasSchema = v
-	}
-	if v := os.Getenv("OMR_ATLAS_MIGRATIONS_DIR"); v != "" {
-		cfg.AtlasMigrationsDir = v
-	}
-	if v := os.Getenv("OMR_ATLAS_DEV_DATABASE"); v != "" {
-		cfg.AtlasDevDatabase = v
 	}
 	if v := os.Getenv("OMR_STORAGE_PATH"); v != "" {
 		cfg.StoragePath = v
@@ -124,18 +97,6 @@ func Load() (*Config, error) {
 	}
 	if cfg.DiezaURL == "" {
 		cfg.DiezaURL = "https://dieza.net"
-	}
-	if cfg.AtlasDialect == "" {
-		cfg.AtlasDialect = "postgres"
-	}
-	if cfg.AtlasSchema == "" {
-		cfg.AtlasSchema = "public"
-	}
-	if cfg.AtlasMigrationsDir == "" {
-		cfg.AtlasMigrationsDir = "migrations"
-	}
-	if cfg.AtlasDevDatabase == "" {
-		cfg.AtlasDevDatabase = "dieza_omr_dev"
 	}
 	if cfg.DatabaseURL == "" {
 		return nil, fmt.Errorf("OMR_DATABASE_URL не задан")

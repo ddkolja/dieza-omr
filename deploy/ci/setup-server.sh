@@ -19,8 +19,11 @@ id "$USER_NAME" >/dev/null 2>&1 || useradd --create-home --shell /bin/sh --comme
 passwd -l "$USER_NAME" >/dev/null 2>&1 || :
 
 install -d -o root -g root -m 755 "$DEPLOY_DIR"
+install -d -o root -g root -m 755 "$DEPLOY_DIR/ci"
 install -o root -g root -m 755 "$here/ci-deploy.sh" "$DEPLOY_DIR/ci-deploy.sh"
 install -o root -g root -m 755 "$here/ci-entry.sh" "$DEPLOY_DIR/ci-entry.sh"
+install -o root -g root -m 755 "$here/schema-lint.sh" "$DEPLOY_DIR/ci/schema-lint.sh"
+install -o root -g root -m 755 "$here/data-migrate.sh" "$DEPLOY_DIR/ci/data-migrate.sh"
 install -d -o root -g root -m 700 /var/backups/dieza-omr
 
 # sudo: только скрипт выкладки, только три команды, с проверкой синтаксиса до установки.
@@ -38,4 +41,11 @@ install -d -o root -g root -m 755 "$home/.ssh"
 printf 'restrict,command="%s/ci-entry.sh" %s\n' "$DEPLOY_DIR" "$key" >"$home/.ssh/authorized_keys"
 chown root:root "$home/.ssh/authorized_keys"
 chmod 644 "$home/.ssh/authorized_keys"
+# Пустая dev-БД для Atlas schema apply/diff (данные приложения туда не пишутся).
+PGBIN=/usr/lib/postgresql/19/bin
+if [ -x "$PGBIN/createdb" ] && ! runuser -u postgres -- "$PGBIN/psql" -p 5433 -Atc \
+    "select 1 from pg_database where datname='dieza_omr_dev'" 2>/dev/null | grep -q 1; then
+    runuser -u postgres -- "$PGBIN/createdb" -p 5433 dieza_omr_dev >/dev/null 2>&1 || :
+fi
+echo 'проверьте OMR_ATLAS_DEV_URL в /opt/dieza-omr/.env: URL пустой dieza_omr_dev'
 echo "готово: пользователь $USER_NAME, скрипты в $DEPLOY_DIR, sudo ограничен ci-deploy.sh"

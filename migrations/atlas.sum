@@ -1,4 +1,4 @@
-h1:/FfxhpbEFneQV/fKp2/B5cy48qPiXY3U0M5fQk3/SBM=
+h1:ZK80ddCgsgU4XhPgrWtVVJFIHF4eSxXUvQMdVBhZ/CU=
 001_initial.sql h1:ZJW/vcFsYj3BbimuRyafrxAh1hc9IEVSBv9U7rkhtOo=
 002_support_promo.sql h1:G23OFe9QuxxLHk6V5lIwL82mei1/7ZQcsdR+vu7VhWc=
 003_edit_table.sql h1:r6cjwKc0wt4Gfimi+m3LHqLmhZoFlCIuH2Ei6qhtxxg=
@@ -7,3 +7,4 @@ h1:/FfxhpbEFneQV/fKp2/B5cy48qPiXY3U0M5fQk3/SBM=
 006_billing.sql h1:yDj3CqmvtV6CrzbIHmzT0oMEEiXjGF7VB9QM1wp6gvM=
 007_account_identity.sql h1:iWMiUtHtt13627hLhe6hGeRx2XPQl+syVljt16RPXfM=
 008_account_identity_telegram.sql h1:BU4EPXMcqL/T4xw1kiT/t9ta7ieMctaisjPDEFFWtq8=
+009_data_migration.sql h1:nzHxqMGcABgHKyCEFHaofv6nE/6a442W66cJv75inaI=
