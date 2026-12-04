@@ -56,4 +56,7 @@ OMR_DATABASE_URL=$(url schema) make data-apply >/dev/null
 # Тот же файл с другим содержимым — ошибка (повторно не применяется).
 printf "INSERT INTO account(dieza_uid,display_name) VALUES (10003,'changed');\n" >data/001_test.sql
 reject env OMR_DATABASE_URL=$(url schema) make data-apply
+# Произвольные запросы: psql.sh работает по OMR_DATABASE_URL и отказывает без неё.
+OMR_DATABASE_URL=$(url schema) sh deploy/psql.sh -Atc 'select 1' | grep -qx 1
+reject env OMR_DATABASE_URL= sh deploy/psql.sh -c 'select 1'
 printf '%s\n' 'schema tests passed'
