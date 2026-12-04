@@ -22,7 +22,7 @@ case $mode in
     sql) : "${OMR_ATLAS_EMPTY_URL:?set an empty PostgreSQL database in OMR_ATLAS_EMPTY_URL}" ;;
 esac
 command -v atlas >/dev/null || fail 'atlas CLI not found in PATH'
-root=${OMR_ATLAS_ROOT:-$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)}
+root=${OMR_ATLAS_ROOT:-$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)}
 # Atlas ждёт file://C:/... на Windows (MSYS pwd даёт /c/...); на Linux cygpath нет — путь как есть.
 urlroot=$root
 if command -v cygpath >/dev/null 2>&1; then
