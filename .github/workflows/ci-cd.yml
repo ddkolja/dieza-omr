@@ -73,7 +73,7 @@ jobs:
           make schema-diff | tee /tmp/schema-plan.txt
           grep -q '^Schemas are synced' /tmp/schema-plan.txt
           printf 'ALTER TABLE account DROP COLUMN dieza_uid;\n' >/tmp/bad-plan.sql
-          if deploy/ci/schema-lint.sh /tmp/bad-plan.sql; then
+          if sh deploy/ci/schema-lint.sh /tmp/bad-plan.sql; then
             echo 'schema-lint пропустил DROP COLUMN'; exit 1
           fi
       - name: gofmt (изменённые файлы)
