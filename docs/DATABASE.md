@@ -6,12 +6,12 @@
 > (описание слоя доступа — раздел 10). На проде схема приводится к `schema.hcl`
 > командой `atlas schema apply` (обёртка `deploy/atlas-schema.sh`).
 
-> **Состояние на main:** `migrations/001–009` — замороженная история (последняя,
-> `009_data_migration.sql`, добавила таблицу учёта data-миграций). Новые DDL в
-> `migrations/` не пишутся: схема меняется в `schema.hcl`, данные — файлами
-> `data/*.sql`. Ниже подробно разобраны `001`–`003` (исходная ветка); `004`
-> добавила паспорт партитуры, `005` — поля запуска, `006` — оплату, `007`/`008` —
-> `account_identity`.
+> **Состояние на main:** каталог `migrations/` удалён 04.12.2026 — после того, как
+> прод дошёл до ревизии `009` (`data_migration`). История DDL `001`–`009` остаётся
+> в git; новых файлов там больше нет: схема меняется в `schema.hcl`, данные —
+> файлами `data/*.sql`. Ниже сохранён разбор исходных `001`–`003` и последующих
+> шагов (`004` паспорт партитуры, `005` поля запуска, `006` оплата, `007`/`008`
+> `account_identity`, `009` учёт data-миграций).
 
 ## 1. Общее
 
@@ -35,9 +35,10 @@
 
 > **Решение от 04.12.2026:** схема `public` ведётся декларативно. Источник
 > истины — `schema.hcl`; `schema.sql` — сгенерированный plain DDL (для `dbtest`,
-> ревью и пустой БД). Цепочка `migrations/001–009` заморожена как история.
-> Самописный `deploy/migrate.sh`, ledger `omr_schema_migrations` и обёртка
-> `deploy/atlas-migrate.sh` — исторические; в репозитории их больше нет.
+> ревью и пустой БД). Каталог `migrations/` удалён после выкладки `009`; история
+> DDL — в git. Самописный `deploy/migrate.sh`, ledger `omr_schema_migrations`,
+> обёртки `deploy/atlas-migrate.sh` и `deploy/ci/migration-lint.sh` — исторические;
+> в репозитории их больше нет.
 
 Схема меняется правкой `schema.hcl`: на проде `atlas schema apply` сравнивает
 целевую БД с файлом и приводит её к нему (в автовыкладке — `deploy/ci/ci-deploy.sh`,
@@ -47,9 +48,10 @@
 |---|---|
 | `make schema-diff` | READ ONLY: `atlas schema diff` целевой БД с `schema.hcl`, печатает план |
 | `make schema-apply` | `atlas schema apply`; нужен `OMR_ATLAS_TARGET=dev\|prod`, для `dev` — `OMR_ATLAS_TARGET_URL`, `OMR_ATLAS_AUTO_APPROVE=1` |
-| `make schema-verify` | READ ONLY: `schema.sql` ≡ `schema.hcl`; с `OMR_ATLAS_VERIFY_MIGRATIONS=1` — ещё и цепочка `migrations/` |
+| `make schema-verify` | READ ONLY: `schema.sql` ≡ `schema.hcl` |
 | `make schema-sql` | DDL из пустой БД по `schema.hcl` (нужен `OMR_ATLAS_EMPTY_URL`) |
 | `make data-apply` | применяет `data/*.sql` (нужен `OMR_DATABASE_URL`) |
+| `make psql` / `make sql f=…` | произвольный SQL: интерактивный `psql`, `make psql q="select 1"` или файл |
 
 Параметры: `OMR_ATLAS_DATABASE_URL` — целевая БД, `OMR_ATLAS_DEV_URL` — пустая
 БД той же major-версии для нормализации (Atlas пишет туда только временные
@@ -74,13 +76,21 @@
 - Правки данных декларативно не выражаются: `data/NNN_name.sql` + строка в
   `data_migration` (`deploy/ci/data-migrate.sh`), файл применяется один раз, в
   одной транзакции с записью; повторная сумма контролируется.
-- `migrations/` и `atlas.sum` не удалять: это замороженная история; реестр на
-  проде остаётся на версии `009`.
+- Каталог `migrations/` и `atlas.sum` удалены 04.12.2026 после выкладки `009`:
+  история DDL — в git, реестр на проде остался на версии `009`, `schema apply`
+  его не трогает. Восстанавливать каталог не нужно.
+- Произвольные запросы: `make psql` (интерактивно), `make psql q="select 1"`,
+  `make sql f=query.sql` — обёртка `deploy/psql.sh`, URL из `OMR_DATABASE_URL`.
+  На проде: `sh /opt/dieza-omr/deploy/psql.sh -c "…"` под `ubuntu` либо
+  `sudo -u postgres /usr/lib/postgresql/19/bin/psql -p 5433 -d dieza_omr`.
 - `release.sh` (аварийный путь) доставляет `schema.hcl`, `schema.sql`, `data/`,
   `atlas.hcl` и `atlas-schema.sh`; бинарь `atlas` на сервере —
   `/opt/dieza-omr/bin/atlas`.
 
-## 3. DDL по файлам
+## 3. DDL по файлам (исторические, удалены из репозитория)
+
+> Раздел сохранён как описание эволюции схемы; сами файлы удалены 04.12.2026,
+> их содержимое — в git-истории (`git log -- migrations/001_initial.sql`).
 
 ### 3.1. `001_initial.sql` — ядро
 
@@ -200,7 +210,7 @@ queued ──DequeueRun──► running ──worker──► done
 
 ## 6. Расхождения схемы и кода (критично)
 
-Код обращается к объектам, которых нет в `migrations/*.sql`:
+Код обращается к объектам, которых нет в `schema.hcl`/`schema.sql`:
 
 | Объект | Где используется | Последствие |
 |---|---|---|
@@ -221,9 +231,9 @@ queued ──DequeueRun──► running ──worker──► done
 2. Обновить `schema.sql` тем же DDL (`OMR_ATLAS_EMPTY_URL=<пустая БД> make
    schema-sql` показывает расхождение; перенести DDL вручную) и проверить
    `make schema-verify` (`schema.sql` ≡ `schema.hcl`).
-3. Цепочка `migrations/` заморожена на `009`: новые DDL в неё не пишутся.
-   Сверка с ней (`OMR_ATLAS_VERIFY_MIGRATIONS=1`) нужна только для аудита
-   истории и после первого изменения схемы разойдётся — это нормально.
+3. Каталог `migrations/` удалён: сверять больше нечего. Аудит истории — `git log`
+   по удалённым файлам; текущее состояние описывают только `schema.hcl` и
+   `schema.sql`.
 4. Применить на dev-БД: `OMR_ATLAS_TARGET=dev OMR_ATLAS_TARGET_URL=<URL>
    make schema-apply`, затем `make schema-diff` (должно быть no-op).
 5. На проде схему применяет автовыкладка (`schema diff` → `schema-lint` →

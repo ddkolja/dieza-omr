@@ -174,9 +174,6 @@ jobs:
           cd ..
           mkdir -p bundle/static
           cp -r app/static/. bundle/static/
-          # Переходный период: старый ci-deploy.sh на сервере (до ручного setup-server.sh)
-          # ждёт migrations/ и применяет их через atlas migrate apply. Новый ci-deploy его игнорирует.
-          cp -r migrations bundle/migrations
           mkdir -p data bundle/data bundle/deploy
           cp -r data/. bundle/data/
           cp -r deploy/atlas bundle/deploy/atlas

@@ -2,7 +2,7 @@
 # Обёртка Atlas для декларативной схемы OMR (docs/DATABASE.md).
 #   atlas-schema.sh diff     — сравнить целевую БД с schema.hcl (только чтение)
 #   atlas-schema.sh apply    — привести БД к schema.hcl (OMR_ATLAS_TARGET=dev|prod)
-#   atlas-schema.sh verify   — schema.sql == schema.hcl == migrations/001-008
+#   atlas-schema.sh verify   — schema.sql == schema.hcl
 #   atlas-schema.sh sql      — вывести DDL из пустой БД по schema.hcl
 #
 # Нужны: atlas в PATH, OMR_ATLAS_DATABASE_URL, OMR_ATLAS_DEV_URL (пустая БД для нормализации).
@@ -63,13 +63,7 @@ case $mode in
     verify)
         run atlas schema diff --from "file://$urlroot/schema.sql" --to "file://$urlroot/schema.hcl" \
             --dev-url "$OMR_ATLAS_DEV_URL"
-        if [ "${OMR_ATLAS_VERIFY_MIGRATIONS:-0}" = 1 ]; then
-            run atlas schema diff --from "file://$urlroot/migrations" --to "file://$urlroot/schema.hcl" \
-                --dev-url "$OMR_ATLAS_DEV_URL"
-            echo 'schema.hcl matches schema.sql and migrations/.'
-        else
-            echo 'schema.hcl matches schema.sql.'
-        fi
+        echo 'schema.hcl matches schema.sql.'
         ;;
     sql)
         : "${OMR_ATLAS_EMPTY_URL:?set an empty PostgreSQL database in OMR_ATLAS_EMPTY_URL}"

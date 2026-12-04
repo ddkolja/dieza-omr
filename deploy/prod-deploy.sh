@@ -3,7 +3,7 @@
 # Использование: deploy/prod-deploy.sh [--dry-run] [--no-check] [--migrated] api|worker|all|static
 #   --dry-run   все проверки и план, на сервер ничего не пишется
 #   --no-check  пропустить `make check` (только если он уже зелёный на этом коммите)
-#   --migrated  миграции из migrations/ уже применены по docs/DATABASE.md (Atlas + pg_dump)
+#   --migrated  схема из schema.hcl и data/*.sql уже применены по docs/DATABASE.md (Atlas + pg_dump)
 # Правила и откат: AGENTS.md, раздел «Выкладка на прод». Миграции этим скриптом не применяются.
 set -eu
 fail() { printf 'ОШИБКА: %s\n' "$*" >&2; exit 1; }
@@ -46,11 +46,11 @@ deployed=$(ssh -o BatchMode=yes "$HOST" "tail -n 1 $LOG 2>/dev/null | awk '{prin
 active=$(ssh -o BatchMode=yes "$HOST" "sudo -u postgres psql -p 5433 -d dieza_omr -Atc \"select count(*) from run where status='running'\"")
 say "сейчас на проде: ${deployed:-неизвестно}; активных запусков: $active"
 if [ -n "$deployed" ] && git cat-file -e "$deployed^{commit}" 2>/dev/null; then
-    if [ -n "$(git diff --name-only "$deployed" "$remote_sha" -- migrations atlas.hcl)" ] && [ "$migrated" = 0 ]; then
-        fail 'с прошлой выкладки менялись migrations/: примените их по docs/DATABASE.md (pg_dump + Atlas), затем --migrated'
+    if [ -n "$(git diff --name-only "$deployed" "$remote_sha" -- schema.hcl schema.sql atlas.hcl data)" ] && [ "$migrated" = 0 ]; then
+        fail 'с прошлой выкладки менялись schema.hcl/schema.sql/data/: примените по docs/DATABASE.md (pg_dump + Atlas), затем --migrated'
     fi
 else
-    say 'предупреждение: прошлая выкладка не записана, изменения migrations/ не сверены'
+    say 'предупреждение: прошлая выкладка не записана, изменения схемы не сверены'
 fi
 if [ "$dry" = 1 ]; then say 'dry-run: на сервер ничего не записано'; exit 0; fi
 [ "$active" = 0 ] || fail 'на проде идут запуски распознавания: подождите их завершения'

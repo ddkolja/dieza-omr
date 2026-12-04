@@ -1,8 +1,8 @@
 # Декларативные миграции Atlas (OMR)
 
 `schema.hcl` — единственный источник истины для схемы `public`. `schema.sql` — тот же DDL
-в виде plain SQL для `dbtest` и ревью. Цепочка `migrations/001-009` заморожена: новые DDL
-в неё не добавляются.
+в виде plain SQL для `dbtest` и ревью. Каталог `migrations/` удалён 04.12.2026 после
+выкладки ревизии `009`; история DDL остаётся в git.
 
 ## Каждый день
 
@@ -16,8 +16,7 @@ make schema-verify   # schema.sql == schema.hcl
 1. Правится `schema.hcl`.
 2. `make schema-sql` печатает DDL из пустой БД по `schema.hcl`; по нему обновляется
    `schema.sql` (вручную).
-3. `make schema-verify` — `schema.sql` и `schema.hcl` совпадают. Цепочка `migrations/`
-   для сверки не используется (`OMR_ATLAS_VERIFY_MIGRATIONS=1` — только аудит истории).
+3. `make schema-verify` — `schema.sql` и `schema.hcl` совпадают.
 4. `make schema-apply` на dev-БД; на прод — только через автовыкладку.
 
 ## Data-миграции

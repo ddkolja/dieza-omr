@@ -26,7 +26,7 @@ func TestOpenCreatesMigratedSchemaAndDropsIt(t *testing.T) {
 		for _, table := range []string{"account", "score", "run", "promo_code", "entitlement", "edit"} {
 			ok, err := db.Scalar[bool](ctx, d, `SELECT to_regclass(#{t}) IS NOT NULL AS v`, db.P("t", table))
 			if err != nil || !ok {
-				t.Errorf("table %s missing after migrations (err=%v)", table, err)
+				t.Errorf("table %s missing after schema.sql (err=%v)", table, err)
 			}
 		}
 		acc := dbtest.Account(t, d, 7001)

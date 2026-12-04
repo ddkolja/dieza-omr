@@ -10,7 +10,7 @@ Production не проверен: не было SSH, чтения серверн
 - Новая БД: `OMR_ATLAS_TARGET=prod make schema-apply` (или автовыкладка) создаёт схему из `schema.hcl`. Повторный запуск — no-op; данные пользователей не удаляются и не перезаписываются.
 - Существующая БД: **сначала** резервная копия и `make schema-diff`; план читается ревьюером. Разрушающие операции (`DROP TABLE/COLUMN`, `RENAME`, смена типа, `SET NOT NULL`, `TRUNCATE`, `DELETE FROM`) запрещены без `deploy/atlas/ALLOW_DESTRUCTIVE` с причиной.
 - Правки данных — `data/NNN_name.sql`; `deploy/ci/data-migrate.sh` применяет файл один раз, в одной транзакции с записью в `data_migration`, и сверяет checksum.
-- Реестр `atlas_schema_revisions` заморожен на версии `009`: `schema apply` его не обновляет, `migrate apply` не используется. `migrations/` — история; новые DDL в неё не пишутся.
+- Реестр `atlas_schema_revisions` заморожен на версии `009`: `schema apply` его не обновляет, `migrate apply` не используется. Каталог `migrations/` удалён; история DDL — в git.
 - При дрейфе — расследовать, а не править реестр. `atlas migrate lint` в бесплатной версии недоступен; гейт — `deploy/ci/schema-lint.sh` и ревью плана.
 
 ## Миграция хранилища исходников

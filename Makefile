@@ -1,4 +1,4 @@
-.PHONY: build test check clean schema-diff schema-apply schema-verify schema-sql data-apply
+.PHONY: build test check clean schema-diff schema-apply schema-verify schema-sql data-apply psql sql
 
 # Сборка всех бинарников
 build:
@@ -33,3 +33,11 @@ schema-sql:
 # Одноразовые data-миграции (data/*.sql); на проде — через автовыкладку.
 data-apply:
 	@sh deploy/ci/data-migrate.sh "$${OMR_DATABASE_URL:-}"
+
+# Произвольные SQL-запросы к БД OMR (OMR_DATABASE_URL): без q — интерактивный psql.
+psql:
+	@sh deploy/psql.sh $(if $(q),-c "$(q)")
+
+sql:
+	@test -n "$(f)" || { echo 'usage: make sql f=path/to/query.sql' >&2; exit 1; }
+	@sh deploy/psql.sh -f "$(f)"
