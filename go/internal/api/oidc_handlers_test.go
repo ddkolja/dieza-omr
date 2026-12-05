@@ -234,3 +234,16 @@ func TestLegacyModeCallbackIsNotFound(t *testing.T) {
 		t.Fatalf("legacy: %d", rec.Code)
 	}
 }
+
+func TestOIDCLoginPageSingleButton(t *testing.T) {
+	srv, _, _ := oidcServer(t)
+	rec := do(srv, "GET", "/?next="+url.QueryEscape("https://omr.dieza.net/admin/access"))
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, `href="/auth/login?next=%2Fadmin%2Faccess"`) || strings.Contains(body, "method=apple") {
+		t.Fatalf("страница входа: %d %s", rec.Code, body)
+	}
+	rec = do(srv, "GET", "/?next="+url.QueryEscape("https://evil.example/x"))
+	if !strings.Contains(rec.Body.String(), `href="/auth/login?next=%2F"`) {
+		t.Fatalf("чужой next не отброшен: %s", rec.Body.String())
+	}
+}

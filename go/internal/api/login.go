@@ -11,15 +11,27 @@ import (
 func (s *Server) renderLogin(w http.ResponseWriter, r *http.Request) {
 	body := "<h1>Вход</h1>"
 
-	next := "https://omr.dieza.net/"
-	if p := r.URL.Query().Get("next"); p != "" && strings.HasPrefix(p, "https://") && strings.Contains(p, ".dieza.net") {
-		next = p
+	if s.oidc != nil {
+		// единый вход SSO: одна кнопка, способы входа выбираются уже на sso.dieza.net
+		next := "/"
+		if p := r.URL.Query().Get("next"); p != "" {
+			if u, err := url.Parse(p); err == nil && (u.Host == "" || u.Host == "omr.dieza.net") {
+				next = safeNext(u.RequestURI())
+			}
+		}
+		body += `<a class="btn dieza" href="/auth/login?next=` + url.QueryEscape(next) + `">Войти через DIEZA.NET</a>`
+	} else {
+		next := "https://omr.dieza.net/"
+		if p := r.URL.Query().Get("next"); p != "" && strings.HasPrefix(p, "https://") && strings.Contains(p, ".dieza.net") {
+			next = p
+		}
+		// три отдельных способа входа; все ведут на единый вход dieza.net и возвращают обратно
+		base := "https://dieza.net/login?next=" + url.QueryEscape(next) + "&method="
+		body += `<a class="btn apple" href="` + base + `apple">Войти через Apple</a>` +
+			`<a class="btn tgb" href="` + base + `telegram">Войти через Telegram</a>` +
+			`<a class="btn mail" href="` + base + `email">Войти по почте</a>`
+
 	}
-	// три отдельных способа входа; все ведут на единый вход dieza.net и возвращают обратно
-	base := "https://dieza.net/login?next=" + url.QueryEscape(next) + "&method="
-	body += `<a class="btn apple" href="` + base + `apple">Войти через Apple</a>` +
-		`<a class="btn tgb" href="` + base + `telegram">Войти через Telegram</a>` +
-		`<a class="btn mail" href="` + base + `email">Войти по почте</a>`
 
 	html := `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
 		`<title>DIEZA.NET OMR</title><link rel="icon" href="/static/favicon.svg" type="image/svg+xml">` +

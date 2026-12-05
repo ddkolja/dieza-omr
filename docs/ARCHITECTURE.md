@@ -144,6 +144,14 @@ error|interrupted`), `stage`, `progress`, `exports[].kind="score"`, `saved.at`,
 
 ### 5.3. Аутентификация (четыре независимых механизма)
 
+> **Режим `OMR_SSO_MODE=oidc`** (ветка `feat/sso-oidc`): OMR — обычный OIDC-клиент `sso.dieza.net`
+> (authorization code + PKCE, `go/internal/auth/oidc.go`, хендлеры `api/oidc_handlers.go`).
+> `/auth/login` ведёт на SSO, `/auth/callback` проверяет state и `id_token` и ставит `omr_account`;
+> пункты 2–3 ниже (`sid`, `dn_sso`) в этом режиме **не принимаются** (код — `api/legacy_sso.go`);
+> Bearer — access-JWT SSO (aud `omr-web`/`omr-ios`) или прежний `api_token`.
+> Аккаунт ищется по идентичности `('sso', sub)`; склейка с прежним — только по подтверждённой почте
+> (`service.AccountByOIDC`). Режим `legacy` (по умолчанию) работает как описано ниже.
+
 Порядок проверки — `accountFromRequest` (`go/internal/api/sso.go:52`):
 
 1. **Cookie `omr_account`** — значение `<accountID>.<exp>.<HMAC-SHA256(OMR_SECRET)>`
