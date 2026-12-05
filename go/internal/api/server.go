@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"dieza-omr/internal/auth"
 	"dieza-omr/internal/config"
 	"dieza-omr/internal/db"
 	"dieza-omr/internal/service"
@@ -21,6 +22,7 @@ type Server struct {
 	cfg    *config.Config
 	svc    *service.Service
 	router *chi.Mux
+	oidc   *auth.Client // nil в режиме legacy
 
 	// Кэш ключей Apple: разобранные ключи, время загрузки и мьютекс (одновременные
 	// входы не должны гонять map — иначе fatal error: concurrent map read and map write).
@@ -34,6 +36,7 @@ func New(cfg *config.Config, database *db.DB) *Server {
 		cfg:    cfg,
 		svc:    service.New(database),
 		router: chi.NewRouter(),
+		oidc:   newOIDCClient(cfg),
 	}
 	s.setupRoutes()
 	return s
@@ -61,6 +64,7 @@ func (s *Server) setupRoutes() {
 
 	// Auth routes
 	s.router.Get("/auth/login", s.handleAuthLogin)
+	s.router.Get("/auth/callback", s.handleAuthCallback)
 	s.router.Get("/auth/app", s.handleAuthApp)
 	s.router.Get("/auth/telegram", s.handleAuthTelegram)
 	s.router.Post("/auth/apple", s.handleAuthApple)

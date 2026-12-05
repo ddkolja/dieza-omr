@@ -110,6 +110,10 @@ func computeSessionSig(uidHex, key string) string {
 func (s *Server) withAuthPage(next http.HandlerFunc) http.HandlerFunc {
 	return s.withAuth401(next, func(w http.ResponseWriter, r *http.Request) {
 		back := "https://omr.dieza.net" + r.URL.RequestURI()
+		if s.oidc != nil {
+			http.Redirect(w, r, oidcLoginURL(r.URL.RequestURI()), http.StatusFound)
+			return
+		}
 		http.Redirect(w, r, "https://dieza.net/login?next="+url.QueryEscape(back), http.StatusFound)
 	})
 }

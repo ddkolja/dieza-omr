@@ -30,6 +30,10 @@ const (
 
 // handleAuthLogin перенаправляет на dieza.net/login
 func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
+	if s.oidc != nil {
+		s.handleOIDCLogin(w, r)
+		return
+	}
 	next := r.URL.Query().Get("next")
 	if next == "" {
 		next = "https://omr.dieza.net/"
@@ -395,6 +399,10 @@ func (s *Server) newToken(account *db.Account) string {
 
 // handleAuthLogout выходит из аккаунта
 func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
+	if s.oidc != nil {
+		s.handleOIDCLogout(w, r)
+		return
+	}
 	// Свой cookie сервиса.
 	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true})
 	// Единый вход dieza.net: sid (сервис входа) и dn_sso (WordPress) общие на .dieza.net;

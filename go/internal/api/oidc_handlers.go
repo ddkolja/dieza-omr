@@ -1,0 +1,190 @@
+package api
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"dieza-omr/internal/auth"
+	"dieza-omr/internal/config"
+)
+
+const (
+	oidcStateCookie = "omr_oidc_state"
+	oidcStateTTL    = 10 * time.Minute
+	// accessAudiences — клиенты SSO, чьи access-токены принимает API (веб и iOS).
+	oidcIOSClientID = "omr-ios"
+)
+
+// newOIDCClient возвращает OIDC-клиента SSO или nil, если режим legacy.
+func newOIDCClient(cfg *config.Config) *auth.Client {
+	if !cfg.SSOEnabled() {
+		return nil
+	}
+	return &auth.Client{
+		Issuer: cfg.SSOIssuer, ClientID: cfg.SSOClientID, ClientSecret: cfg.SSOClientSecret,
+		RedirectURL: cfg.SSORedirectURL, Scopes: cfg.SSOScopes,
+		AccessAudiences: []string{cfg.SSOClientID, oidcIOSClientID},
+	}
+}
+
+// oidcState — содержимое подписанного cookie между /auth/login и /auth/callback.
+type oidcState struct {
+	State    string `json:"s"`
+	Nonce    string `json:"n"`
+	Verifier string `json:"v"`
+	Next     string `json:"x"`
+	Exp      int64  `json:"e"`
+}
+
+func stateMAC(body string) string {
+	mac := hmac.New(sha256.New, []byte(os.Getenv("OMR_SECRET")))
+	mac.Write([]byte("oidc-state." + body))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func sealState(st oidcState) string {
+	raw, _ := json.Marshal(st)
+	body := base64.RawURLEncoding.EncodeToString(raw)
+	return body + "." + stateMAC(body)
+}
+
+func openState(value string) (*oidcState, error) {
+	i := strings.LastIndex(value, ".")
+	if i <= 0 {
+		return nil, errors.New("формат")
+	}
+	body, sig := value[:i], value[i+1:]
+	if !hmac.Equal([]byte(sig), []byte(stateMAC(body))) {
+		return nil, errors.New("подпись")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(body)
+	if err != nil {
+		return nil, err
+	}
+	var st oidcState
+	if json.Unmarshal(raw, &st) != nil || st.Exp < time.Now().Unix() {
+		return nil, errors.New("срок")
+	}
+	return &st, nil
+}
+
+func randomString(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// safeNext допускает только путь внутри omr: «/…», не «//…» и не «/\…».
+func safeNext(next string) string {
+	if next == "" || next[0] != '/' || strings.HasPrefix(next, "//") || strings.ContainsAny(next, "\\\r\n") {
+		return "/"
+	}
+	return next
+}
+
+func clearStateCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: oidcStateCookie, Value: "", Path: "/auth", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+}
+
+// handleOIDCLogin начинает код-флоу: state/nonce/verifier в подписанном cookie, редирект на SSO.
+func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
+	state, e1 := randomString(24)
+	nonce, e2 := randomString(24)
+	verifier, e3 := auth.PKCEVerifier()
+	if e1 != nil || e2 != nil || e3 != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	u, err := s.oidc.AuthCodeURL(r.Context(), state, nonce, verifier)
+	if err != nil {
+		log.Printf("oidc login: %v", err)
+		http.Error(w, "Единый вход временно недоступен", http.StatusBadGateway)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: oidcStateCookie, Path: "/auth", MaxAge: int(oidcStateTTL.Seconds()), HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
+		Value: sealState(oidcState{State: state, Nonce: nonce, Verifier: verifier, Next: safeNext(r.URL.Query().Get("next")), Exp: time.Now().Add(oidcStateTTL).Unix()}),
+	})
+	http.Redirect(w, r, u, http.StatusFound)
+}
+
+// handleAuthCallback — возврат с SSO: проверяет state, меняет code на токены, проверяет id_token, ставит cookie аккаунта.
+func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
+	if s.oidc == nil {
+		http.NotFound(w, r)
+		return
+	}
+	c, err := r.Cookie(oidcStateCookie)
+	clearStateCookie(w)
+	if err != nil {
+		http.Redirect(w, r, "/auth/login", http.StatusFound)
+		return
+	}
+	st, err := openState(c.Value)
+	q := r.URL.Query()
+	if err != nil || q.Get("state") == "" || !hmac.Equal([]byte(q.Get("state")), []byte(st.State)) {
+		http.Error(w, "Сессия входа устарела, попробуйте ещё раз", http.StatusBadRequest)
+		return
+	}
+	if e := q.Get("error"); e != "" {
+		log.Printf("oidc callback: SSO вернул ошибку %q", e)
+		http.Redirect(w, r, "/auth/login", http.StatusFound)
+		return
+	}
+	code := q.Get("code")
+	if code == "" {
+		http.Error(w, "нет кода авторизации", http.StatusBadRequest)
+		return
+	}
+	tok, err := s.oidc.Exchange(r.Context(), code, st.Verifier)
+	if err != nil {
+		log.Printf("oidc callback: %v", err)
+		http.Error(w, "Не удалось войти", http.StatusBadGateway)
+		return
+	}
+	cl, err := s.oidc.VerifyIDToken(r.Context(), tok.IDToken, st.Nonce)
+	if err != nil {
+		log.Printf("oidc callback: %v", err)
+		http.Error(w, "Не удалось войти", http.StatusUnauthorized)
+		return
+	}
+	acc, err := s.svc.AccountByOIDC(r.Context(), cl.Subject, cl.Email, cl.EmailVerified, cl.Name)
+	if err != nil {
+		log.Printf("oidc callback: аккаунт: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: CookieName, Value: s.cookieValue(acc.ID), Path: "/", MaxAge: CookieMaxAge,
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
+	})
+	http.Redirect(w, r, safeNext(st.Next), http.StatusFound)
+}
+
+// handleOIDCLogout очищает cookie аккаунта и завершает сессию в SSO.
+func (s *Server) handleOIDCLogout(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true})
+	u, err := s.oidc.EndSessionURL(r.Context(), "", "https://omr.dieza.net/")
+	if err != nil {
+		log.Printf("oidc logout: %v", err)
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
+	http.Redirect(w, r, u, http.StatusFound)
+}
+
+// oidcLoginURL — куда отправлять человека без входа.
+func oidcLoginURL(next string) string { return "/auth/login?next=" + url.QueryEscape(next) }
