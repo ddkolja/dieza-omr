@@ -88,3 +88,62 @@ func TestRepositoryConfigParses(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func clearSSOEnv(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{"OMR_SSO_MODE", "OMR_SSO_ISSUER", "OMR_SSO_CLIENT_ID", "OMR_SSO_CLIENT_SECRET", "OMR_SSO_REDIRECT_URL", "OMR_SSO_SCOPES"} {
+		t.Setenv(key, "")
+	}
+}
+
+func TestSSOMode(t *testing.T) {
+	t.Chdir(t.TempDir())
+	setupEnv(t, "")
+	clearSSOEnv(t)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SSOMode != "legacy" || cfg.SSOIssuer != "https://sso.dieza.net" || cfg.SSOClientID != "omr-web" ||
+		cfg.SSORedirectURL != "https://omr.dieza.net/auth/callback" || cfg.SSOScopes != "openid profile email offline_access" {
+		t.Fatalf("SSO defaults: %+v", cfg)
+	}
+	if cfg.SSOEnabled() {
+		t.Fatal("по умолчанию режим legacy, OIDC выключен")
+	}
+
+	t.Setenv("OMR_SSO_MODE", "oidc")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "OMR_SSO_CLIENT_SECRET") {
+		t.Fatalf("oidc без секрета клиента должен отклоняться: %v", err)
+	}
+	t.Setenv("OMR_SSO_CLIENT_SECRET", "s3cret")
+	cfg, err = Load()
+	if err != nil || !cfg.SSOEnabled() || cfg.SSOClientSecret != "s3cret" {
+		t.Fatalf("oidc с секретом: %+v %v", cfg, err)
+	}
+
+	t.Setenv("OMR_SSO_MODE", "weird")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "OMR_SSO_MODE") {
+		t.Fatalf("неизвестный режим: %v", err)
+	}
+
+	// несекретные значения — из YAML, env их перекрывает; секрет в YAML недопустим
+	t.Setenv("OMR_SSO_MODE", "")
+	path := writeConfig(t, "OMR_SSO_ISSUER: https://sso.example.test\nOMR_SSO_CLIENT_ID: other\n")
+	t.Setenv("OMR_CONFIG_FILE", path)
+	cfg, err = Load()
+	if err != nil || cfg.SSOIssuer != "https://sso.example.test" || cfg.SSOClientID != "other" {
+		t.Fatalf("YAML: %+v %v", cfg, err)
+	}
+	t.Setenv("OMR_SSO_ISSUER", "https://env.example.test/")
+	cfg, _ = Load()
+	if cfg.SSOIssuer != "https://env.example.test" {
+		t.Fatalf("env должен перекрывать YAML и срезать слеш: %q", cfg.SSOIssuer)
+	}
+	path = writeConfig(t, "OMR_SSO_CLIENT_SECRET: leaked\n")
+	t.Setenv("OMR_CONFIG_FILE", path)
+	if _, err := Load(); err == nil {
+		t.Fatal("секрет клиента в YAML должен отклоняться")
+	}
+}

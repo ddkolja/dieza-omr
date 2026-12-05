@@ -7,5 +7,13 @@ OMR_STORAGE_PATH: "/var/lib/dieza-omr"
 OMR_DIEZA_URL: "https://dieza.net"
 OMR_APPLE_CLIENT_ID: ""
 
+# Единый вход SSO (docs: ssonik). legacy — прежний вход; oidc — через sso.dieza.net.
+# Секрет клиента OMR_SSO_CLIENT_SECRET — только в .env на сервере.
+OMR_SSO_MODE: "legacy"
+OMR_SSO_ISSUER: "https://sso.dieza.net"
+OMR_SSO_CLIENT_ID: "omr-web"
+OMR_SSO_REDIRECT_URL: "https://omr.dieza.net/auth/callback"
+OMR_SSO_SCOPES: "openid profile email offline_access"
+
 # Схема БД ведётся через Atlas (docs/DATABASE.md): schema.hcl — источник истины,
 # URL баз — секреты и живут только в .env (OMR_ATLAS_DATABASE_URL, OMR_ATLAS_DEV_URL).

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -19,15 +20,28 @@ type Config struct {
 	DiezaURL      string // единый вход dieza.net
 	AppleClientID string // Apple Sign In Service ID
 	ModelPath     string // путь к ONNX-модели U-Net (только env)
+
+	// Единый вход SSO (OIDC). SSOMode: legacy — прежние механизмы входа, oidc — вход через sso.dieza.net.
+	SSOMode         string
+	SSOIssuer       string
+	SSOClientID     string
+	SSOClientSecret string // только env
+	SSORedirectURL  string
+	SSOScopes       string
 }
 
 // fileConfig намеренно содержит только несекретные поля, которые оба процесса
 // читают через Config. Неизвестные ключи, в том числе секреты, отклоняются.
 type fileConfig struct {
-	StoragePath        string `yaml:"OMR_STORAGE_PATH"`
-	Port               string `yaml:"OMR_PORT"`
-	DiezaURL           string `yaml:"OMR_DIEZA_URL"`
-	AppleClientID      string `yaml:"OMR_APPLE_CLIENT_ID"`
+	StoragePath    string `yaml:"OMR_STORAGE_PATH"`
+	Port           string `yaml:"OMR_PORT"`
+	DiezaURL       string `yaml:"OMR_DIEZA_URL"`
+	AppleClientID  string `yaml:"OMR_APPLE_CLIENT_ID"`
+	SSOMode        string `yaml:"OMR_SSO_MODE"`
+	SSOIssuer      string `yaml:"OMR_SSO_ISSUER"`
+	SSOClientID    string `yaml:"OMR_SSO_CLIENT_ID"`
+	SSORedirectURL string `yaml:"OMR_SSO_REDIRECT_URL"`
+	SSOScopes      string `yaml:"OMR_SSO_SCOPES"`
 }
 
 func readFile(path string, required bool) (fileConfig, error) {
@@ -75,6 +89,13 @@ func Load() (*Config, error) {
 		DiezaURL:      file.DiezaURL,
 		AppleClientID: file.AppleClientID,
 		ModelPath:     os.Getenv("OMR_MODEL_PATH"),
+
+		SSOMode:         file.SSOMode,
+		SSOIssuer:       file.SSOIssuer,
+		SSOClientID:     file.SSOClientID,
+		SSOClientSecret: os.Getenv("OMR_SSO_CLIENT_SECRET"),
+		SSORedirectURL:  file.SSORedirectURL,
+		SSOScopes:       file.SSOScopes,
 	}
 	if v := os.Getenv("OMR_STORAGE_PATH"); v != "" {
 		cfg.StoragePath = v
@@ -87,6 +108,35 @@ func Load() (*Config, error) {
 	}
 	if v := os.Getenv("OMR_APPLE_CLIENT_ID"); v != "" {
 		cfg.AppleClientID = v
+	}
+
+	for env, dst := range map[string]*string{
+		"OMR_SSO_MODE": &cfg.SSOMode, "OMR_SSO_ISSUER": &cfg.SSOIssuer, "OMR_SSO_CLIENT_ID": &cfg.SSOClientID,
+		"OMR_SSO_REDIRECT_URL": &cfg.SSORedirectURL, "OMR_SSO_SCOPES": &cfg.SSOScopes,
+	} {
+		if v := os.Getenv(env); v != "" {
+			*dst = v
+		}
+	}
+	setDefault := func(dst *string, v string) {
+		if *dst == "" {
+			*dst = v
+		}
+	}
+	setDefault(&cfg.SSOMode, "legacy")
+	setDefault(&cfg.SSOIssuer, "https://sso.dieza.net")
+	setDefault(&cfg.SSOClientID, "omr-web")
+	setDefault(&cfg.SSORedirectURL, "https://omr.dieza.net/auth/callback")
+	setDefault(&cfg.SSOScopes, "openid profile email offline_access")
+	cfg.SSOIssuer = strings.TrimRight(cfg.SSOIssuer, "/")
+	switch cfg.SSOMode {
+	case "legacy":
+	case "oidc":
+		if cfg.SSOClientSecret == "" {
+			return nil, fmt.Errorf("OMR_SSO_CLIENT_SECRET не задан (обязателен при OMR_SSO_MODE=oidc)")
+		}
+	default:
+		return nil, fmt.Errorf("OMR_SSO_MODE=%q: допустимо legacy или oidc", cfg.SSOMode)
 	}
 
 	if cfg.StoragePath == "" {
@@ -106,3 +156,6 @@ func Load() (*Config, error) {
 	}
 	return cfg, nil
 }
+
+// SSOEnabled — вход идёт через OIDC-сервер SSO (режим oidc).
+func (c *Config) SSOEnabled() bool { return c.SSOMode == "oidc" }
