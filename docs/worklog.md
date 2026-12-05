@@ -9,6 +9,7 @@
 - `go/internal/auth/oidc.go` + тесты: discovery с кэшем, PKCE S256, обмен кода, проверка ID/access JWT по JWKS (только RS256, iss/aud/exp/nonce, перезапрос JWKS по новому kid не чаще раза в минуту) — `ba968f2`.
 - `service.AccountByOIDC` + SQL `find_identity_email`, `update_identity`: вход по `('sso', sub)`, склейка только по подтверждённой почте, гонки первых входов — `cb4b5b4`.
 - Хендлеры `/auth/login`, `/auth/callback`, logout через `end_session`, Bearer access-JWT, редирект `withAuthPage` на `/auth/login`; в режиме oidc `sid`/`dn_sso` не принимаются (код в `legacy_sso.go`); страница входа — одна кнопка — `1b296eb` и следующий коммит.
+- Прод 2026-12-05: `e9d8a32` выложен в legacy; импорт идентичностей в SSO для двух настоящих аккаунтов (владелец — аккаунт 3, Erik — аккаунт 15; `account_identity ('sso', uuid)`), дампы `/var/backups/dieza-omr/dieza_omr-pre-sso-import{,2}-*.dump`, `/var/backups/dieza-sso/`; в `/opt/dieza-omr/.env` добавлены `OMR_SSO_MODE=oidc` и `OMR_SSO_CLIENT_SECRET` (бэкап `.env.pre-sso-oidc`), `dieza-omr-api` перезапущен, `/auth/login` ведёт на sso.dieza.net. Откат: вернуть `.env.pre-sso-oidc`, рестарт api.
 - Проверено локально: `go vet ./...`, `go test ./...` с `OMR_TEST_DATABASE_URL` — зелёные. На прод не выкладывалось; включение `oidc` — по плану фазы 8 в согласованное окно.
 
 ### Сессия 2026-11-29 (всё, что менялось)
