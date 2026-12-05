@@ -117,6 +117,38 @@ func (d *DB) GetAccountByIdentity(ctx context.Context, provider, subject string)
 	return &account, nil
 }
 
+// GetAccountByVerifiedEmail находит аккаунт, у которого есть идентичность с этой подтверждённой почтой
+// (email приводится вызывающим к нижнему регистру); ErrNotFound, если такого нет.
+func (d *DB) GetAccountByVerifiedEmail(ctx context.Context, email string) (*Account, error) {
+	account, err := juice.QueryContext[Account](ctx, d.j.Engine(), "account.find_identity_email", juice.H{"email": email})
+	if err != nil {
+		return nil, err
+	}
+	return &account, nil
+}
+
+// BindIdentity привязывает ключ входа к существующему аккаунту. false — ключ или пара
+// (аккаунт, провайдер) уже заняты; вызывающий перечитывает аккаунт через GetAccountByIdentity.
+func (d *DB) BindIdentity(ctx context.Context, accountID int64, provider, subject string) (bool, error) {
+	res, err := juice.ExecContext(ctx, d.j.Engine(), "account.bind_identity",
+		juice.H{"account": accountID, "provider": provider, "subject": subject})
+	if err != nil {
+		return false, fmt.Errorf("bind identity %s: %w", provider, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("bind identity %s: %w", provider, err)
+	}
+	return n > 0, nil
+}
+
+// UpdateIdentity записывает почту и признак её подтверждения у идентичности и обновляет last_login.
+func (d *DB) UpdateIdentity(ctx context.Context, provider, subject, email string, verified bool) error {
+	_, err := juice.ExecContext(ctx, d.j.Engine(), "account.update_identity",
+		juice.H{"provider": provider, "subject": subject, "email": email, "verified": verified})
+	return err
+}
+
 // CreateAccountWithIdentity создаёт аккаунт и привязывает к нему ключ входа в одной транзакции.
 // diezaUID передаётся только для единого входа dieza.net; для Apple/Telegram — nil.
 // При гонке (ключ уже занят) транзакция откатывается вместе с созданным аккаунтом и

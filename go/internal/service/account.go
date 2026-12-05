@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"dieza-omr/internal/db"
 )
@@ -31,6 +32,66 @@ func (s *Service) AccountByIdentity(ctx context.Context, provider, subject, disp
 		return nil, fmt.Errorf("create account by identity %s: %w", provider, err)
 	}
 	return account, nil
+}
+
+// AccountByOIDC находит или создаёт аккаунт по входу через SSO (provider "sso", subject = sub).
+// Правила: 1) ключ ('sso', sub) уже есть — тот же аккаунт; 2) почта подтверждена SSO и совпала с
+// подтверждённой почтой существующей идентичности — привязываем ключ к тому аккаунту; 3) иначе новый
+// аккаунт. По неподтверждённой почте не склеиваем. Почта и признак подтверждения обновляются при каждом входе.
+func (s *Service) AccountByOIDC(ctx context.Context, subject, email string, verified bool, name string) (*db.Account, error) {
+	if strings.TrimSpace(subject) == "" {
+		return nil, fmt.Errorf("account by oidc: %w", ErrInvalid)
+	}
+	email = strings.ToLower(strings.TrimSpace(email))
+	verified = verified && email != ""
+
+	finish := func(acc *db.Account) (*db.Account, error) {
+		if err := s.db.UpdateIdentity(ctx, "sso", subject, email, verified); err != nil {
+			return nil, fmt.Errorf("update identity sso: %w", err)
+		}
+		return acc, nil
+	}
+
+	acc, err := s.db.GetAccountByIdentity(ctx, "sso", subject)
+	if err == nil {
+		return finish(acc)
+	}
+	if !errors.Is(err, db.ErrNotFound) {
+		return nil, fmt.Errorf("account by identity sso: %w", err)
+	}
+
+	if verified {
+		linked, err := s.db.GetAccountByVerifiedEmail(ctx, email)
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
+			return nil, fmt.Errorf("account by verified email: %w", err)
+		}
+		if err == nil {
+			bound, err := s.db.BindIdentity(ctx, linked.ID, "sso", subject)
+			if err != nil {
+				return nil, err
+			}
+			if bound {
+				return finish(linked)
+			}
+			// ключ заняла параллельная привязка — перечитываем
+			if acc, err := s.db.GetAccountByIdentity(ctx, "sso", subject); err == nil {
+				return finish(acc)
+			}
+			// у аккаунта уже есть другая sso-идентичность — создаём отдельный аккаунт
+		}
+	}
+
+	if name = strings.TrimSpace(name); name == "" {
+		name, _, _ = strings.Cut(email, "@")
+	}
+	acc, err = s.db.CreateAccountWithIdentity(ctx, "sso", subject, nil, name)
+	if errors.Is(err, db.ErrIdentityTaken) {
+		acc, err = s.db.GetAccountByIdentity(ctx, "sso", subject)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("create account by identity sso: %w", err)
+	}
+	return finish(acc)
 }
 
 // AccountCreate создаёт аккаунт (используется импортом/синхронизацией).
