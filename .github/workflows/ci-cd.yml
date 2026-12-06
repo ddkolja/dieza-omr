@@ -20,7 +20,7 @@ permissions:
 env:
   ORT_VERSION: '1.32.0'
   VEROVIO_REF: 'version-6.4.1'
-  ATLAS_VERSION: 'v0.38.0'
+  ATLAS_VERSION: 'v1.4.0'
 
 jobs:
   test:
