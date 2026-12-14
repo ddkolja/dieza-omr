@@ -91,7 +91,7 @@ func TestRepositoryConfigParses(t *testing.T) {
 
 func clearSSOEnv(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{"OMR_SSO_MODE", "OMR_SSO_ISSUER", "OMR_SSO_CLIENT_ID", "OMR_SSO_CLIENT_SECRET", "OMR_SSO_REDIRECT_URL", "OMR_SSO_SCOPES"} {
+	for _, key := range []string{"OMR_SSO_MODE", "OMR_SSO_ISSUER", "OMR_SSO_CLIENT_ID", "OMR_SSO_CLIENT_SECRET", "OMR_SSO_REDIRECT_URL", "OMR_SSO_SCOPES", "OMR_SSO_LEGACY_ISSUER"} {
 		t.Setenv(key, "")
 	}
 }
@@ -114,8 +114,9 @@ func TestSSOMode(t *testing.T) {
 	}
 
 	t.Setenv("OMR_SSO_MODE", "oidc")
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "OMR_SSO_CLIENT_SECRET") {
-		t.Fatalf("oidc без секрета клиента должен отклоняться: %v", err)
+	cfg, err = Load()
+	if err != nil || !cfg.SSOEnabled() || cfg.SSOClientSecret != "" {
+		t.Fatalf("oidc без секрета — публичный клиент (goauth), должно быть валидно: %+v %v", cfg, err)
 	}
 	t.Setenv("OMR_SSO_CLIENT_SECRET", "s3cret")
 	cfg, err = Load()
@@ -145,5 +146,44 @@ func TestSSOMode(t *testing.T) {
 	t.Setenv("OMR_CONFIG_FILE", path)
 	if _, err := Load(); err == nil {
 		t.Fatal("секрет клиента в YAML должен отклоняться")
+	}
+}
+
+func TestSSOLegacyIssuer(t *testing.T) {
+	t.Chdir(t.TempDir())
+	setupEnv(t, "")
+	clearSSOEnv(t)
+
+	cfg, err := Load()
+	if err != nil || cfg.SSOLegacyIssuer != "" {
+		t.Fatalf("по умолчанию legacy issuer пуст: %q %v", cfg.SSOLegacyIssuer, err)
+	}
+
+	t.Setenv("OMR_SSO_LEGACY_ISSUER", "https://sso.dieza.net/")
+	t.Setenv("OMR_SSO_ISSUER", "https://auth.dieza.net")
+	cfg, err = Load()
+	if err != nil || cfg.SSOLegacyIssuer != "https://sso.dieza.net" || cfg.SSOIssuer != "https://auth.dieza.net" {
+		t.Fatalf("legacy из env со срезанным слешем: %+v %v", cfg, err)
+	}
+
+	// равен основному issuer (с точностью до слеша) — отключён, без ошибки
+	t.Setenv("OMR_SSO_LEGACY_ISSUER", "https://auth.dieza.net/")
+	cfg, err = Load()
+	if err != nil || cfg.SSOLegacyIssuer != "" {
+		t.Fatalf("legacy == issuer должен отключаться: %q %v", cfg.SSOLegacyIssuer, err)
+	}
+
+	// из YAML; env его перекрывает
+	t.Setenv("OMR_SSO_ISSUER", "")
+	t.Setenv("OMR_SSO_LEGACY_ISSUER", "")
+	t.Setenv("OMR_CONFIG_FILE", writeConfig(t, "OMR_SSO_ISSUER: https://auth.dieza.net\nOMR_SSO_LEGACY_ISSUER: https://sso.dieza.net/\n"))
+	cfg, err = Load()
+	if err != nil || cfg.SSOLegacyIssuer != "https://sso.dieza.net" {
+		t.Fatalf("legacy из YAML: %q %v", cfg.SSOLegacyIssuer, err)
+	}
+	t.Setenv("OMR_SSO_LEGACY_ISSUER", "https://old.example.test")
+	cfg, _ = Load()
+	if cfg.SSOLegacyIssuer != "https://old.example.test" {
+		t.Fatalf("env должен перекрывать YAML: %q", cfg.SSOLegacyIssuer)
 	}
 }

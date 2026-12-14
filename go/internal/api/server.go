@@ -23,6 +23,8 @@ type Server struct {
 	svc    *service.Service
 	router *chi.Mux
 	oidc   *auth.Client // nil в режиме legacy
+	// oidcLegacy проверяет только Bearer-токены прежнего SSO на время миграции; nil, если не задан OMR_SSO_LEGACY_ISSUER.
+	oidcLegacy *auth.Client
 
 	// Кэш ключей Apple: разобранные ключи, время загрузки и мьютекс (одновременные
 	// входы не должны гонять map — иначе fatal error: concurrent map read and map write).
@@ -33,10 +35,11 @@ type Server struct {
 
 func New(cfg *config.Config, database *db.DB) *Server {
 	s := &Server{
-		cfg:    cfg,
-		svc:    service.New(database),
-		router: chi.NewRouter(),
-		oidc:   newOIDCClient(cfg),
+		cfg:        cfg,
+		svc:        service.New(database),
+		router:     chi.NewRouter(),
+		oidc:       newOIDCClient(cfg),
+		oidcLegacy: newLegacyOIDCClient(cfg),
 	}
 	s.setupRoutes()
 	return s

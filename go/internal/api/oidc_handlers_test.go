@@ -24,6 +24,12 @@ type fakeSSO struct {
 	nonce string // nonce из последнего authorize-запроса
 	sub   string
 	email string
+
+	// публичный клиент: token endpoint требует отсутствия Basic и client_id=omr-web в теле;
+	// lastAuth/lastClientID — что пришло в последнем запросе к token endpoint.
+	public       bool
+	lastAuth     string
+	lastClientID string
 }
 
 func b64u(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
@@ -47,6 +53,11 @@ func newFakeSSO(t *testing.T) *fakeSSO {
 	})
 	mux.HandleFunc("/oauth2/token", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
+		f.lastAuth, f.lastClientID = r.Header.Get("Authorization"), r.PostForm.Get("client_id")
+		if f.public && (f.lastAuth != "" || f.lastClientID != "omr-web") {
+			w.WriteHeader(400)
+			return
+		}
 		if r.Form.Get("code") != "good" || r.Form.Get("code_verifier") == "" {
 			w.WriteHeader(400)
 			return
@@ -68,13 +79,21 @@ func (f *fakeSSO) jwt(claims map[string]any) string {
 }
 
 func oidcServer(t *testing.T) (*Server, *fakeSSO, testStack) {
+	return oidcServerCfg(t, nil)
+}
+
+// oidcServerCfg — oidcServer с правкой конфигурации до создания Server (публичный клиент, legacy issuer и т.п.).
+func oidcServerCfg(t *testing.T, mutate func(*config.Config, *fakeSSO)) (*Server, *fakeSSO, testStack) {
 	t.Helper()
 	s := newTestStack(t)
 	t.Setenv("OMR_SECRET", s.secret)
 	f := newFakeSSO(t)
-	srv := New(&config.Config{StoragePath: s.storage, SSOMode: "oidc", SSOIssuer: f.srv.URL, SSOClientID: "omr-web",
-		SSOClientSecret: "secret", SSORedirectURL: "https://omr.example/auth/callback", SSOScopes: "openid profile email"}, s.database)
-	return srv, f, s
+	cfg := &config.Config{StoragePath: s.storage, SSOMode: "oidc", SSOIssuer: f.srv.URL, SSOClientID: "omr-web",
+		SSOClientSecret: "secret", SSORedirectURL: "https://omr.example/auth/callback", SSOScopes: "openid profile email"}
+	if mutate != nil {
+		mutate(cfg, f)
+	}
+	return New(cfg, s.database), f, s
 }
 
 func do(srv *Server, method, target string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
@@ -133,6 +152,9 @@ func TestOIDCLoginCallbackFlow(t *testing.T) {
 	}
 	if c := cookieByName(rec, oidcStateCookie); c == nil || c.MaxAge >= 0 {
 		t.Fatal("cookie состояния должна гаситься")
+	}
+	if f.lastAuth == "" || f.lastClientID != "omr-web" {
+		t.Fatalf("конфиденциальный клиент: Basic=%q client_id=%q", f.lastAuth, f.lastClientID)
 	}
 	// с этим cookie человек вошёл
 	if got, err := srv.accountFromRequest(httptest.NewRequest("GET", "/", nil).WithContext(t.Context())); err == nil {

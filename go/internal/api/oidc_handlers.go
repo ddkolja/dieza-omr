@@ -27,12 +27,27 @@ const (
 )
 
 // newOIDCClient возвращает OIDC-клиента SSO или nil, если режим legacy.
+// Секрет необязателен: без него клиент публичный (goauth, PKCE). goauth выпускает access-токены с
+// aud = свой issuer, старый SSO — с aud = client_id.
 func newOIDCClient(cfg *config.Config) *auth.Client {
 	if !cfg.SSOEnabled() {
 		return nil
 	}
 	return &auth.Client{
 		Issuer: cfg.SSOIssuer, ClientID: cfg.SSOClientID, ClientSecret: cfg.SSOClientSecret,
+		RedirectURL: cfg.SSORedirectURL, Scopes: cfg.SSOScopes,
+		AccessAudiences: []string{cfg.SSOIssuer, cfg.SSOClientID, oidcIOSClientID},
+	}
+}
+
+// newLegacyOIDCClient — проверяющий Bearer-токены прежнего SSO (iOS на время миграции): без секрета,
+// только VerifyAccessToken. nil, если режим legacy или OMR_SSO_LEGACY_ISSUER не задан.
+func newLegacyOIDCClient(cfg *config.Config) *auth.Client {
+	if !cfg.SSOEnabled() || cfg.SSOLegacyIssuer == "" {
+		return nil
+	}
+	return &auth.Client{
+		Issuer: cfg.SSOLegacyIssuer, ClientID: oidcIOSClientID,
 		RedirectURL: cfg.SSORedirectURL, Scopes: cfg.SSOScopes,
 		AccessAudiences: []string{cfg.SSOClientID, oidcIOSClientID},
 	}

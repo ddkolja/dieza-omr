@@ -24,6 +24,11 @@ type idp struct {
 	kid     string
 	jwksHit atomic.Int32
 	idToken string // что вернёт token endpoint
+	public  bool   // token endpoint для публичного клиента: без Basic, client_id в теле
+
+	// последний запрос к token endpoint (читать после возврата Exchange)
+	gotAuth string
+	gotForm url.Values
 }
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
@@ -54,7 +59,12 @@ func newIdP(t *testing.T) *idp {
 	mux.HandleFunc("/oauth2/token", func(w http.ResponseWriter, r *http.Request) {
 		u, pw, _ := r.BasicAuth()
 		_ = r.ParseForm()
-		if u != "omr-web" || pw != "secret" || r.Form.Get("code") != "good-code" || r.Form.Get("code_verifier") == "" ||
+		p.gotAuth, p.gotForm = r.Header.Get("Authorization"), r.PostForm
+		credsOK := u == "omr-web" && pw == "secret" && (r.Form.Get("client_id") == "" || r.Form.Get("client_id") == u)
+		if p.public {
+			credsOK = p.gotAuth == "" && r.Form.Get("client_id") == "omr-web"
+		}
+		if !credsOK || r.Form.Get("code") != "good-code" || r.Form.Get("code_verifier") == "" ||
 			r.Form.Get("grant_type") != "authorization_code" || r.Form.Get("redirect_uri") != "https://omr.example/auth/callback" {
 			w.WriteHeader(400)
 			_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))

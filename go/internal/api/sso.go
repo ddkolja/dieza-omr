@@ -29,6 +29,12 @@ func (s *Server) accountFromRequest(r *http.Request) (*db.Account, error) {
 		token := strings.TrimPrefix(h, "Bearer ")
 		if s.oidc != nil && strings.HasPrefix(token, "eyJ") {
 			cl, err := s.oidc.VerifyAccessToken(ctx, token)
+			if err != nil && s.oidcLegacy != nil {
+				// iOS ещё может слать токен прежнего SSO; при двойном отказе возвращаем ошибку основного клиента
+				if lcl, lerr := s.oidcLegacy.VerifyAccessToken(ctx, token); lerr == nil {
+					cl, err = lcl, nil
+				}
+			}
 			if err != nil {
 				return nil, err
 			}

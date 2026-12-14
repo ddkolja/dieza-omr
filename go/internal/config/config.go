@@ -25,9 +25,11 @@ type Config struct {
 	SSOMode         string
 	SSOIssuer       string
 	SSOClientID     string
-	SSOClientSecret string // только env
+	SSOClientSecret string // только env; необязателен (публичный клиент goauth)
 	SSORedirectURL  string
 	SSOScopes       string
+	// SSOLegacyIssuer — прежний SSO, чьи Bearer-токены ещё принимаются на время миграции iOS; пусто = выключено.
+	SSOLegacyIssuer string
 }
 
 // fileConfig намеренно содержит только несекретные поля, которые оба процесса
@@ -42,6 +44,7 @@ type fileConfig struct {
 	SSOClientID    string `yaml:"OMR_SSO_CLIENT_ID"`
 	SSORedirectURL string `yaml:"OMR_SSO_REDIRECT_URL"`
 	SSOScopes      string `yaml:"OMR_SSO_SCOPES"`
+	SSOLegacy      string `yaml:"OMR_SSO_LEGACY_ISSUER"`
 }
 
 func readFile(path string, required bool) (fileConfig, error) {
@@ -96,6 +99,7 @@ func Load() (*Config, error) {
 		SSOClientSecret: os.Getenv("OMR_SSO_CLIENT_SECRET"),
 		SSORedirectURL:  file.SSORedirectURL,
 		SSOScopes:       file.SSOScopes,
+		SSOLegacyIssuer: file.SSOLegacy,
 	}
 	if v := os.Getenv("OMR_STORAGE_PATH"); v != "" {
 		cfg.StoragePath = v
@@ -112,7 +116,7 @@ func Load() (*Config, error) {
 
 	for env, dst := range map[string]*string{
 		"OMR_SSO_MODE": &cfg.SSOMode, "OMR_SSO_ISSUER": &cfg.SSOIssuer, "OMR_SSO_CLIENT_ID": &cfg.SSOClientID,
-		"OMR_SSO_REDIRECT_URL": &cfg.SSORedirectURL, "OMR_SSO_SCOPES": &cfg.SSOScopes,
+		"OMR_SSO_REDIRECT_URL": &cfg.SSORedirectURL, "OMR_SSO_SCOPES": &cfg.SSOScopes, "OMR_SSO_LEGACY_ISSUER": &cfg.SSOLegacyIssuer,
 	} {
 		if v := os.Getenv(env); v != "" {
 			*dst = v
@@ -129,12 +133,14 @@ func Load() (*Config, error) {
 	setDefault(&cfg.SSORedirectURL, "https://omr.dieza.net/auth/callback")
 	setDefault(&cfg.SSOScopes, "openid profile email offline_access")
 	cfg.SSOIssuer = strings.TrimRight(cfg.SSOIssuer, "/")
+	cfg.SSOLegacyIssuer = strings.TrimRight(cfg.SSOLegacyIssuer, "/")
+	if cfg.SSOLegacyIssuer == cfg.SSOIssuer {
+		cfg.SSOLegacyIssuer = "" // совпадает с основным — второго проверяющего не нужно
+	}
 	switch cfg.SSOMode {
 	case "legacy":
 	case "oidc":
-		if cfg.SSOClientSecret == "" {
-			return nil, fmt.Errorf("OMR_SSO_CLIENT_SECRET не задан (обязателен при OMR_SSO_MODE=oidc)")
-		}
+		// OMR_SSO_CLIENT_SECRET необязателен: goauth — публичный PKCE-клиент, старый SSO — конфиденциальный.
 	default:
 		return nil, fmt.Errorf("OMR_SSO_MODE=%q: допустимо legacy или oidc", cfg.SSOMode)
 	}

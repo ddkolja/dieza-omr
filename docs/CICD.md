@@ -106,6 +106,38 @@ ssh ubuntu@СЕРВЕР 'cd /tmp/omr-ci-setup && sudo sh setup-server.sh KEY.pub
 | Аварийная выкладка с машины | `deploy/prod-deploy.sh api\|worker\|all\|static` (правила в `AGENTS.md`) |
 | Разбор падения | вкладка Actions, лог шага «Выкладка»; на сервере `journalctl -u dieza-omr-api -u dieza-omr-worker` |
 
+## Смена OIDC-провайдера
+
+OMR входит через OIDC (`OMR_SSO_MODE=oidc`). Код умеет работать и со старым SSO (`sso.dieza.net`, конфиденциальный клиент), и с goauth (`auth.dieza.net`, публичный PKCE-клиент без секрета). Переключение — только правка `.env` на сервере; код менять не нужно.
+
+**Что меняется** (`/opt/dieza-omr/.env`, строки `OMR_SSO_*`):
+
+```
+БЫЛО                                   СТАЛО
+OMR_SSO_MODE=oidc                      OMR_SSO_MODE=oidc
+OMR_SSO_CLIENT_SECRET=<секрет>         OMR_SSO_ISSUER=https://auth.dieza.net
+                                       OMR_SSO_LEGACY_ISSUER=https://sso.dieza.net
+```
+
+`OMR_SSO_CLIENT_ID` (`omr-web`), `OMR_SSO_REDIRECT_URL`, `OMR_SSO_SCOPES` остаются на значениях по умолчанию; `OMR_SSO_SECRET` (ключ подписи cookie, другая переменная) и остальные строки не трогать. `OMR_SSO_CLIENT_SECRET` для goauth не нужен (его можно оставить или удалить — при пустом значении клиент публичный). `OMR_SSO_LEGACY_ISSUER` оставляет принимаемыми Bearer-токены iOS от старого SSO на время миграции; значение, равное `OMR_SSO_ISSUER`, отключает это.
+
+**Предусловия:**
+
+- `auth.dieza.net` отвечает: `curl -fsS https://auth.dieza.net/.well-known/openid-configuration` возвращает `issuer` = `https://auth.dieza.net`;
+- на сервере в `/etc/hosts` есть строка для `auth.dieza.net` (иначе запрос OMR → auth.dieza.net упирается в Cloudflare и получает 403);
+- в goauth зарегистрированы клиенты `omr-web` и `omr-ios` с теми же redirect URI, что были в старом SSO, и перенесены пользователи (иначе аккаунты разойдутся).
+
+**Порядок:**
+
+1. Сначала влить код (merge в `main` → автовыкладка). Это безопасно со старым `.env`: режим oidc с секретом и issuer по умолчанию ведут себя как раньше.
+2. Резерв: `sudo cp -p /opt/dieza-omr/.env /opt/dieza-omr/.env.pre-goauth`.
+3. Править `.env` по таблице выше.
+4. `sudo systemctl restart dieza-omr-api`; проверить `systemctl is-active dieza-omr-api`, `/health`, вход через браузер владельца и Bearer iOS.
+
+**Откат:** `sudo cp -p /opt/dieza-omr/.env.pre-goauth /opt/dieza-omr/.env && sudo systemctl restart dieza-omr-api`. `omr-deploy rollback` и автооткат CI возвращают только бинарники и статику; `.env` CI не откатывает никогда.
+
+**Заметка:** push, затрагивающий только `docs/**` или `*.md`, не запускает ни тесты, ни выкладку (`paths-ignore` в `ci-cd.yml`); а вот merge кода из этой ветки выкладывается на прод сразу.
+
 ## Известные ограничения
 
 - Защита ветки `main` (обязательные проверки, запрет force-push) на бесплатном тарифе приватного репозитория недоступна: дисциплина держится правилами `AGENTS.md`.

@@ -32,7 +32,8 @@ const (
 // Client — OIDC-клиент OMR для sso.dieza.net.
 type Client struct {
 	Issuer, ClientID, ClientSecret, RedirectURL, Scopes string
-	// AccessAudiences — допустимые aud access-токена (omr-web и omr-ios); по умолчанию только ClientID.
+	// AccessAudiences — допустимые aud access-токена; по умолчанию только ClientID. goauth выпускает access с
+	// aud = свой issuer, старый SSO — с aud = client_id (omr-web, omr-ios).
 	AccessAudiences []string
 	HTTP            *http.Client
 
@@ -161,19 +162,22 @@ func (c *Client) AuthCodeURL(ctx context.Context, state, nonce, verifier string)
 	return d.AuthorizationEndpoint + "?" + q.Encode(), nil
 }
 
-// Exchange меняет code на токены (client_secret_basic).
+// Exchange меняет code на токены. Конфиденциальный клиент (ClientSecret задан) — client_secret_basic;
+// публичный (goauth, секрета нет) — без Authorization, защита — PKCE. client_id всегда в теле формы.
 func (c *Client) Exchange(ctx context.Context, code, verifier string) (*TokenResponse, error) {
 	d, err := c.discovery(ctx)
 	if err != nil {
 		return nil, err
 	}
-	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {c.RedirectURL}, "code_verifier": {verifier}}
+	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {c.RedirectURL}, "code_verifier": {verifier}, "client_id": {c.ClientID}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.TokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.SetBasicAuth(url.QueryEscape(c.ClientID), url.QueryEscape(c.ClientSecret))
+	if c.ClientSecret != "" {
+		req.SetBasicAuth(url.QueryEscape(c.ClientID), url.QueryEscape(c.ClientSecret))
+	}
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("oidc exchange: %w", err)

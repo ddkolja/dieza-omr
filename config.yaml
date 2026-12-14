@@ -8,9 +8,12 @@ OMR_DIEZA_URL: "https://dieza.net"
 OMR_APPLE_CLIENT_ID: ""
 
 # Единый вход SSO (docs: ssonik). legacy — прежний вход; oidc — через sso.dieza.net.
-# Секрет клиента OMR_SSO_CLIENT_SECRET — только в .env на сервере.
+# Секрет клиента OMR_SSO_CLIENT_SECRET — только в .env на сервере; для goauth он не нужен (публичный PKCE-клиент).
 OMR_SSO_MODE: "legacy"
 OMR_SSO_ISSUER: "https://sso.dieza.net"
+# Переход на goauth (docs/CICD.md, «Смена OIDC-провайдера»): секрет не нужен.
+# OMR_SSO_ISSUER: "https://auth.dieza.net"
+# OMR_SSO_LEGACY_ISSUER: "https://sso.dieza.net"   # Bearer-токены iOS от старого SSO на время миграции
 OMR_SSO_CLIENT_ID: "omr-web"
 OMR_SSO_REDIRECT_URL: "https://omr.dieza.net/auth/callback"
 OMR_SSO_SCOPES: "openid profile email offline_access"
