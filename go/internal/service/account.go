@@ -37,7 +37,9 @@ func (s *Service) AccountByIdentity(ctx context.Context, provider, subject, disp
 // AccountByOIDC находит или создаёт аккаунт по входу через SSO (provider "sso", subject = sub).
 // Правила: 1) ключ ('sso', sub) уже есть — тот же аккаунт; 2) почта подтверждена SSO и совпала с
 // подтверждённой почтой существующей идентичности — привязываем ключ к тому аккаунту; 3) иначе новый
-// аккаунт. По неподтверждённой почте не склеиваем. Почта и признак подтверждения обновляются при каждом входе.
+// аккаунт. По неподтверждённой почте не склеиваем. Непустая почта и признак подтверждения обновляются при каждом входе;
+// пустая (Bearer с access-токеном без email) сохранённую не стирает — в том числе если провайдер на самом деле
+// отозвал почту: безопаснее оставить прежнюю, чем терять её при каждом запросе.
 func (s *Service) AccountByOIDC(ctx context.Context, subject, email string, verified bool, name string) (*db.Account, error) {
 	if strings.TrimSpace(subject) == "" {
 		return nil, fmt.Errorf("account by oidc: %w", ErrInvalid)

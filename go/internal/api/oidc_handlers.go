@@ -36,7 +36,8 @@ func newOIDCClient(cfg *config.Config) *auth.Client {
 	return &auth.Client{
 		Issuer: cfg.SSOIssuer, ClientID: cfg.SSOClientID, ClientSecret: cfg.SSOClientSecret,
 		RedirectURL: cfg.SSORedirectURL, Scopes: cfg.SSOScopes,
-		AccessAudiences: []string{cfg.SSOIssuer, cfg.SSOClientID, oidcIOSClientID},
+		AccessAudiences:  []string{cfg.SSOIssuer, cfg.SSOClientID, oidcIOSClientID},
+		AllowedClientIDs: []string{cfg.SSOClientID, oidcIOSClientID},
 	}
 }
 
@@ -49,7 +50,8 @@ func newLegacyOIDCClient(cfg *config.Config) *auth.Client {
 	return &auth.Client{
 		Issuer: cfg.SSOLegacyIssuer, ClientID: oidcIOSClientID,
 		RedirectURL: cfg.SSORedirectURL, Scopes: cfg.SSOScopes,
-		AccessAudiences: []string{cfg.SSOClientID, oidcIOSClientID},
+		AccessAudiences:  []string{cfg.SSOClientID, oidcIOSClientID},
+		AllowedClientIDs: []string{cfg.SSOClientID, oidcIOSClientID},
 	}
 }
 

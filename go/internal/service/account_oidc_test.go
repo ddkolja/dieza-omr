@@ -56,6 +56,35 @@ func TestAccountByOIDCCreatesAndReuses(t *testing.T) {
 	}
 }
 
+// Bearer-вход приходит с access-токеном без email: пустая почта не должна стирать сохранённую
+// (иначе аккаунт теряет подтверждённую почту и склейку по ней при каждом запросе iOS).
+func TestAccountByOIDCEmptyEmailPreservesIdentity(t *testing.T) {
+	d := dbtest.Open(t)
+	svc := service.New(d)
+	ctx := context.Background()
+
+	first, err := svc.AccountByOIDC(ctx, "sub-keep", "Keep@Example.com", true, "Кира")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		again, err := svc.AccountByOIDC(ctx, "sub-keep", "", false, "")
+		if err != nil || again.ID != first.ID {
+			t.Fatalf("вход без почты #%d: %+v %v", i, again, err)
+		}
+		if e, v := identityEmail(t, d, "sso", "sub-keep"); e != "keep@example.com" || !v {
+			t.Fatalf("вход без почты #%d стёр идентичность: email=%q verified=%v", i, e, v)
+		}
+	}
+	// непустая новая почта по-прежнему обновляет идентичность
+	if _, err := svc.AccountByOIDC(ctx, "sub-keep", "Other@Example.com", true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if e, v := identityEmail(t, d, "sso", "sub-keep"); e != "other@example.com" || !v {
+		t.Fatalf("новая почта не записалась: email=%q verified=%v", e, v)
+	}
+}
+
 func TestAccountByOIDCLinksByVerifiedEmail(t *testing.T) {
 	d := dbtest.Open(t)
 	svc := service.New(d)

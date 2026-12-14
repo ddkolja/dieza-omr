@@ -115,11 +115,18 @@ OMR входит через OIDC (`OMR_SSO_MODE=oidc`). Код умеет раб
 ```
 БЫЛО                                   СТАЛО
 OMR_SSO_MODE=oidc                      OMR_SSO_MODE=oidc
-OMR_SSO_CLIENT_SECRET=<секрет>         OMR_SSO_ISSUER=https://auth.dieza.net
+OMR_SSO_CLIENT_SECRET=<секрет>         (строку УДАЛИТЬ)
+                                       OMR_SSO_ISSUER=https://auth.dieza.net
                                        OMR_SSO_LEGACY_ISSUER=https://sso.dieza.net
 ```
 
-`OMR_SSO_CLIENT_ID` (`omr-web`), `OMR_SSO_REDIRECT_URL`, `OMR_SSO_SCOPES` остаются на значениях по умолчанию; `OMR_SSO_SECRET` (ключ подписи cookie, другая переменная) и остальные строки не трогать. `OMR_SSO_CLIENT_SECRET` для goauth не нужен (его можно оставить или удалить — при пустом значении клиент публичный). `OMR_SSO_LEGACY_ISSUER` оставляет принимаемыми Bearer-токены iOS от старого SSO на время миграции; значение, равное `OMR_SSO_ISSUER`, отключает это.
+`OMR_SSO_CLIENT_ID` (`omr-web`), `OMR_SSO_REDIRECT_URL`, `OMR_SSO_SCOPES` остаются на значениях по умолчанию; `OMR_SSO_SECRET` (ключ подписи cookie, другая переменная) и остальные строки не трогать.
+
+**`OMR_SSO_CLIENT_SECRET` при переключении на goauth обязательно УДАЛИТЬ из `.env`** (не «можно оставить»): пока значение непустое, OMR остаётся конфиденциальным клиентом и шлёт на token endpoint goauth `Authorization: Basic`, а публичный клиент goauth его не принимает — вход ломается. Пустое или отсутствующее значение = публичный клиент (PKCE, `client_id` в теле запроса).
+
+`OMR_SSO_LEGACY_ISSUER` оставляет принимаемыми Bearer-токены iOS от старого SSO на время миграции; значение, равное `OMR_SSO_ISSUER`, отключает это. **После вывода `sso.dieza.net` из эксплуатации строку `OMR_SSO_LEGACY_ISSUER` удалить** из `.env` и перезапустить `dieza-omr-api`, чтобы OMR перестал доверять второму issuer.
+
+Bearer-токены дополнительно проверяются по клейму `client_id`: если он есть, допускаются только `omr-web` (`OMR_SSO_CLIENT_ID`) и `omr-ios`; токены без `client_id` (старый SSO) проходят по прежним правилам `aud`.
 
 **Предусловия:**
 

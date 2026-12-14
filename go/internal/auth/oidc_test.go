@@ -244,6 +244,60 @@ func TestVerifyAccessToken(t *testing.T) {
 	}
 }
 
+// Реальная форма токенов goauth: access — scope без email, aud = issuer, client_id; email живёт в id_token.
+func TestVerifyAccessTokenRealShapeAndClientAllowlist(t *testing.T) {
+	p := newIdP(t)
+	c := p.client()
+	c.AccessAudiences = []string{p.srv.URL, "omr-web", "omr-ios"}
+	c.AllowedClientIDs = []string{"omr-web", "omr-ios"}
+	ctx := context.Background()
+	acc := func(over map[string]any) string {
+		m := map[string]any{"iss": p.srv.URL, "aud": []string{p.srv.URL}, "sub": "u-1", "exp": time.Now().Add(time.Hour).Unix(),
+			"scope": "openid", "client_id": "omr-web"}
+		for k, v := range over {
+			if v == nil {
+				delete(m, k)
+				continue
+			}
+			m[k] = v
+		}
+		return p.sign(t, m)
+	}
+
+	cl, err := c.VerifyAccessToken(ctx, acc(nil))
+	if err != nil || cl.Subject != "u-1" || cl.Email != "" || cl.EmailVerified || cl.ClientID != "omr-web" {
+		t.Fatalf("access без email, scope=openid: %+v %v", cl, err)
+	}
+	// id_token той же сессии несёт email — Bearer-путь его не видит, вход по коду видит
+	p.idToken = p.sign(t, idClaims(p, nil))
+	tok, err := c.Exchange(ctx, "good-code", "verifier-xyz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if icl, err := c.VerifyIDToken(ctx, tok.IDToken, "n-1"); err != nil || icl.Email != "a@example.com" || !icl.EmailVerified {
+		t.Fatalf("id_token с email: %+v %v", icl, err)
+	}
+
+	for _, ok := range []map[string]any{
+		{"client_id": "omr-ios"},
+		{"client_id": nil},                             // старый SSO: клейма нет
+		{"client_id": nil, "aud": []string{"omr-ios"}}, // старый SSO: aud = client_id
+		{"client_id": "omr-web", "aud": []string{"omr-web"}},
+	} {
+		if _, err := c.VerifyAccessToken(ctx, acc(ok)); err != nil {
+			t.Errorf("%v: %v", ok, err)
+		}
+	}
+	for name, over := range map[string]map[string]any{
+		"чужой client_id, aud=issuer":  {"client_id": "foreign-app"},
+		"чужой client_id, aud=omr-ios": {"client_id": "games", "aud": []string{"omr-ios"}},
+	} {
+		if _, err := c.VerifyAccessToken(ctx, acc(over)); err == nil {
+			t.Errorf("%s: принят", name)
+		}
+	}
+}
+
 func TestEndSessionURL(t *testing.T) {
 	p := newIdP(t)
 	u, err := p.client().EndSessionURL(context.Background(), "", "https://omr.example/")

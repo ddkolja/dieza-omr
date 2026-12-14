@@ -35,7 +35,11 @@ type Client struct {
 	// AccessAudiences — допустимые aud access-токена; по умолчанию только ClientID. goauth выпускает access с
 	// aud = свой issuer, старый SSO — с aud = client_id (omr-web, omr-ios).
 	AccessAudiences []string
-	HTTP            *http.Client
+	// AllowedClientIDs — допустимые значения клейма client_id access-токена (goauth его выставляет). Сужает
+	// расширение aud=issuer: токен чужого клиента того же issuer не проходит. Токен без client_id (старый SSO)
+	// проверяется только по aud. Пустой список — проверка выключена.
+	AllowedClientIDs []string
+	HTTP             *http.Client
 
 	mu          sync.Mutex
 	disc        *Discovery
@@ -73,6 +77,7 @@ type Claims struct {
 	ExpiresAt     int64
 	Nonce         string
 	Scopes        []string
+	ClientID      string // клейм client_id (есть у access-токена goauth/Hydra; у id_token обычно нет)
 }
 
 type rawClaims struct {
@@ -86,6 +91,7 @@ type rawClaims struct {
 	Nonce         string          `json:"nonce"`
 	Scope         json.RawMessage `json:"scope"`
 	Scp           json.RawMessage `json:"scp"`
+	ClientID      string          `json:"client_id"`
 }
 
 func (c *Client) httpClient() *http.Client {
@@ -212,7 +218,8 @@ func (c *Client) VerifyIDToken(ctx context.Context, raw, nonce string) (*Claims,
 	return cl, nil
 }
 
-// VerifyAccessToken проверяет access-JWT SSO (Bearer приложения): подпись, iss, aud из AccessAudiences, exp, scope openid.
+// VerifyAccessToken проверяет access-JWT SSO (Bearer приложения): подпись, iss, aud из AccessAudiences, exp, scope openid,
+// client_id (если клейм есть) из AllowedClientIDs.
 func (c *Client) VerifyAccessToken(ctx context.Context, raw string) (*Claims, error) {
 	cl, err := c.verify(ctx, raw)
 	if err != nil {
@@ -234,6 +241,9 @@ func (c *Client) VerifyAccessToken(ctx context.Context, raw string) (*Claims, er
 	}
 	if !contains(cl.Scopes, "openid") {
 		return nil, errors.New("access_token: нет scope openid")
+	}
+	if cl.ClientID != "" && len(c.AllowedClientIDs) > 0 && !contains(c.AllowedClientIDs, cl.ClientID) {
+		return nil, errors.New("access_token: client_id не допускается")
 	}
 	return cl, nil
 }
@@ -302,7 +312,7 @@ func (c *Client) verify(ctx context.Context, raw string) (*Claims, error) {
 	return &Claims{
 		Subject: rc.Subject, Email: rc.Email, EmailVerified: rc.EmailVerified, Name: rc.Name, Issuer: rc.Issuer,
 		Audiences: stringsOrString(rc.Audience), ExpiresAt: int64(rc.ExpiresAt), Nonce: rc.Nonce,
-		Scopes: append(strings.Fields(firstString(rc.Scope)), stringsOrString(rc.Scp)...),
+		Scopes: append(strings.Fields(firstString(rc.Scope)), stringsOrString(rc.Scp)...), ClientID: rc.ClientID,
 	}, nil
 }
 

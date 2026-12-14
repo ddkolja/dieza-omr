@@ -143,6 +143,7 @@ func (d *DB) BindIdentity(ctx context.Context, accountID int64, provider, subjec
 }
 
 // UpdateIdentity записывает почту и признак её подтверждения у идентичности и обновляет last_login.
+// Пустой email не затирает сохранённую почту и email_verified (access-токен без email не должен их обнулять).
 func (d *DB) UpdateIdentity(ctx context.Context, provider, subject, email string, verified bool) error {
 	_, err := juice.ExecContext(ctx, d.j.Engine(), "account.update_identity",
 		juice.H{"provider": provider, "subject": subject, "email": email, "verified": verified})

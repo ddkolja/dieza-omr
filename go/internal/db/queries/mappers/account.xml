@@ -51,10 +51,14 @@
     LIMIT 1
   </select>
 
-  <!-- update_identity: почта и подтверждение от провайдера; вызывается при каждом входе. -->
+  <!-- update_identity: почта и подтверждение от провайдера; вызывается при каждом входе.
+       Пустая почта (Bearer access-токен goauth её не несёт) ничего не стирает: email и email_verified остаются
+       прежними, обновляется только last_login. -->
   <update id="update_identity">
     UPDATE account_identity
-    SET email = nullif(#{email}, ''), email_verified = #{verified}, last_login = now()
+    SET email = coalesce(nullif(#{email}, ''), email),
+        email_verified = CASE WHEN #{email} = '' THEN email_verified ELSE #{verified} END,
+        last_login = now()
     WHERE provider = #{provider} AND subject = #{subject}
   </update>
 
