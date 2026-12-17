@@ -470,7 +470,7 @@ func TestHandleIndexAuthErrorsAndLogRedaction(t *testing.T) {
 	logs := captureDefaultSlog(t)
 	idp := newRealIdP(t)
 
-	t.Run("absent_or_invalid_credentials_render_login", func(t *testing.T) {
+	t.Run("absent_or_invalid_credentials_redirect_to_issuer", func(t *testing.T) {
 		store := &fakeAccountStore{
 			byID: func(_ context.Context, _ int64) (*db.Account, error) {
 				return nil, service.ErrNotFound
@@ -478,42 +478,42 @@ func TestHandleIndexAuthErrorsAndLogRedaction(t *testing.T) {
 		}
 		srv := newTestOIDCServerWithoutDB(idp, store)
 
-		// 1. Нет cookie -> 200 страница входа.
+		// 1. Нет cookie -> 302 редирект на issuer (своей страницы входа нет).
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "DIEZA.NET") {
+		if rec.Code != http.StatusFound || !strings.HasPrefix(rec.Header().Get("Location"), idp.srv.URL+"/authorize?") {
 			t.Fatalf("no cookie: %d %s", rec.Code, rec.Body.String())
 		}
 
-		// 2. Невалидная cookie -> 200 страница входа + Warn без сырого значения cookie.
+		// 2. Невалидная cookie -> 302 редирект на issuer + Warn без сырого значения cookie.
 		logs.Reset()
 		badCookie := "999.9999999999.deadbeef-secret-cookie-val"
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		req.AddCookie(&http.Cookie{Name: CookieName, Value: badCookie})
 		rec = httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "DIEZA.NET") {
+		if rec.Code != http.StatusFound || !strings.HasPrefix(rec.Header().Get("Location"), idp.srv.URL+"/authorize?") {
 			t.Fatalf("invalid cookie: %d", rec.Code)
 		}
 		if out := logs.String(); !strings.Contains(out, "request_id=") || !strings.Contains(out, "path=/") || strings.Contains(out, badCookie) {
 			t.Fatalf("bad cookie log check failed: %s", out)
 		}
 
-		// 3. Валидная cookie на удалённый аккаунт (ErrNotFound) -> 200 страница входа.
+		// 3. Валидная cookie на удалённый аккаунт (ErrNotFound) -> 302 редирект на issuer.
 		logs.Reset()
 		validCookie := srv.cookieValue(42)
 		req = httptest.NewRequest(http.MethodGet, "/", nil)
 		req.AddCookie(&http.Cookie{Name: CookieName, Value: validCookie})
 		rec = httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "DIEZA.NET") {
+		if rec.Code != http.StatusFound || !strings.HasPrefix(rec.Header().Get("Location"), idp.srv.URL+"/authorize?") {
 			t.Fatalf("missing account cookie: %d", rec.Code)
 		}
 		if out := logs.String(); strings.Contains(out, validCookie) {
 			t.Fatalf("raw cookie leaked in logs: %s", out)
 		}
 
-		// 4. Невалидный Bearer JWT -> 200 страница входа (не 503).
+		// 4. Невалидный Bearer JWT -> 302 редирект на issuer (не 503).
 		badJWT := idp.signTypJWT(t, map[string]any{
 			"iss": idp.srv.URL, "aud": []string{idp.srv.URL}, "sub": "u", "exp": time.Now().Add(time.Hour).Unix(),
 		})
@@ -521,18 +521,18 @@ func TestHandleIndexAuthErrorsAndLogRedaction(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+badJWT)
 		rec = httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "DIEZA.NET") {
+		if rec.Code != http.StatusFound || !strings.HasPrefix(rec.Header().Get("Location"), idp.srv.URL+"/authorize?") {
 			t.Fatalf("invalid JWT on index: %d", rec.Code)
 		}
 
-		// 5. Неизвестный непрозрачный API-токен (ErrNotFound) -> 200 страница входа и Warn без сырого токена.
+		// 5. Неизвестный непрозрачный API-токен (ErrNotFound) -> 302 редирект на issuer и Warn без сырого токена.
 		logs.Reset()
 		const opaqueTok = "opaque-secret-token-should-not-leak"
 		req = httptest.NewRequest(http.MethodGet, "/", nil)
 		req.Header.Set("Authorization", "Bearer "+opaqueTok)
 		rec = httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "DIEZA.NET") {
+		if rec.Code != http.StatusFound || !strings.HasPrefix(rec.Header().Get("Location"), idp.srv.URL+"/authorize?") {
 			t.Fatalf("unknown opaque token on index: %d", rec.Code)
 		}
 		if out := logs.String(); !strings.Contains(out, "api token not found") || strings.Contains(out, opaqueTok) {

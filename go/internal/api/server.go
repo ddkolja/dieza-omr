@@ -172,7 +172,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 					slog.String("err", err.Error()),
 				)
 			}
-			s.renderLogin(w, r)
+			s.oidcLoginOrPage(w, r)
 			return
 		}
 		slog.ErrorContext(r.Context(), "index auth failed",
@@ -184,10 +184,21 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if acc == nil {
-		s.renderLogin(w, r)
+		s.oidcLoginOrPage(w, r)
 		return
 	}
 	http.ServeFile(w, r, staticDir()+"/index.html")
+}
+
+// oidcLoginOrPage: в режиме единого входа (auth.dieza.net) своей страницы
+// логина у OMR нет — сразу начинаем OIDC-флоу (редирект на issuer). Страница
+// входа остаётся только для legacy-режима.
+func (s *Server) oidcLoginOrPage(w http.ResponseWriter, r *http.Request) {
+	if s.oidc != nil {
+		s.handleOIDCLogin(w, r)
+		return
+	}
+	s.renderLogin(w, r)
 }
 
 // getAccountFromRequest извлекает account ID из запроса.
