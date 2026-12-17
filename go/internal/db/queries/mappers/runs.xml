@@ -185,7 +185,7 @@
 
   <update id="set_progress">
     UPDATE run
-    SET progress = #{progress}
+    SET progress = #{progress}, locked_at = now()
     WHERE id = #{id}
   </update>
 

@@ -298,9 +298,11 @@ func (d *DB) GetRunOverrides(ctx context.Context, runID int64) (*Overrides, erro
 	return &o, nil
 }
 
-// RunLockTTL — сколько минут задача может висеть в running, прежде чем считается брошенной
-// упавшим worker и возвращается в очередь при следующем dequeue.
-const RunLockTTL = 30 * time.Minute
+// RunLockTTL — сколько минут задача может висеть в running без обновления прогресса, прежде чем
+// считается брошенной упавшим worker и возвращается в очередь при следующем dequeue.
+// Блокировка обновляется (locked_at = now()) при каждом сохранении прогресса (SetRunProgress),
+// поэтому TTL короткий: одна страница распознаётся около минуты.
+const RunLockTTL = 5 * time.Minute
 
 // ReclaimStaleRuns возвращает в очередь running-задачи, чей locked_at старше olderThan,
 // и отдаёт число возвращённых задач. Задачи без locked_at не трогаются.

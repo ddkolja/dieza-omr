@@ -322,8 +322,8 @@ func TestReclaimStaleRunsReturnsStaleToQueued(t *testing.T) {
 	if err != nil || first.ID != queued.ID {
 		t.Fatalf("first dequeue: %+v, %v", first, err)
 	}
-	// Имитируем упавший worker: блокировка осталась, но ей уже 31 минута.
-	if _, err := d.Exec(ctx, `UPDATE run SET locked_at = now() - interval '31 minutes' WHERE id = #{id}`, db.P("id", queued.ID)); err != nil {
+	// Имитируем упавший worker: блокировка осталась, но ей уже 10 минут (больше RunLockTTL).
+	if _, err := d.Exec(ctx, `UPDATE run SET locked_at = now() - interval '10 minutes' WHERE id = #{id}`, db.P("id", queued.ID)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -373,8 +373,8 @@ func TestReclaimStaleRunsLeavesFreshLock(t *testing.T) {
 	if _, err := d.DequeueRun(ctx, "worker-a"); err != nil {
 		t.Fatal(err)
 	}
-	// Живой worker: блокировке всего 5 минут.
-	if _, err := d.Exec(ctx, `UPDATE run SET locked_at = now() - interval '5 minutes' WHERE id = #{id}`, db.P("id", queued.ID)); err != nil {
+	// Живой worker: блокировке всего 1 минута (меньше RunLockTTL).
+	if _, err := d.Exec(ctx, `UPDATE run SET locked_at = now() - interval '1 minute' WHERE id = #{id}`, db.P("id", queued.ID)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -440,6 +440,59 @@ func TestReclaimStaleRunsIgnoresNullLockedAt(t *testing.T) {
 	}
 }
 
+func TestSetProgressRefreshesLock(t *testing.T) {
+	d := dbtest.Open(t)
+	ctx := context.Background()
+	acc := dbtest.Account(t, d, 9336)
+	score := dbtest.Score(t, d, acc.ID, "heartbeat", "heartbeat.pdf")
+
+	queued, err := d.EnqueueRun(ctx, score, []int{1, 2}, "v", "go", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.DequeueRun(ctx, "worker-a")
+	if err != nil || got.ID != queued.ID {
+		t.Fatalf("dequeue: %+v, %v", got, err)
+	}
+	// Блокировка «просрочена»: 10 минут назад.
+	if _, err := d.Exec(ctx, `UPDATE run SET locked_at = now() - interval '10 minutes' WHERE id = #{id}`, db.P("id", queued.ID)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Сохранение прогресса — это heartbeat: locked_at обновляется, locked_by не меняется.
+	if err := d.SetRunProgress(ctx, queued.ID, 50); err != nil {
+		t.Fatalf("set run progress: %v", err)
+	}
+
+	type state struct {
+		Progress int16      `column:"progress"`
+		LockedBy *string    `column:"locked_by"`
+		LockedAt *time.Time `column:"locked_at"`
+	}
+	rows, err := db.Query[state](ctx, d, `SELECT progress, locked_by, locked_at FROM run WHERE id = #{id}`, db.P("id", queued.ID))
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("read run: %+v, %v", rows, err)
+	}
+	st := rows[0]
+	if st.Progress != 50 {
+		t.Fatalf("progress = %d, want 50", st.Progress)
+	}
+	if st.LockedBy == nil || *st.LockedBy != "worker-a" {
+		t.Fatalf("locked_by = %v, want worker-a", st.LockedBy)
+	}
+	if st.LockedAt == nil || st.LockedAt.Before(time.Now().Add(-time.Minute)) {
+		t.Fatalf("locked_at not refreshed by progress save: %v", st.LockedAt)
+	}
+
+	n, err := d.ReclaimStaleRuns(ctx, time.Now().Add(-db.RunLockTTL))
+	if err != nil {
+		t.Fatalf("reclaim: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("reclaimed %d runs, want 0 (heartbeat must keep lock fresh)", n)
+	}
+}
+
 func TestDequeueRunReclaimsStaleAutomatically(t *testing.T) {
 	d := dbtest.Open(t)
 	ctx := context.Background()
@@ -454,6 +507,7 @@ func TestDequeueRunReclaimsStaleAutomatically(t *testing.T) {
 		t.Fatal(err)
 	}
 	// worker-a «упал» 31 минуту назад; отдельного вызова ReclaimStaleRuns нет.
+	// (31 минута остаётся stale при RunLockTTL = 5 минут.)
 	if _, err := d.Exec(ctx, `UPDATE run SET locked_at = now() - interval '31 minutes' WHERE id = #{id}`, db.P("id", queued.ID)); err != nil {
 		t.Fatal(err)
 	}
