@@ -257,14 +257,24 @@ func TestLegacyModeCallbackIsNotFound(t *testing.T) {
 }
 
 func TestOIDCLoginPageSingleButton(t *testing.T) {
-	srv, _, _ := oidcServer(t)
+	srv, f, _ := oidcServer(t)
+	// Своей страницы входа в OIDC-режиме нет: сразу редирект на issuer.
 	rec := do(srv, "GET", "/?next="+url.QueryEscape("https://omr.dieza.net/admin/access"))
-	body := rec.Body.String()
-	if rec.Code != http.StatusOK || !strings.Contains(body, `href="/auth/login?next=%2Fadmin%2Faccess"`) || strings.Contains(body, "method=apple") {
-		t.Fatalf("страница входа: %d %s", rec.Code, body)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("страница входа осталась: %d %s", rec.Code, rec.Body.String())
+	}
+	loc := rec.Header().Get("Location")
+	if !strings.HasPrefix(loc, f.srv.URL+"/oauth2/auth?") {
+		t.Fatalf("редирект на issuer: %q", loc)
+	}
+	if st := cookieByName(rec, oidcStateCookie); st == nil {
+		t.Fatal("нет cookie состояния oidc")
 	}
 	rec = do(srv, "GET", "/?next="+url.QueryEscape("https://evil.example/x"))
-	if !strings.Contains(rec.Body.String(), `href="/auth/login?next=%2F"`) {
-		t.Fatalf("чужой next не отброшен: %s", rec.Body.String())
+	if rec.Code != http.StatusFound {
+		t.Fatalf("чужой next: %d", rec.Code)
+	}
+	if strings.Contains(rec.Header().Get("Location"), "evil.example") {
+		t.Fatalf("чужой next утёк в Location: %s", rec.Header().Get("Location"))
 	}
 }
