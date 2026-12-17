@@ -308,6 +308,207 @@ func TestConcurrentDequeueGivesEachRunOnce(t *testing.T) {
 	}
 }
 
+func TestReclaimStaleRunsReturnsStaleToQueued(t *testing.T) {
+	d := dbtest.Open(t)
+	ctx := context.Background()
+	acc := dbtest.Account(t, d, 9331)
+	score := dbtest.Score(t, d, acc.ID, "stale", "stale.pdf")
+
+	queued, err := d.EnqueueRun(ctx, score, []int{1}, "v", "go", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := d.DequeueRun(ctx, "worker-a")
+	if err != nil || first.ID != queued.ID {
+		t.Fatalf("first dequeue: %+v, %v", first, err)
+	}
+	// Имитируем упавший worker: блокировка осталась, но ей уже 31 минута.
+	if _, err := d.Exec(ctx, `UPDATE run SET locked_at = now() - interval '31 minutes' WHERE id = #{id}`, db.P("id", queued.ID)); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := d.ReclaimStaleRuns(ctx, time.Now().Add(-db.RunLockTTL))
+	if err != nil {
+		t.Fatalf("reclaim: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("reclaimed %d runs, want 1", n)
+	}
+
+	type state struct {
+		Status   string     `column:"status"`
+		LockedBy *string    `column:"locked_by"`
+		LockedAt *time.Time `column:"locked_at"`
+	}
+	rows, err := db.Query[state](ctx, d, `SELECT status, locked_by, locked_at FROM run WHERE id = #{id}`, db.P("id", queued.ID))
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("read run: %+v, %v", rows, err)
+	}
+	if st := rows[0]; st.Status != "queued" || st.LockedBy != nil || st.LockedAt != nil {
+		t.Fatalf("stale run not requeued: %+v", st)
+	}
+
+	second, err := d.DequeueRun(ctx, "worker-b")
+	if err != nil {
+		t.Fatalf("second dequeue: %v", err)
+	}
+	if second.ID != queued.ID || second.LockedBy == nil || *second.LockedBy != "worker-b" || second.LockedAt == nil {
+		t.Fatalf("run not re-locked by worker-b: %+v", second)
+	}
+	if second.LockedAt.Before(time.Now().Add(-time.Minute)) {
+		t.Fatalf("locked_at not refreshed: %v", second.LockedAt)
+	}
+}
+
+func TestReclaimStaleRunsLeavesFreshLock(t *testing.T) {
+	d := dbtest.Open(t)
+	ctx := context.Background()
+	acc := dbtest.Account(t, d, 9332)
+	score := dbtest.Score(t, d, acc.ID, "fresh", "fresh.pdf")
+
+	queued, err := d.EnqueueRun(ctx, score, []int{1}, "v", "go", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.DequeueRun(ctx, "worker-a"); err != nil {
+		t.Fatal(err)
+	}
+	// Живой worker: блокировке всего 5 минут.
+	if _, err := d.Exec(ctx, `UPDATE run SET locked_at = now() - interval '5 minutes' WHERE id = #{id}`, db.P("id", queued.ID)); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := d.ReclaimStaleRuns(ctx, time.Now().Add(-db.RunLockTTL))
+	if err != nil {
+		t.Fatalf("reclaim: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("reclaimed %d runs, want 0 (fresh lock must stay)", n)
+	}
+
+	type state struct {
+		Status   string     `column:"status"`
+		LockedBy *string    `column:"locked_by"`
+		LockedAt *time.Time `column:"locked_at"`
+	}
+	rows, err := db.Query[state](ctx, d, `SELECT status, locked_by, locked_at FROM run WHERE id = #{id}`, db.P("id", queued.ID))
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("read run: %+v, %v", rows, err)
+	}
+	if st := rows[0]; st.Status != "running" || st.LockedBy == nil || *st.LockedBy != "worker-a" || st.LockedAt == nil {
+		t.Fatalf("fresh lock was disturbed: %+v", st)
+	}
+	if _, err := d.DequeueRun(ctx, "worker-b"); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("freshly locked run must not be handed out: want ErrNotFound, got %v", err)
+	}
+}
+
+func TestReclaimStaleRunsIgnoresNullLockedAt(t *testing.T) {
+	d := dbtest.Open(t)
+	ctx := context.Background()
+	acc := dbtest.Account(t, d, 9333)
+	score := dbtest.Score(t, d, acc.ID, "null-lock", "null-lock.pdf")
+
+	queued, err := d.EnqueueRun(ctx, score, []int{1}, "v", "go", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// running без locked_at: reclaim не должен его трогать (cutoff-условие требует locked_at IS NOT NULL).
+	if _, err := d.Exec(ctx, `UPDATE run SET status = 'running', locked_by = 'worker-x', locked_at = NULL WHERE id = #{id}`, db.P("id", queued.ID)); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := d.ReclaimStaleRuns(ctx, time.Now().Add(-db.RunLockTTL))
+	if err != nil {
+		t.Fatalf("reclaim: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("reclaimed %d runs, want 0 (locked_at IS NULL must be ignored)", n)
+	}
+
+	type state struct {
+		Status   string     `column:"status"`
+		LockedBy *string    `column:"locked_by"`
+		LockedAt *time.Time `column:"locked_at"`
+	}
+	rows, err := db.Query[state](ctx, d, `SELECT status, locked_by, locked_at FROM run WHERE id = #{id}`, db.P("id", queued.ID))
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("read run: %+v, %v", rows, err)
+	}
+	if st := rows[0]; st.Status != "running" || st.LockedBy == nil || *st.LockedBy != "worker-x" || st.LockedAt != nil {
+		t.Fatalf("run with NULL locked_at was touched: %+v", st)
+	}
+}
+
+func TestDequeueRunReclaimsStaleAutomatically(t *testing.T) {
+	d := dbtest.Open(t)
+	ctx := context.Background()
+	acc := dbtest.Account(t, d, 9334)
+	score := dbtest.Score(t, d, acc.ID, "auto-reclaim", "auto-reclaim.pdf")
+
+	queued, err := d.EnqueueRun(ctx, score, []int{1}, "v", "go", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.DequeueRun(ctx, "worker-a"); err != nil {
+		t.Fatal(err)
+	}
+	// worker-a «упал» 31 минуту назад; отдельного вызова ReclaimStaleRuns нет.
+	if _, err := d.Exec(ctx, `UPDATE run SET locked_at = now() - interval '31 minutes' WHERE id = #{id}`, db.P("id", queued.ID)); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := d.DequeueRun(ctx, "worker-b")
+	if err != nil {
+		t.Fatalf("dequeue after crashed worker: %v", err)
+	}
+	if got.ID != queued.ID || got.LockedBy == nil || *got.LockedBy != "worker-b" {
+		t.Fatalf("want run %d re-locked by worker-b, got %+v", queued.ID, got)
+	}
+}
+
+func TestDequeueShowsDifferentWorkerIDsInLockedBy(t *testing.T) {
+	d := dbtest.Open(t)
+	ctx := context.Background()
+	acc := dbtest.Account(t, d, 9335)
+	score := dbtest.Score(t, d, acc.ID, "distinct", "distinct.pdf")
+
+	first, err := d.EnqueueRun(ctx, score, []int{1}, "v", "go", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * time.Millisecond)
+	second, err := d.EnqueueRun(ctx, score, []int{1}, "v", "go", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.DequeueRun(ctx, "worker-a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.DequeueRun(ctx, "worker-b"); err != nil {
+		t.Fatal(err)
+	}
+
+	type lock struct {
+		ID       int64   `column:"id"`
+		LockedBy *string `column:"locked_by"`
+	}
+	rows, err := db.Query[lock](ctx, d, `SELECT id, locked_by FROM run WHERE id IN (#{a}, #{b}) ORDER BY id`, db.P("a", first.ID), db.P("b", second.ID))
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("read locked_by: %+v, %v", rows, err)
+	}
+	got := map[string]bool{}
+	for _, r := range rows {
+		if r.LockedBy == nil {
+			t.Fatalf("run %d has NULL locked_by", r.ID)
+		}
+		got[*r.LockedBy] = true
+	}
+	if len(got) != 2 || !got["worker-a"] || !got["worker-b"] {
+		t.Fatalf("locked_by values = %v, want {worker-a, worker-b}", got)
+	}
+}
+
 func TestOpenAccessEntitlesEveryone(t *testing.T) {
 	d := dbtest.Open(t)
 	ctx := context.Background()

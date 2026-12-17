@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -12,6 +13,16 @@ import (
 	"dieza-omr/internal/db"
 	"dieza-omr/internal/worker"
 )
+
+// defaultWorkerID различает экземпляры worker: "<hostname>-<pid>", а без hostname — "worker-<pid>".
+func defaultWorkerID() string {
+	pid := os.Getpid()
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		return fmt.Sprintf("worker-%d", pid)
+	}
+	return fmt.Sprintf("%s-%d", host, pid)
+}
 
 func main() {
 	// Загрузка конфигурации
@@ -38,7 +49,7 @@ func main() {
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 
 	// Создание и запуск worker
-	workerID := "worker-1"
+	workerID := defaultWorkerID()
 	w := worker.New(database, workerID, cfg.StoragePath)
 
 	go w.Run(ctx)

@@ -156,6 +156,12 @@
     RETURNING id, score_id, status, pages, engine_version, engine, model_set_id, progress, error, locked_by, locked_at, queued_at, started_at, finished_at
   </insert>
 
+  <update id="reclaim_stale">
+    UPDATE run
+    SET status = 'queued', locked_by = NULL, locked_at = NULL
+    WHERE status = 'running' AND locked_at IS NOT NULL AND locked_at &lt; #{cutoff}
+  </update>
+
   <update id="dequeue">
     UPDATE run
     SET status = 'running', locked_by = #{worker}, locked_at = now(), started_at = now()

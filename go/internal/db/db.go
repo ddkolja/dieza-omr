@@ -298,8 +298,30 @@ func (d *DB) GetRunOverrides(ctx context.Context, runID int64) (*Overrides, erro
 	return &o, nil
 }
 
+// RunLockTTL — сколько минут задача может висеть в running, прежде чем считается брошенной
+// упавшим worker и возвращается в очередь при следующем dequeue.
+const RunLockTTL = 30 * time.Minute
+
+// ReclaimStaleRuns возвращает в очередь running-задачи, чей locked_at старше olderThan,
+// и отдаёт число возвращённых задач. Задачи без locked_at не трогаются.
+func (d *DB) ReclaimStaleRuns(ctx context.Context, olderThan time.Time) (int64, error) {
+	res, err := juice.ExecContext(ctx, d.j.Engine(), "runs.reclaim_stale", juice.H{"cutoff": olderThan.UTC()})
+	if err != nil {
+		return 0, fmt.Errorf("reclaim stale runs: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("reclaim stale runs: %w", err)
+	}
+	return n, nil
+}
+
 // DequeueRun берёт задачу из очереди (для worker); ErrNotFound, если очередь пуста.
+// Прежде чем брать queued-задачу, возвращает в очередь брошенные running-задачи (старше RunLockTTL).
 func (d *DB) DequeueRun(ctx context.Context, workerID string) (*Run, error) {
+	if _, err := d.ReclaimStaleRuns(ctx, time.Now().Add(-RunLockTTL)); err != nil {
+		return nil, err
+	}
 	run, err := juice.QueryContext[Run](ctx, d.j.Engine(), "runs.dequeue", juice.H{"worker": workerID})
 	if err != nil {
 		return nil, err
