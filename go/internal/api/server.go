@@ -3,8 +3,10 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -19,10 +21,12 @@ import (
 )
 
 type Server struct {
-	cfg    *config.Config
-	svc    *service.Service
-	router *chi.Mux
-	oidc   *auth.Client // nil в режиме legacy
+	cfg          *config.Config
+	svc          *service.Service
+	accountSvc   accountLookup // опциональная подмена в unit-тестах без БД
+	router       *chi.Mux
+	oidc         *auth.Client // nil в режиме legacy
+	userInfoSeen userInfoSeen // ограниченный кэш sub, для которых /userinfo уже запрашивался по Bearer
 	// oidcLegacy проверяет только Bearer-токены прежнего SSO на время миграции; nil, если не задан OMR_SSO_LEGACY_ISSUER.
 	oidcLegacy *auth.Client
 
@@ -49,10 +53,10 @@ func (s *Server) setupRoutes() {
 	// Middleware
 	s.router.Use(middleware.RequestID)
 	s.router.Use(middleware.RealIP)
-	s.router.Use(middleware.Logger)
+	s.router.Use(requestLogger)
 	s.router.Use(middleware.Recoverer)
 	s.router.Use(cors.Handler(cors.Options{
-		AllowedOrigins:   []string{s.cfg.DiezaURL, "https://omr.dieza.net"},
+		AllowedOrigins:   s.allowedCORSOrigins(),
 		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-CSRF-Token"},
 		ExposedHeaders:   []string{"Link"},
@@ -156,7 +160,30 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 // handleIndex - главная страница.
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	if acc, err := s.accountFromRequest(r); err != nil || acc == nil {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Add("Vary", "Cookie")
+	acc, err := s.accountFromRequest(r)
+	if err != nil {
+		if isUnauthenticatedErr(err) {
+			if !errors.Is(err, http.ErrNoCookie) {
+				slog.WarnContext(r.Context(), "index unauthenticated",
+					slog.String("request_id", middleware.GetReqID(r.Context())),
+					slog.String("path", requestPath(r)),
+					slog.String("err", err.Error()),
+				)
+			}
+			s.renderLogin(w, r)
+			return
+		}
+		slog.ErrorContext(r.Context(), "index auth failed",
+			slog.String("request_id", middleware.GetReqID(r.Context())),
+			slog.String("path", requestPath(r)),
+			slog.String("err", err.Error()),
+		)
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if acc == nil {
 		s.renderLogin(w, r)
 		return
 	}

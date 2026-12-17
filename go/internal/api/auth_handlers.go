@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -36,11 +37,11 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	next := r.URL.Query().Get("next")
 	if next == "" {
-		next = "https://omr.dieza.net/"
+		next = s.baseURL() + "/"
 	}
 
 	// Редирект на dieza.net/login с возвратом на /auth/app
-	loginURL := fmt.Sprintf("https://dieza.net/login?next=%s", url.QueryEscape("https://omr.dieza.net/auth/app?next="+url.QueryEscape(next)))
+	loginURL := fmt.Sprintf("%s/login?next=%s", s.diezaURL(), url.QueryEscape(s.baseURL()+"/auth/app?next="+url.QueryEscape(next)))
 	http.Redirect(w, r, loginURL, http.StatusFound)
 }
 
@@ -81,16 +82,7 @@ func (s *Server) handleAuthApp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Ставим cookie аккаунта
-	cookieVal := s.cookieValue(acc.ID)
-	http.SetCookie(w, &http.Cookie{
-		Name:     CookieName,
-		Value:    cookieVal,
-		Path:     "/",
-		MaxAge:   CookieMaxAge,
-		HttpOnly: true,
-		Secure:   true,
-		SameSite: http.SameSiteLaxMode,
-	})
+	s.setAccountCookie(w, acc.ID)
 
 	http.Redirect(w, r, next, http.StatusFound)
 }
@@ -119,16 +111,7 @@ func (s *Server) handleAuthTelegram(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Ставим cookie
-	cookieVal := s.cookieValue(acc.ID)
-	http.SetCookie(w, &http.Cookie{
-		Name:     CookieName,
-		Value:    cookieVal,
-		Path:     "/",
-		MaxAge:   CookieMaxAge,
-		HttpOnly: true,
-		Secure:   true,
-		SameSite: http.SameSiteLaxMode,
-	})
+	s.setAccountCookie(w, acc.ID)
 
 	http.Redirect(w, r, next, http.StatusFound)
 }
@@ -204,16 +187,7 @@ func (s *Server) handleAuthApple(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Ставим cookie
-	cookieVal := s.cookieValue(acc.ID)
-	http.SetCookie(w, &http.Cookie{
-		Name:     CookieName,
-		Value:    cookieVal,
-		Path:     "/",
-		MaxAge:   CookieMaxAge,
-		HttpOnly: true,
-		Secure:   true,
-		SameSite: http.SameSiteLaxMode,
-	})
+	s.setAccountCookie(w, acc.ID)
 
 	if isApp {
 		// Возвращаем токен приложению
@@ -388,7 +362,10 @@ func (s *Server) appleKeysCached(ctx context.Context) ([]appleKey, error) {
 // newToken создаёт токен для приложения (Bearer)
 func (s *Server) newToken(account *db.Account) string {
 	// Простой токен: accountID.timestamp.signature
-	secret := os.Getenv("OMR_SECRET")
+	secret := s.sessionKey()
+	if secret == "" {
+		return ""
+	}
 	exp := time.Now().Unix() + 365*86400 // 1 год
 	body := fmt.Sprintf("%d.%d", account.ID, exp)
 	mac := hmac.New(sha256.New, []byte(secret))
@@ -403,13 +380,15 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 		s.handleOIDCLogout(w, r)
 		return
 	}
+	secure := s.cookieSecure()
+	w.Header().Set("Cache-Control", "no-store")
 	// Свой cookie сервиса.
-	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true})
+	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: secure})
 	// Единый вход dieza.net: sid (сервис входа) и dn_sso (WordPress) общие на .dieza.net;
 	// без их очистки человек остаётся вошедшим и «Выйти» не работает.
 	for _, name := range []string{"sid", "dn_sso"} {
-		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", Domain: ".dieza.net", MaxAge: -1, HttpOnly: true, Secure: true})
-		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true})
+		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", Domain: ".dieza.net", MaxAge: -1, HttpOnly: true, Secure: secure})
+		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: secure})
 	}
 	http.Redirect(w, r, "/", http.StatusFound)
 }
@@ -418,6 +397,25 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 type TelegramUser struct {
 	ID   int64
 	Name string
+}
+
+func telegramCheckString(data map[string]string) string {
+	keys := make([]string, 0, len(data))
+	for k := range data {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	var b strings.Builder
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(data[k])
+	}
+	return b.String()
 }
 
 // verifyTelegram проверяет данные Telegram Login Widget
@@ -435,20 +433,7 @@ func (s *Server) verifyTelegram(params url.Values) *TelegramUser {
 		}
 	}
 
-	// Проверяем хеш
-	keys := make([]string, 0, len(data))
-	for k := range data {
-		keys = append(keys, k)
-	}
-	// Сортировка не нужна - Go map iteration order не гарантирован, но для HMAC это не важно
-
-	checkStr := ""
-	for k := range data {
-		if checkStr != "" {
-			checkStr += "\n"
-		}
-		checkStr += fmt.Sprintf("%s=%s", k, data[k])
-	}
+	checkStr := telegramCheckString(data)
 
 	secretKey := sha256.Sum256([]byte(token))
 	mac := hmac.New(sha256.New, secretKey[:])
@@ -573,7 +558,10 @@ func (s *Server) getOrCreateAccount(ctx context.Context, provider, subject, name
 
 // cookieValue создаёт подписанное значение cookie
 func (s *Server) cookieValue(accountID int64) string {
-	secret := os.Getenv("OMR_SECRET")
+	secret := s.sessionKey()
+	if secret == "" {
+		return ""
+	}
 	exp := time.Now().Unix() + int64(CookieMaxAge)
 	body := fmt.Sprintf("%d.%d", accountID, exp)
 
@@ -586,7 +574,10 @@ func (s *Server) cookieValue(accountID int64) string {
 
 // fromCookie проверяет и извлекает account ID из cookie
 func (s *Server) fromCookie(value string) (int64, error) {
-	secret := os.Getenv("OMR_SECRET")
+	secret := s.sessionKey()
+	if secret == "" {
+		return 0, fmt.Errorf("session key not configured")
+	}
 	parts := strings.Split(value, ".")
 	if len(parts) != 3 {
 		return 0, fmt.Errorf("invalid cookie format")

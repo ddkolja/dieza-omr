@@ -86,9 +86,8 @@ func oidcServer(t *testing.T) (*Server, *fakeSSO, testStack) {
 func oidcServerCfg(t *testing.T, mutate func(*config.Config, *fakeSSO)) (*Server, *fakeSSO, testStack) {
 	t.Helper()
 	s := newTestStack(t)
-	t.Setenv("OMR_SECRET", s.secret)
 	f := newFakeSSO(t)
-	cfg := &config.Config{StoragePath: s.storage, SSOMode: "oidc", SSOIssuer: f.srv.URL, SSOClientID: "omr-web",
+	cfg := &config.Config{StoragePath: s.storage, SessionKey: s.secret, SSOMode: "oidc", SSOIssuer: f.srv.URL, SSOClientID: "omr-web",
 		SSOClientSecret: "secret", SSORedirectURL: "https://omr.example/auth/callback", SSOScopes: "openid profile email"}
 	if mutate != nil {
 		mutate(cfg, f)
@@ -179,11 +178,11 @@ func TestOIDCCallbackRejects(t *testing.T) {
 	if rec := do(srv, "GET", "/auth/callback?code=good&state="+state); rec.Code != http.StatusFound || cookieByName(rec, CookieName) != nil {
 		t.Errorf("без cookie состояния: %d", rec.Code)
 	}
-	forged := &http.Cookie{Name: oidcStateCookie, Value: sealState(oidcState{State: q.Get("state"), Exp: time.Now().Add(time.Hour).Unix()}) + "0"}
+	forged := &http.Cookie{Name: oidcStateCookie, Value: srv.sealState(oidcState{State: q.Get("state"), Exp: time.Now().Add(time.Hour).Unix()}) + "0"}
 	if rec := do(srv, "GET", "/auth/callback?code=good&state="+state, forged); rec.Code != http.StatusBadRequest {
 		t.Errorf("подделанная подпись: %d", rec.Code)
 	}
-	expired := &http.Cookie{Name: oidcStateCookie, Value: sealState(oidcState{State: q.Get("state"), Exp: time.Now().Add(-time.Minute).Unix()})}
+	expired := &http.Cookie{Name: oidcStateCookie, Value: srv.sealState(oidcState{State: q.Get("state"), Exp: time.Now().Add(-time.Minute).Unix()})}
 	if rec := do(srv, "GET", "/auth/callback?code=good&state="+state, expired); rec.Code != http.StatusBadRequest {
 		t.Errorf("просроченное состояние: %d", rec.Code)
 	}

@@ -1,9 +1,11 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"html"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -48,25 +50,46 @@ func (s *Server) handleSupportPost(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(`{"ok":true}`))
 }
 
+type accountMeReader interface {
+	Entitled(ctx context.Context, accountID int64) (bool, error)
+	IdentityProviders(ctx context.Context, accountID int64) ([]string, error)
+}
+
 // handleAPIMe — ответ для приложения.
 func (s *Server) handleAPIMe(w http.ResponseWriter, r *http.Request) {
+	s.writeAPIMe(w, r, s.svc)
+}
+
+func (s *Server) writeAPIMe(w http.ResponseWriter, r *http.Request, reader accountMeReader) {
 	account := r.Context().Value(ctxKeyAccount).(*db.Account)
-	entitled, err := s.svc.Entitled(r.Context(), account.ID)
+	ctx := r.Context()
+
+	entitled, err := reader.Entitled(ctx, account.ID)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	methods, err := reader.IdentityProviders(ctx, account.ID)
+	if err != nil {
+		slog.Warn("list identity providers", "account_id", account.ID, "err", err)
+		methods = []string{}
+	} else if methods == nil {
+		methods = []string{}
+	}
+
 	name := "Аккаунт"
 	if account.DisplayName != nil && *account.DisplayName != "" {
 		name = *account.DisplayName
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{
+	if err := json.NewEncoder(w).Encode(map[string]any{
 		"id":       fmt.Sprintf("%032x", account.ID),
 		"name":     name,
-		"methods":  []string{"dieza"},
+		"methods":  methods,
 		"entitled": entitled,
-	})
+	}); err != nil {
+		slog.Warn("encode /api/me response", "account_id", account.ID, "err", err)
+	}
 }
 
 func simplePage(w http.ResponseWriter, body string) {

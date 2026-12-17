@@ -117,6 +117,21 @@ func (d *DB) GetAccountByIdentity(ctx context.Context, provider, subject string)
 	return &account, nil
 }
 
+// ListIdentityProviders возвращает уникальные провайдеры входа аккаунта в алфавитном порядке.
+func (d *DB) ListIdentityProviders(ctx context.Context, accountID int64) ([]string, error) {
+	rows, err := juice.QueryListContext[struct {
+		Provider string `column:"provider"`
+	}](ctx, d.j.Engine(), "account.list_identity_providers", juice.H{"accountID": accountID})
+	if err != nil {
+		return nil, fmt.Errorf("list identity providers: %w", err)
+	}
+	providers := make([]string, len(rows))
+	for i, r := range rows {
+		providers[i] = r.Provider
+	}
+	return providers, nil
+}
+
 // GetAccountByVerifiedEmail находит аккаунт, у которого есть идентичность с этой подтверждённой почтой
 // (email приводится вызывающим к нижнему регистру); ErrNotFound, если такого нет.
 func (d *DB) GetAccountByVerifiedEmail(ctx context.Context, email string) (*Account, error) {

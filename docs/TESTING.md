@@ -13,6 +13,31 @@
 
 `make check` требует отдельную PostgreSQL БД, Poppler, Verovio и ONNX Runtime. Он не должен обращаться к production. `make test` без `OMR_TEST_DATABASE_URL` пропускает PostgreSQL-интеграцию. Успешный smoke модели доказывает только возможность инференса, а не точность нот.
 
+Для быстрой проверки веб-слоя, конфига, аутентификации и БД-мапперов без ONNX Runtime:
+
+```sh
+cd go && go test -race -count=1 ./cmd/api/... ./internal/config/... ./internal/auth/... ./internal/api/... ./internal/service/... ./internal/db/...
+```
+
+## Переменные окружения (конфиг и тесты)
+
+| Переменная | Назначение | Примечание |
+| --- | --- | --- |
+| `OMR_DATABASE_URL` | Строка подключения PostgreSQL | Обязательна для запуска бинарников |
+| `OMR_TEST_DATABASE_URL` | Отдельная тестовая БД (`dieza_omr_test`) | Нужна для PG-интеграционных тестов и `make check` |
+| `OMR_SESSION_KEY` | Ключ подписи cookie и OIDC state | Обязателен, `>= 32` байт (`OMR_SECRET` удалён) |
+| `OMR_BASE_URL` | Публичный URL OMR (`https://omr.dieza.net`) | База для `CORS` и `post_logout_redirect_uri` |
+| `OMR_ALLOW_INSECURE_COOKIES` | Флаг `Secure` на cookie (по умолчанию `false`) | `true` разрешено только при `http://` в `OMR_BASE_URL` и `OMR_SSO_REDIRECT_URL` |
+| `OMR_SSO_MODE` | Режим входа: `legacy` или `oidc` | В `oidc` работает PKCE + Bearer JWT |
+| `OMR_SSO_ISSUER` | Issuer OIDC-провайдера (`https://auth.dieza.net`) | Discovery + JWKS + проверка `iss` |
+| `OMR_SSO_CLIENT_ID` | ID клиента (`omr-web`) | Разрешённые Bearer `client_id`: `OMR_SSO_CLIENT_ID`, `omr-ios` |
+| `OMR_SSO_CLIENT_SECRET` | Секрет конфиденциального клиента | Пусто для публичного PKCE-клиента `goauth` |
+| `OMR_SSO_REDIRECT_URL` | Callback URL (`<BaseURL>/auth/callback`) | Должен совпадать с регистрацией клиента в IdP |
+| `OMR_SSO_POST_LOGOUT_URL` | Куда вернуть после `/auth/logout` | По умолчанию `<BaseURL>/` |
+| `OMR_SSO_SCOPES` | Запрашиваемые OIDC scopes | По умолчанию `openid profile email offline_access` |
+| `OMR_SSO_PROVIDERS` | Кнопки провайдеров входа через запятую | По умолчанию `google,github,telegram` |
+| `OMR_SSO_LEGACY_ISSUER` | Прежний issuer только для миграции Bearer iOS | Пусто = отключён |
+
 ## Локальный запуск `make check` (macOS)
 
 ```bash

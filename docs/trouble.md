@@ -16,7 +16,7 @@
 
 > Бывший `docs/tarable.md` слит сюда 01.12.2026; отдельного файла больше нет. Архитектурные пункты — раздел «Архитектура и безопасность» (P0 → P2), их полный перечень — в «Сводке по ID».
 
-## Сводка (состояние на 2026-12-04; «Исправлено» включает перенесённое в архив)
+## Сводка (состояние на 2026-12-17; «Исправлено» включает перенесённое в архив)
 
 | Группа | Открыто | Частично | Исправлено | Всего |
 |---|---|---|---|---|
@@ -24,8 +24,8 @@
 | «Ныне отпущаеши», серия 1 и остатки (T-S1-…) | 3 | 0 | 1 | 4 |
 | Прочее (журнал качества, процесс, эталоны) | 9 | 0 | 0 | 9 |
 | CI/CD и выкладка (T-ci…) | 3 | 0 | 2 | 5 |
-| Архитектура и безопасность (P0/P1/P2, реестр Эрика) | 24 | 7 | 6 | 37 |
-| **Итого** | **55** | **10** | **13** | **78** |
+| Архитектура и безопасность (P0/P1/P2, реестр Эрика) | 20 | 8 | 14 | 42 |
+| **Итого** | **51** | **11** | **21** | **83** |
 
 ### Сводка по ID
 
@@ -33,30 +33,34 @@
 
 - [x] **P0-1** — Схема БД в миграциях не совпадает с кодом — ИСПРАВЛЕНО (29.11.2026, `4486e15`) → [архив](trouble-archive.md)
 - [x] **P0-2** — Apple-вход: «зомби-аккаунт», склейка пользователей — ИСПРАВЛЕНО (01.12.2026, `4e111d5`) → [архив](trouble-archive.md)
-- [ ] **P0-3** — Telegram Login: недетерминированная подпись
+- [x] **P0-3** — Telegram Login: недетерминированная подпись — ИСПРАВЛЕНО в репозитории (2026-12-17), ждёт прода
 - [ ] **P0-4** — Мобильный клиент и сервер разошлись по контракту
 - [ ] **P0-5** — Очередь без reclaim, одинаковый `workerID`
 - [x] **P0-6** — Ошибки БД в worker = «нет задач» — ИСПРАВЛЕНО (29.11.2026) → [архив](trouble-archive.md)
-- [~] **P0-7** — `OMR_SECRET` не валидируется; два формата токена
+- [x] **P0-7** — `OMR_SECRET` не валидируется; два формата токена — ИСПРАВЛЕНО в репозитории (2026-12-17), ждёт прода
 - [x] **P0-8** — Manifest `migrate.sh` не знает `004`–`005` — ИСПРАВЛЕНО в репозитории (29.11.2026, Atlas), ждёт baseline на проде
 - [x] **P0-9** — Apple-вход: гонка в кэше JWKS и паники на форме токена — ИСПРАВЛЕНО (30.11.2026, `4e111d5`) → [архив](trouble-archive.md)
 - [ ] **P0-10** — Apple-вход: `state`/`nonce` не проверяются (login CSRF)
 - [ ] **P0-11** — Вход в систему невозможен после выкладки `4e111d5` (P0-2)
 - [~] **P0-12** — После входа на dieza.net кнопка «Вход» остаётся: кэш nginx и неполные маршруты OAuth — исправлено на проде, ждёт подтверждения
+- [x] **P0-13** — OIDC: отсутствует `/userinfo` fallback на callback и первом Bearer-входе (`OMR-2`) — ИСПРАВЛЕНО в репозитории (2026-12-17), ждёт прода
 - [ ] **P1-3** — Дубли инфраструктурного кода
 - [ ] **P1-4** — Этап «паспорт» (`confirm`) недостижим
 - [~] **P1-5** — `tiff`/`webp` принимаются, но не декодируются; `cp`
 - [ ] **P1-6** — ML-вызов неотменяем, ORT не закрывается
-- [~] **P1-7** — Жёстко зашитые адреса и пути
-- [ ] **P1-8** — Неполный контракт окружения
+- [~] **P1-7** — Жёстко зашитые адреса и пути (`OMR-5`: `OMR_BASE_URL`/`OMR_SSO_POST_LOGOUT_URL` в репо; остались `OMR_STATIC_DIR` и `games.dieza.net`)
+- [~] **P1-8** — Неполный контракт окружения (`OMR-1/5/6/8` в репо; остались legacy/billing `os.Getenv`)
 - [ ] **P1-9** — App Store webhook без проверки JWS
 - [~] **P1-10** — Сборка и выкладка рассинхронизированы
 - [~] **P1-11** — Мёртвые таблицы/поля, фиктивные метрики
 - [x] **P1-12** — Кроссплатформенность: симлинки, temp-пути, `cp` — ИСПРАВЛЕНО (29.11.2026) → [архив](trouble-archive.md)
 - [ ] **P1-13** — Тесты: `service` 0%, `worker` 15,6%, `dieza` 40%, `ml` 38% при пороге 90%
-- [ ] **P1-14** — Ошибки проглатываются; сбой входа выглядит как «гость» (`handleIndex`)
+- [~] **P1-14** — Ошибки проглатываются; сбой входа выглядит как «гость» (`OMR-3` в репо; остальные `500`/`_ =` остаются)
 - [ ] **P1-15** — Файлы 1300–1750 строк в движке (`symbols_extract`, `musicxml`, `pipeline`, `curves`, `marks`)
 - [ ] **P1-16** — Неиспользуемая ML-схема; очередь `run` опрашивается полным сканированием
+- [x] **P1-17** — Утечка `?code=&state=` в HTTP-логах и срез `DatabaseURL[:20]` на старте (`OMR-4`) — ИСПРАВЛЕНО в репозитории (2026-12-17), ждёт прода
+- [x] **P1-18** — Безусловное `Secure: true` на cookie без opt-in флага для HTTP-стенда (`OMR-6`) — ИСПРАВЛЕНО в репозитории (2026-12-17), ждёт прода
+- [x] **P1-19** — OIDC `/auth/logout` без `id_token_hint` не завершает сессию в SSO (`OMR-5`) — ИСПРАВЛЕНО в репозитории (2026-12-17), ждёт прода
 - [ ] **P2-1** — Загрузка целиком в память, нет atomic rename/fsync
 - [ ] **P2-2** — Download `OFFSET` по всем runs скора
 - [ ] **P2-3** — Нет GC хранилища при soft delete
@@ -64,10 +68,11 @@
 - [ ] **P2-5** — `verifyToken`: горутина на каждый запрос
 - [ ] **P2-6** — nginx rate-limit 6 r/m на загрузку
 - [~] **P2-7** — `config.yaml` пуст, `.dockerignore` без Dockerfile
-- [ ] **P2-8** — CORS шире необходимого
+- [x] **P2-8** — CORS шире необходимого (`OMR-5`) — ИСПРАВЛЕНО в репозитории (2026-12-17), ждёт прода
 - [ ] **P2-9** — Тестовые аккаунты и ноты в проде; ошибочная пометка `telegram` у старых аккаунтов
 - [ ] **P2-10** — Нет `govulncheck`/`staticcheck` в CI
 - [ ] **P2-11** — Ссылки без внешнего ключа (`audit_log.target_id`, `edit.note_id`, `entitlement.external_id` и др.)
+- [x] **P2-12** — `GET /api/me` возвращает захардкоженный `methods: ["dieza"]` (`OMR-7`) — ИСПРАВЛЕНО в репозитории (2026-12-17), ждёт прода
 - [ ] **T-1** — Такт 8, бас: лига не на самой нижней ноте
 - [ ] **T-2** — Такт 10, сопрано: нет бекаров
 - [ ] **T-3** — Такт 13, тенор, 3-я восьмая: нет соль♯ и си♮
@@ -283,14 +288,19 @@
 
 > Исправлено и подтверждено на проде — перенесено в [trouble-archive.md](trouble-archive.md): P0-1, P0-2, P0-6, P0-9.
 
-### [ ] P0-3. Telegram Login: недетерминированная подпись — ОТКРЫТО
+### [x] P0-3. Telegram Login: недетерминированная подпись — ИСПРАВЛЕНО в репозитории (2026-12-17), ждёт прода
 
 - **Факты:** `verifyTelegram` собирает data-check-string обходом map
-  (`auth_handlers.go:398-404`); порядок полей случайный, Telegram подписывает
-  отсортированный список.
-- **Последствие:** вход через Telegram почти всегда отклоняется.
-- **Критерий закрытия:** ключи сортируются (или берётся фиксированный список
-  полей), тест на реальный sample из документации Telegram проходит.
+  (`go/internal/api/auth_handlers.go:439-451`); срез `keys` формируется без
+  `sort.Strings(keys)`, а цикл обходит `data` напрямую — порядок полей случайный,
+  Telegram подписывает отсортированный по ключам список.
+- **Последствие:** вход через Telegram в legacy-режиме почти всегда отклоняется.
+- **Критерий закрытия:** ключи сортируются (`sort.Strings(keys)`), тест на
+  реальный sample-вектор из документации Telegram проходит.
+- **Сделано в репозитории (2026-12-17):** вынесена `telegramCheckString` с
+  `sort.Strings(keys)` (`go/internal/api/auth_handlers.go`); добавлен тест
+  `TestVerifyTelegramSortedCheckString` (`go/internal/api/auth_security_test.go`)
+  на эталонный порядок полей Telegram Login Widget. Ждёт проверки на проде.
 
 ### [ ] P0-4. Мобильный клиент и сервер разошлись по контракту — ОТКРЫТО
 
@@ -321,20 +331,36 @@
   задачу в `queued`; `workerID` уникален (hostname+pid); тест с «убитым» worker
   проходит; в `locked_by` видны разные экземпляры.
 
-### [~] P0-7. `OMR_SECRET` не валидируется; два формата токена — ЧАСТИЧНО
+### [x] P0-7. `OMR_SECRET` не валидируется; два формата токена — ИСПРАВЛЕНО в репозитории (2026-12-17), ждёт прода
 
-- **Факты (сверено 29.11.2026):** `config.Load` требует `OMR_SESSION_KEY`
-  (`go/internal/config/config.go:45-47`), но ключ больше нигде не нужен:
-  `verifySession` удалён. Cookie подписывается `OMR_SECRET`
-  (`auth_handlers.go:540`) без проверки на пустоту. `newToken` — stateless HMAC
-  (`auth_handlers.go:348`), `verifyToken` ищет `sha256(token)` в `api_token`
-  (`auth.go:86`), куда никто не пишет.
-- **Последствие:** при отсутствии `OMR_SECRET` HMAC считается с пустым ключом —
-  подделка cookie для любого `accID`, включая администратора; Bearer-вход не
-  работает.
-- **Критерий закрытия:** один секрет, обязательный и проверяемый при старте;
-  один формат токена (stateless HMAC **или** `api_token` с записью при выдаче);
-  `verifySession` удалён; тест «пустой секрет → процесс не стартует».
+- **Факты (сверено 29.11.2026 и аудит 16.12.2026):** `config.Load` требует только
+  непустой `OMR_SESSION_KEY` без проверки минимальной длины
+  (`go/internal/config/config.go:160-162`), при этом `verifySession` и
+  `computeSessionSig` (`go/internal/api/auth.go:49-85,103-107`) не используются.
+  Cookie подписывается/проверяется `OMR_SECRET` (`auth_handlers.go:575-621`),
+  OIDC state — также `OMR_SECRET` (`oidc_handlers.go:67-97`), а `newToken` —
+  stateless HMAC на `OMR_SECRET` (`auth_handlers.go:389-398`), тогда как
+  `verifyToken` ищет `sha256(token)` в `api_token` (`auth.go:88-100`).
+  **Подтверждено сквозным тестом `SEC` (16.12.2026):** при заданном
+  `OMR_SESSION_KEY` и не заданном `OMR_SECRET` HMAC вычисляется с ключом `""`;
+  поддельная cookie `omr_account` для `account_id=1`, подписанная пустым ключом,
+  дала `GET /api/me -> 200 OK`.
+- **Последствие:** критический обход аутентификации (подделка `omr_account` и
+  `omr_oidc_state` для любого `accID`, включая администратора); Bearer-вход по
+  `newToken` не работает.
+- **Критерий закрытия:** один секрет `SessionKey` (`len >= 32` fail-fast при
+  старте), все `os.Getenv("OMR_SECRET")` удалены из `oidc_handlers.go` и
+  `auth_handlers.go` (cookie/state подписываются строго `s.cfg.SessionKey`);
+  `verifySession` и мёртвый `computeSessionSig` удалены; тесты на короткий/пустой
+  секрет и `401` на подделанную пустым ключом cookie.
+- **Сделано в репозитории (2026-12-17, `OMR-1`):** в `go/internal/config/config.go`
+  введена fail-fast проверка `len(SessionKey) >= 32`; все `os.Getenv("OMR_SECRET")`
+  удалены из `oidc_handlers.go` и `auth_handlers.go` (`cookieValue`, `fromCookie`,
+  `newToken` и `stateMAC`/`sealState`/`openState` используют только `s.sessionKey()`,
+  пустой ключ отклоняется); `verifySession` и `computeSessionSig` удалены из
+  `auth.go`; добавлены `TestLoadSessionKeyValidation` и
+  `TestSessionKeySigningAndRejectsForgedSecrets`. Ждёт проверки на проде
+  (проверить наличие `OMR_SESSION_KEY >= 32` байт в `.env` на сервере перед выкладкой).
 
 ### [x] P0-8. Manifest `migrate.sh` не знает `004`–`005` — ИСПРАВЛЕНО в репозитории (29.11.2026, Atlas), ждёт baseline на проде
 
@@ -413,6 +439,30 @@
 - **Критерий закрытия:** владелец входит на dieza.net почтой/Telegram и сразу видит себя вошедшим на главной; OMR принимает сессию через `/auth/app`.
 - **Остаётся:** сессия подписана токеном Telegram-бота (смена токена разлогинит всех); конфиги nginx и исходники goroda не в git; единая БД аккаунтов `dieza_id` — по плану от 01.12.2026.
 
+### [x] P0-13. OIDC: отсутствует `/userinfo` fallback на callback и первом Bearer-входе — ИСПРАВЛЕНО в репозитории (2026-12-17), ждёт прода
+
+- **Факты (аудит интеграции 16.12.2026, сценарии B2, C1, C4):** `auth.Discovery`
+  (`go/internal/auth/oidc.go:56`) парсит `userinfo_endpoint`, но метода запроса
+  `/userinfo` нет. `handleAuthCallback` (`go/internal/api/oidc_handlers.go:181`)
+  и Bearer-вход (`go/internal/api/sso.go:41`) передают в `svc.AccountByOIDC`
+  только поля из `id_token`/`access_token`. При работе с `goauth`, когда
+  `id_token` и access JWT не содержат `email`, в `account_identity` пишутся
+  `email=NULL`, `email_verified=false` и пустое `display_name`, а подтверждённый
+  пользователь вместо склейки по почте создаёт дубль-аккаунт (`C4`).
+- **Последствие:** не работает автоматическая привязка по подтверждённой почте
+  между локальными/Apple-аккаунтами и OIDC SSO; теряются email и имя.
+- **Критерий закрытия:** метод `Client.UserInfo(ctx, accessToken)` с проверкой
+  `HTTP 200` и совпадения `sub`; fallback в `handleAuthCallback` при пустом
+  `cl.Email` и однократный дозапрос при первом появлении `('sso', sub)` по
+  Bearer в `sso.go`; тесты `UserInfo`, callback fallback и склейки C4.
+- **Сделано в репозитории (2026-12-17, `OMR-2`):** в `go/internal/auth/oidc.go`
+  добавлен `Client.UserInfo`; в `oidc_handlers.go` (`handleAuthCallback`) и
+  `sso.go` (`accountFromRequest` с bounded кэшем `(issuer, sub)` на `Server`)
+  подключено обогащение `Email`/`EmailVerified`/`Name` при `ui.Subject == cl.Subject`
+  и логировании ошибок через `slog.WarnContext`; добавлены `TestUserInfo`,
+  `TestOIDCCallbackUserInfoFallbackAndSubMismatch` и
+  `TestBearerFirstEncounterUserInfoAndBoundedCache`. Ждёт проверки на проде.
+
 ### P1 — архитектурные дефекты
 
 > Исправлено и подтверждено на проде — перенесено в [trouble-archive.md](trouble-archive.md): P1-12.
@@ -465,30 +515,48 @@
 - **Критерий закрытия:** `ctx` прокинут в инференс (проверка между тайлами),
   `Close` вызывается на shutdown, graceful shutdown тестируется.
 
-### [~] P1-7. Жёстко зашитые адреса и пути — ЧАСТИЧНО
+### [~] P1-7. Жёстко зашитые адреса и пути — ЧАСТИЧНО (`OMR-5` закрыта в репо)
 
-- **Факты (сверено 01.12.2026):** `https://omr.dieza.net` (`auth.go:111`,
-  `auth_handlers.go:37,41`, `login.go:14`, `server.go:48`),
-  `https://games.dieza.net/api/me` (`auth_handlers.go:486`),
+- **Факты (сверено 01.12.2026 и аудит 16.12.2026):** `https://omr.dieza.net`
+  жёстко зашит в `oidc_handlers.go:197` (`EndSessionURL` `post_logout_redirect_uri`),
+  `auth.go:112`, `auth_handlers.go:39,43`, `login.go:18,24`, `server.go:55` (CORS);
+  `https://games.dieza.net/api/me` (`auth_handlers.go:513`),
   `/home/ubuntu/dieza-omr/app/static` — значение по умолчанию (`pages.go:20`).
+  Из-за хардкода на не-продовых стендах `/auth/logout` перенаправляет на
+  `https://omr.dieza.net/` вместо адреса стенда (`B3`).
 - **Последствие:** смена домена/каталога = правки в коде; ошибки на локальном
-  окружении.
+  окружении и поломка OIDC logout.
 - **Частично исправлено:** временные пути (`/tmp/omr-dbg`, `/tmp/omr-debug-out.musicxml`)
-  заменены на `os.TempDir()` (`37cd7a6`); литералы доменов и каталога статики
-  остались.
-- **Критерий закрытия:** базовый URL и каталог статики — из конфига с валидацией;
-  литералов в коде нет.
+  заменены на `os.TempDir()` (`37cd7a6`); (`OMR-5`, 2026-12-17) добавлены
+  `OMR_BASE_URL` и `OMR_SSO_POST_LOGOUT_URL` (`config.go`), убраны литералы
+  `omr.dieza.net`/`dieza.net` из `oidc_handlers.go`, `auth.go`, `auth_handlers.go`,
+  `login.go` и `server.go` (CORS). Остались legacy `https://games.dieza.net/api/me`
+  (`auth_handlers.go:513`) и `OMR_STATIC_DIR` в `pages.go:16-20`.
+- **Критерий закрытия:** конфигурируемые `OMR_BASE_URL` и
+  `OMR_SSO_POST_LOGOUT_URL`, каталог статики из конфига с валидацией;
+  литералов `omr.dieza.net` в хендлерах и CORS нет.
 
-### [ ] P1-8. Неполный контракт окружения — ОТКРЫТО
+### [~] P1-8. Неполный контракт окружения — ЧАСТИЧНО (`OMR-1`, `OMR-5`, `OMR-6`, `OMR-8` в репо)
 
-- **Факты:** `.env.example` описывает 6 переменных; читаются ещё
-  `OMR_SECRET`, `OMR_SSO_SECRET`, `DIEZA_SID_SECRET`, `TELEGRAM_BOT_TOKEN`,
-  `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `APPSTORE_SHARED_SECRET`,
-  `OMR_APPLE_CLIENT_ID`, `OMR_MODEL_PATH`, `ORT_SHARED_LIBRARY_PATH`,
-  `OMR_STATIC_DIR`; часть — `os.Getenv` в хендлерах.
-- **Последствие:** «забытая» переменная = отказ или тихая деградация (см. P0-7).
-- **Критерий закрытия:** все переменные собраны в `config` и `.env.example`,
-  обязательные валидируются при старте.
+- **Факты (обновлено 16.12.2026):** `.env.example` и `config.yaml` не
+  документируют часть OIDC/cookie-переменных (`OMR_SSO_MODE`, `OMR_SSO_ISSUER`,
+  `OMR_SSO_CLIENT_ID`, `OMR_SSO_REDIRECT_URL`, `OMR_SSO_SCOPES`,
+  `OMR_SSO_LEGACY_ISSUER`, а также `OMR_BASE_URL`, `OMR_SSO_POST_LOGOUT_URL`,
+  `OMR_ALLOW_INSECURE_COOKIES`, `OMR_SSO_PROVIDERS`). По-прежнему читаются
+  через `os.Getenv` в обход `config.Load()`: `OMR_SECRET` (см. P0-7),
+  `DIEZA_SID_SECRET`, `TELEGRAM_BOT_TOKEN`, `STRIPE_*`, `APPSTORE_*`, `OMR_STATIC_DIR`.
+- **Последствие:** «забытая» переменная = отказ или тихая деградация / обход
+  безопасности (см. P0-7).
+- **Частично исправлено (2026-12-17):** `OMR_SECRET` убран полностью;
+  `OMR_BASE_URL`, `OMR_SSO_POST_LOGOUT_URL`, `OMR_ALLOW_INSECURE_COOKIES`,
+  `OMR_SSO_PROVIDERS` и все `OMR_SSO_*` добавлены в `config.go`, `config.yaml`,
+  `.env.example` и `docs/TESTING.md` (с fail-fast валидацией `SessionKey >= 32` и
+  `AllowInsecureCookies`, `TestRepositoryConfigParses` проходит). Остались
+  legacy/billing `os.Getenv` (`DIEZA_SID_SECRET`, `TELEGRAM_BOT_TOKEN`,
+  `STRIPE_*`, `APPSTORE_*`, `OMR_STATIC_DIR`).
+- **Критерий закрытия:** все переменные собраны в `config`, `.env.example`,
+  `config.yaml` и `docs/TESTING.md`, обязательные валидируются при старте
+  (включая `len(OMR_SESSION_KEY) >= 32` и проверку `OMR_ALLOW_INSECURE_COOKIES`).
 
 ### [ ] P1-9. App Store webhook без проверки JWS — ОТКРЫТО
 
@@ -526,11 +594,29 @@
 - **Последствие:** ошибки вроде потери нот при миграции 008 и вход «молча как гость» (P1-14) не ловятся до прода.
 - **Критерий закрытия:** тесты на `service` (вход, слияние, права) и `worker` (reclaim, отмена, ошибки БД); доля покрытия по пакетам растёт по плану, порог в CI; на каждую правку входа — тест сценария.
 
-### [ ] P1-14. Ошибки проглатываются; сбой входа выглядит как «гость» — ОТКРЫТО
+### [~] P1-14. Ошибки проглатываются; сбой входа выглядит как «гость» — ЧАСТИЧНО (`OMR-3` закрыта в репо)
 
-- **Факты:** 23 присваивания `_ =` в продуктовом коде, 3 вызова `panic()`; в `go/internal/api` 64 места с ответом `internal error`/500, а структурного лога у большинства нет. `handleIndex` (`server.go:151`) при **любой** ошибке `accountFromRequest` (в т. ч. БД) показывает страницу входа, то есть сбой выглядит как «вы не вошли»; ошибки `accountFromRequest` нигде не пишутся в журнал.
-- **Последствие:** реальные поломки (потеря ключа входа, недоступная БД) обнаруживаются от пользователей, а не из журнала.
-- **Критерий закрытия:** каждая ошибка либо возвращается, либо пишется `slog` с `request_id`, `account_id`, `provider`; `handleIndex` различает «нет сессии» (страница входа) и «ошибка» (503 + запись в журнал); тест на оба случая.
+- **Факты (дополнено аудитом 16.12.2026, C5):** 23 присваивания `_ =` в
+  продуктовом коде, 3 вызова `panic()`; в `go/internal/api` 64 места с ответом
+  `internal error`/500 без структурного лога. `handleIndex` (`server.go:159`)
+  при **любой** ошибке `accountFromRequest` (в т. ч. БД) показывает страницу входа.
+  В `sso.go:16-22, 38-40` и `auth.go:36-41` ошибки проверки cookie/Bearer молча
+  отбрасываются без `slog`. В интеграции (`C5`) все реальные access JWT `goauth`
+  получали `401` без записи причины в лог из-за отсутствия claim `scope` в JWT
+  при требовании `VerifyAccessToken` (`auth/oidc.go:242`), а тест
+  `oidc_realshape_test.go:15` маскировал проблему фиктивным `"scope": "openid"`.
+- **Последствие:** реальные поломки (несовместимость JWT-клеймов, потеря ключа,
+  недоступная БД) не видны в журнале и диагностируются только вручную.
+- **Частично исправлено (2026-12-17, `OMR-3`):** ошибки `accountFromRequest`
+  пишутся через `slog` (`sso.go`, `auth.go`) с `request_id`, `path` и причиной
+  (без сырых токенов/cookie); `handleIndex` различает отсутствующие/невалидные
+  учётные данные (экран входа) и ошибки БД/инфраструктуры (`503` + `slog.ErrorContext`);
+  `oidc_realshape_test.go` проверяет реальную форму JWT `goauth` и отказ без `scope`.
+  Остаются неаутентификационные `500` без логов и `_ =` в других пакетах.
+- **Критерий закрытия:** ошибки `accountFromRequest` пишутся через `slog` с
+  `request_id`, `path` и причиной (без сырых токенов/cookie); `handleIndex`
+  различает `http.ErrNoCookie` (экран входа) и ошибку БД/инфраструктуры (`503`);
+  `oidc_realshape_test.go` проверяет реальную форму JWT `goauth` (и отказ без `scope`).
 
 ### [ ] P1-15. Слишком большие файлы (1300–1750 строк) в движке — ОТКРЫТО
 
@@ -543,6 +629,69 @@
 - **Факты (прод `dieza_omr`, 01.12.2026):** 8 таблиц без строк и без обращений по индексу: `correction`, `dataset`, `eval_result`, `model`, `model_set`, `piece`, `sample`, `support_message` (плюс `edit`, `promo_*`, `appstore_receipt`, `stripe_subscription` пока пусты, но используются кодом); 15 индексов с `idx_scan = 0`, в т. ч. очередь `run.run_queue`. У таблицы `run` (110 строк) **496 294** последовательных сканирования: воркер опрашивает очередь без использования индекса.
 - **Последствие:** лишняя схема вводит в заблуждение (повтор P1-11); с ростом числа запусков опрос очереди станет нагрузкой.
 - **Критерий закрытия:** миграцией (обратно совместимо, expand/contract) удалить или пометить неиспользуемое; переписать `dequeue` под частичный индекс по `status='queued'`, проверить `EXPLAIN`.
+
+### [x] P1-17. Утечка `?code=&state=` в HTTP-логах и срез `DatabaseURL[:20]` на старте — ИСПРАВЛЕНО в репозитории (2026-12-17), ждёт прода
+
+- **Факты (аудит логов 16.12.2026, C3.4):**
+  1. `go/internal/api/server.go:52` использует `chi` `middleware.Logger`, который
+     печатает полный URI с query-параметрами — в `stdout` логах зафиксированы
+     записи `/auth/callback?code=...&state=...` с одноразовым authorization code
+     и `state` открытым текстом.
+  2. `go/cmd/api/main.go:32` печатает `cfg.DatabaseURL[:20]+"..."`, что
+     потенциально раскрывает префикс учётных данных DSN и паникует
+     (`slice bounds out of range`) при `len(DatabaseURL) < 20`.
+- **Последствие:** утечка одноразовых OIDC-кодов и `state` в логи; паника при
+  коротком DSN или утечка начала логина/пароля БД.
+- **Критерий закрытия:** разбор DSN через `url.Parse` в `cmd/api/main.go` (лог
+  только `host` и имени БД); замена `middleware.Logger` на `slog`-middleware,
+  логирующий `r.URL.Path` без сырых `code`/`state`/`token`/`id_token_hint`/`session_state`/`hash`;
+  unit-тест на отсутствие `SECRET_CODE` и `SECRET_STATE` в буфере лога.
+- **Сделано в репозитории (2026-12-17, `OMR-4`):** в `go/cmd/api/main.go`
+  подключён `safeDatabaseTarget` (`url.Parse`, логирует через `slog.Info` только
+  `host` и `db` при наличии схемы, без паник на коротких/невалидных/libpq DSN),
+  покрыт `TestSafeDatabaseTarget` (`go/cmd/api/main_test.go`); в `server.go:52`
+  подключён `requestLogger` (`go/internal/api/logging_middleware.go`), пишущий
+  через `slog` только `method`, `path` (`r.URL.Path`), `status`, `duration_ms`,
+  `request_id` без query-строки, покрыт `TestRequestLoggerOmitsQuerySecrets` и
+  `TestServerRouterUsesSafeRequestLogger` (`logging_middleware_test.go`). Ждёт проверки на проде.
+
+### [x] P1-18. Безусловное `Secure: true` на cookie без opt-in флага для HTTP-стенда — ИСПРАВЛЕНО в репозитории (2026-12-17), ждёт прода
+
+- **Факты (аудит 16.12.2026, B4):** все вызовы `http.SetCookie` в
+  `go/internal/api/oidc_handlers.go:116,134,187,196` и
+  `go/internal/api/auth_handlers.go:85,123,208,407,411,412` жёстко задают
+  `Secure: true`. На loopback (`localhost`/`127.0.0.1`) Chromium принимает такие
+  cookie, но на не-loopback HTTP-стендах без TLS браузеры отбрасывают их по
+  RFC 6265.
+- **Последствие:** невозможна работа на изолированных не-TLS тестовых стендах
+  вне loopback без правки кода.
+- **Критерий закрытия:** opt-in флаг `OMR_ALLOW_INSECURE_COOKIES` (по умолчанию
+  `false`; fail-fast ошибка в `config.Load()`, если `true` при `https://` в
+  `SSORedirectURL`/`BaseURL`) и единый `(s *Server) cookieSecure() bool` на
+  всех `http.SetCookie`.
+- **Сделано в репозитории (2026-12-17, `OMR-6`):** добавлен `OMR_ALLOW_INSECURE_COOKIES`
+  (`config.go`, fail-fast запрет при `https://` в `BaseURL` и `SSORedirectURL`),
+  `(s *Server) cookieSecure() bool` (`auth.go`) используется во всех `http.SetCookie`;
+  тесты `TestLoadAllowInsecureCookies` и `TestCookieSecureFlag`. Ждёт проверки на проде.
+
+### [x] P1-19. OIDC `/auth/logout` без `id_token_hint` не завершает сессию в SSO — ИСПРАВЛЕНО в репозитории (2026-12-17), ждёт прода
+
+- **Факты (аудит 16.12.2026, B3):** `handleOIDCLogout`
+  (`go/internal/api/oidc_handlers.go:197`) передаёт в `s.oidc.EndSessionURL`
+  пустой `id_token_hint = ""` (и хардкод `https://omr.dieza.net/`). Без
+  `id_token_hint` OIDC-провайдер (`goauth`) отклоняет/игнорирует RP-initiated
+  logout и оставляет SSO-сессию активной в БД.
+- **Последствие:** после выхода в OMR пользователь остаётся залогинен в SSO и
+  при повторном входе проходит без запроса учётных данных.
+- **Критерий закрытия:** сохранение `tok.IDToken` в компактной HttpOnly cookie
+  `omr_id_token_hint` (`Path: "/auth/logout"`), передача его и
+  `cfg.SSOPostLogoutURL` в `EndSessionURL`, очистка обеих cookie при выходе и
+  тест в `internal/api`.
+- **Сделано в репозитории (2026-12-17, `OMR-5`):** `handleAuthCallback` сохраняет
+  `tok.IDToken` в HttpOnly cookie `omr_id_token_hint` (`Path: "/auth/logout"`),
+  `handleOIDCLogout` сбрасывает обе cookie (`omr_account`, `omr_id_token_hint`)
+  и передаёт `idTokenHint` + `s.postLogoutURL()` в `EndSessionURL`; тест
+  `TestOIDCLogoutIDTokenHintAndPostLogoutURL` (`oidc_ui_cors_test.go`). Ждёт проверки на проде.
 
 ### P2 — гигиена и эксплуатационные риски
 
@@ -587,10 +736,15 @@ statement `export_path_by_index`) —
 есть при отсутствии `Dockerfile`. Критерий: добавить Dockerfile либо удалить
 `.dockerignore`.
 
-### [ ] P2-8. CORS шире необходимого — ОТКРЫТО
+### [x] P2-8. CORS шире необходимого — ИСПРАВЛЕНО в репозитории (2026-12-17), ждёт прода
 
-`AllowedOrigins` включает `cfg.DiezaURL` при cookie-аутентификации
-(`server.go`). Критерий: только реально нужные origin (omr-домен), покрыть тестом.
+`AllowedOrigins` включает `cfg.DiezaURL` и хардкод `"https://omr.dieza.net"`
+(`go/internal/api/server.go:55`) даже в режиме `oidc` при cookie-аутентификации.
+Критерий: в `oidc` разрешать только конфигурируемый `cfg.BaseURL` (добавлять
+`cfg.DiezaURL` только в `legacy`), покрыть тестом.
+Сделано в репозитории (2026-12-17, `OMR-5`): `server.go:55` использует
+`s.allowedCORSOrigins()` (`auth.go`: `[baseURL]` в `oidc`, `[diezaURL, baseURL]`
+в `legacy`); тест `TestCORSAllowedOriginsOIDCVsLegacy`. Ждёт проверки на проде.
 
 ### [ ] P2-9. Тестовые аккаунты и ноты в проде — ОТКРЫТО
 
@@ -606,6 +760,23 @@ statement `export_path_by_index`) —
 
 - **Факты:** в схеме 21 внешний ключ и у всех таблиц есть первичные ключи, но `audit_log.target_id` (полиморфная ссылка), `edit.note_id`, `entitlement.external_id`, `appstore_receipt.original_transaction_id`, `stripe_subscription.stripe_subscription_id` ключей не имеют; поиск сирот не автоматизирован.
 - **Критерий закрытия:** для каждого — либо ключ, либо документированное «внешний идентификатор» с проверкой сирот в `make check`.
+
+### [x] P2-12. `GET /api/me` возвращает захардкоженный `methods: ["dieza"]` — ИСПРАВЛЕНО в репозитории (2026-12-17), ждёт прода
+
+- **Факты (аудит 16.12.2026, C1):** `handleAPIMe` (`go/internal/api/pages.go:67`)
+  возвращает захардкоженный `[]string{"dieza"}` даже для аккаунтов, вошедших
+  через OIDC (`provider='sso'`), Apple или Telegram.
+- **Последствие:** веб-интерфейс и iOS-клиент ScoreOMR получают неверные
+  сведения о способах входа аккаунта.
+- **Критерий закрытия:** запрос фактических провайдеров аккаунта из
+  `account_identity` (`db.ListIdentityProviders` → `svc.IdentityProviders`) и
+  возврат реального списка в `GET /api/me` (с тестом в `internal/api`).
+- **Сделано в репозитории (2026-12-17, `OMR-7`):** добавлен запрос
+  `account.list_identity_providers` (`account.xml`), `(*DB).ListIdentityProviders`
+  (`db.go`), `(*Service).IdentityProviders` (`service/account.go`), а
+  `handleAPIMe` (`pages.go`) читает фактических провайдеров с не-nil fallback
+  `[]` и `slog.Warn` при ошибке; тесты `TestListIdentityProvidersMapperBuildsSQL`,
+  `TestIdentityProviders` и `TestWriteAPIMe`. Ждёт проверки на проде.
 
 ### Порядок исправления (предложение Эрика)
 

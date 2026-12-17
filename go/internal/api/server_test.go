@@ -99,8 +99,7 @@ func (s testStack) cookie(a *db.Account) *http.Cookie {
 
 func (s testStack) serve(t *testing.T) testHTTP {
 	t.Helper()
-	t.Setenv("OMR_SECRET", s.secret)
-	ts := httptest.NewServer(New(&config.Config{StoragePath: s.storage}, s.database))
+	ts := httptest.NewServer(New(&config.Config{StoragePath: s.storage, SessionKey: s.secret}, s.database))
 	t.Cleanup(ts.Close)
 	client := ts.Client()
 	client.Timeout = 15 * time.Second

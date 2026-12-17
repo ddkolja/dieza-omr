@@ -29,6 +29,19 @@ const (
 	maxResponseBody = 1 << 20
 )
 
+var (
+	// ErrInvalidToken помечает ошибки отклонения невалидного или просроченного JWT
+	// (в отличие от сетевых/инфраструктурных сбоев discovery/JWKS).
+	ErrInvalidToken = errors.New("oidc: invalid token")
+	// ErrUserInfoUnsupported возвращается, если discovery не объявил userinfo_endpoint.
+	ErrUserInfoUnsupported = errors.New("oidc userinfo: endpoint не объявлен")
+)
+
+type tokenError struct{ msg string }
+
+func (e tokenError) Error() string        { return e.msg }
+func (e tokenError) Is(target error) bool { return target == ErrInvalidToken }
+
 // Client — OIDC-клиент OMR для sso.dieza.net.
 type Client struct {
 	Issuer, ClientID, ClientSecret, RedirectURL, Scopes string
@@ -156,6 +169,11 @@ func pkceChallenge(verifier string) string {
 
 // AuthCodeURL — адрес /oauth2/auth с PKCE (S256), state и nonce.
 func (c *Client) AuthCodeURL(ctx context.Context, state, nonce, verifier string) (string, error) {
+	return c.AuthCodeURLWithHint(ctx, state, nonce, verifier, "")
+}
+
+// AuthCodeURLWithHint — адрес /oauth2/auth с PKCE (S256), state, nonce и опциональным idp_hint.
+func (c *Client) AuthCodeURLWithHint(ctx context.Context, state, nonce, verifier, idpHint string) (string, error) {
 	d, err := c.discovery(ctx)
 	if err != nil {
 		return "", err
@@ -164,6 +182,9 @@ func (c *Client) AuthCodeURL(ctx context.Context, state, nonce, verifier string)
 		"response_type": {"code"}, "client_id": {c.ClientID}, "redirect_uri": {c.RedirectURL}, "scope": {c.Scopes},
 		"state": {state}, "nonce": {nonce},
 		"code_challenge": {pkceChallenge(verifier)}, "code_challenge_method": {"S256"},
+	}
+	if idpHint != "" {
+		q.Set("idp_hint", idpHint)
 	}
 	return d.AuthorizationEndpoint + "?" + q.Encode(), nil
 }
@@ -210,10 +231,10 @@ func (c *Client) VerifyIDToken(ctx context.Context, raw, nonce string) (*Claims,
 		return nil, err
 	}
 	if !contains(cl.Audiences, c.ClientID) {
-		return nil, errors.New("id_token: aud не содержит client_id")
+		return nil, tokenError{"id_token: aud не содержит client_id"}
 	}
 	if nonce == "" || subtle.ConstantTimeCompare([]byte(cl.Nonce), []byte(nonce)) != 1 {
-		return nil, errors.New("id_token: nonce не совпал")
+		return nil, tokenError{"id_token: nonce не совпал"}
 	}
 	return cl, nil
 }
@@ -237,15 +258,61 @@ func (c *Client) VerifyAccessToken(ctx context.Context, raw string) (*Claims, er
 		}
 	}
 	if !ok {
-		return nil, errors.New("access_token: aud не допускается")
+		return nil, tokenError{"access_token: aud не допускается"}
 	}
 	if !contains(cl.Scopes, "openid") {
-		return nil, errors.New("access_token: нет scope openid")
+		return nil, tokenError{"access_token: нет scope openid"}
 	}
 	if cl.ClientID != "" && len(c.AllowedClientIDs) > 0 && !contains(c.AllowedClientIDs, cl.ClientID) {
-		return nil, errors.New("access_token: client_id не допускается")
+		return nil, tokenError{"access_token: client_id не допускается"}
 	}
 	return cl, nil
+}
+
+// UserInfo запрашивает userinfo_endpoint с Bearer accessToken и проверяет HTTP 200 и непустой sub.
+func (c *Client) UserInfo(ctx context.Context, accessToken string) (*Claims, error) {
+	if accessToken == "" {
+		return nil, errors.New("oidc userinfo: пустой access_token")
+	}
+	d, err := c.discovery(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if d.UserInfoEndpoint == "" {
+		return nil, ErrUserInfoUnsupported
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.UserInfoEndpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("oidc userinfo: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("oidc userinfo: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("oidc userinfo: статус %d", resp.StatusCode)
+	}
+	var ui struct {
+		Subject       string `json:"sub"`
+		Email         string `json:"email"`
+		EmailVerified bool   `json:"email_verified"`
+		Name          string `json:"name"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBody)).Decode(&ui); err != nil {
+		return nil, fmt.Errorf("oidc userinfo: %w", err)
+	}
+	if ui.Subject == "" {
+		return nil, errors.New("oidc userinfo: нет sub")
+	}
+	return &Claims{
+		Subject:       ui.Subject,
+		Email:         ui.Email,
+		EmailVerified: ui.EmailVerified,
+		Name:          ui.Name,
+	}, nil
 }
 
 // EndSessionURL — адрес выхода из SSO (RP-initiated logout).
@@ -267,22 +334,22 @@ func (c *Client) EndSessionURL(ctx context.Context, idTokenHint, postLogout stri
 func (c *Client) verify(ctx context.Context, raw string) (*Claims, error) {
 	parts := strings.Split(raw, ".")
 	if len(parts) != 3 || parts[2] == "" {
-		return nil, errors.New("jwt: неверный формат")
+		return nil, tokenError{"jwt: неверный формат"}
 	}
 	hb, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return nil, errors.New("jwt: заголовок")
+		return nil, tokenError{"jwt: заголовок"}
 	}
 	var h struct {
 		Alg string `json:"alg"`
 		Kid string `json:"kid"`
 	}
 	if json.Unmarshal(hb, &h) != nil || h.Alg != "RS256" || h.Kid == "" {
-		return nil, errors.New("jwt: допускается только RS256 с kid")
+		return nil, tokenError{"jwt: допускается только RS256 с kid"}
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil {
-		return nil, errors.New("jwt: подпись")
+		return nil, tokenError{"jwt: подпись"}
 	}
 	key, err := c.key(ctx, h.Kid)
 	if err != nil {
@@ -290,24 +357,24 @@ func (c *Client) verify(ctx context.Context, raw string) (*Claims, error) {
 	}
 	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
 	if err := rsa.VerifyPKCS1v15(key, crypto.SHA256, sum[:], sig); err != nil {
-		return nil, errors.New("jwt: подпись неверна")
+		return nil, tokenError{"jwt: подпись неверна"}
 	}
 	pb, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return nil, errors.New("jwt: payload")
+		return nil, tokenError{"jwt: payload"}
 	}
 	var rc rawClaims
 	if err := json.Unmarshal(pb, &rc); err != nil {
-		return nil, errors.New("jwt: payload")
+		return nil, tokenError{"jwt: payload"}
 	}
 	if rc.Issuer != strings.TrimRight(c.Issuer, "/") {
-		return nil, errors.New("jwt: iss не совпал")
+		return nil, tokenError{"jwt: iss не совпал"}
 	}
 	if rc.Subject == "" {
-		return nil, errors.New("jwt: нет sub")
+		return nil, tokenError{"jwt: нет sub"}
 	}
 	if time.Unix(int64(rc.ExpiresAt), 0).Add(clockLeeway).Before(time.Now()) {
-		return nil, errors.New("jwt: срок действия истёк")
+		return nil, tokenError{"jwt: срок действия истёк"}
 	}
 	return &Claims{
 		Subject: rc.Subject, Email: rc.Email, EmailVerified: rc.EmailVerified, Name: rc.Name, Issuer: rc.Issuer,
@@ -325,7 +392,7 @@ func (c *Client) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 			return k, nil
 		}
 		if time.Since(c.lastRefetch) < jwksMinRefetch {
-			return nil, errors.New("jwt: неизвестный kid")
+			return nil, tokenError{"jwt: неизвестный kid"}
 		}
 	}
 	d := c.disc
@@ -366,7 +433,7 @@ func (c *Client) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 	if k, ok := keys[kid]; ok {
 		return k, nil
 	}
-	return nil, errors.New("jwt: неизвестный kid")
+	return nil, tokenError{"jwt: неизвестный kid"}
 }
 
 func contains(list []string, v string) bool {

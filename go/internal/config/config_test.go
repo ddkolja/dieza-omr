@@ -11,8 +11,8 @@ func setupEnv(t *testing.T, configPath string) {
 	t.Helper()
 	t.Setenv("OMR_CONFIG_FILE", configPath)
 	t.Setenv("OMR_DATABASE_URL", "postgres:///dieza_omr_test")
-	t.Setenv("OMR_SESSION_KEY", "test-session-key")
-	for _, key := range []string{"OMR_PORT", "OMR_STORAGE_PATH", "OMR_DIEZA_URL", "OMR_APPLE_CLIENT_ID"} {
+	t.Setenv("OMR_SESSION_KEY", "test-session-key-0123456789abcdef")
+	for _, key := range []string{"OMR_PORT", "OMR_STORAGE_PATH", "OMR_BASE_URL", "OMR_DIEZA_URL", "OMR_APPLE_CLIENT_ID", "OMR_ALLOW_INSECURE_COOKIES"} {
 		t.Setenv(key, "")
 	}
 }
@@ -91,7 +91,7 @@ func TestRepositoryConfigParses(t *testing.T) {
 
 func clearSSOEnv(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{"OMR_SSO_MODE", "OMR_SSO_ISSUER", "OMR_SSO_CLIENT_ID", "OMR_SSO_CLIENT_SECRET", "OMR_SSO_REDIRECT_URL", "OMR_SSO_SCOPES", "OMR_SSO_LEGACY_ISSUER"} {
+	for _, key := range []string{"OMR_SSO_MODE", "OMR_SSO_ISSUER", "OMR_SSO_CLIENT_ID", "OMR_SSO_CLIENT_SECRET", "OMR_SSO_REDIRECT_URL", "OMR_SSO_SCOPES", "OMR_SSO_LEGACY_ISSUER", "OMR_SSO_POST_LOGOUT_URL", "OMR_SSO_PROVIDERS"} {
 		t.Setenv(key, "")
 	}
 }
@@ -185,5 +185,165 @@ func TestSSOLegacyIssuer(t *testing.T) {
 	cfg, _ = Load()
 	if cfg.SSOLegacyIssuer != "https://old.example.test" {
 		t.Fatalf("env должен перекрывать YAML: %q", cfg.SSOLegacyIssuer)
+	}
+}
+
+func TestLoadSessionKeyValidation(t *testing.T) {
+	t.Chdir(t.TempDir())
+	setupEnv(t, "")
+	clearSSOEnv(t)
+
+	for _, tc := range []struct {
+		name string
+		key  string
+		ok   bool
+	}{
+		{"пустой ключ", "", false},
+		{"короткий ключ (31 байт)", strings.Repeat("a", 31), false},
+		{"ровно 32 байта", strings.Repeat("a", 32), true},
+		{"длинный ключ", strings.Repeat("k", 64), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("OMR_SESSION_KEY", tc.key)
+			cfg, err := Load()
+			if tc.ok && (err != nil || cfg == nil) {
+				t.Fatalf("ожидался успех, получено: %v", err)
+			}
+			if !tc.ok && err == nil {
+				t.Fatalf("ожидалась ошибка для ключа длиной %d", len(tc.key))
+			}
+		})
+	}
+}
+
+func TestLoadAllowInsecureCookies(t *testing.T) {
+	t.Chdir(t.TempDir())
+	setupEnv(t, "")
+	clearSSOEnv(t)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AllowInsecureCookies {
+		t.Fatal("по умолчанию OMR_ALLOW_INSECURE_COOKIES должен быть false")
+	}
+
+	// По умолчанию BaseURL / SSORedirectURL — https://..., поэтому true должен падать fail-fast.
+	t.Setenv("OMR_ALLOW_INSECURE_COOKIES", "true")
+	if _, err := Load(); err == nil {
+		t.Fatal("ожидалась ошибка при OMR_ALLOW_INSECURE_COOKIES=true и https URL")
+	}
+
+	// https в BaseURL при http SSORedirectURL -> ошибка.
+	t.Setenv("OMR_SSO_REDIRECT_URL", "http://localhost:8142/auth/callback")
+	if _, err := Load(); err == nil {
+		t.Fatal("ожидалась ошибка при https OMR_BASE_URL и OMR_ALLOW_INSECURE_COOKIES=true")
+	}
+
+	// http в BaseURL при https SSORedirectURL -> ошибка.
+	t.Setenv("OMR_BASE_URL", "http://localhost:8142")
+	t.Setenv("OMR_SSO_REDIRECT_URL", "HTTPS://omr.dieza.net/auth/callback")
+	if _, err := Load(); err == nil {
+		t.Fatal("ожидалась ошибка при uppercase HTTPS SSORedirectURL")
+	}
+
+	t.Setenv("OMR_SSO_REDIRECT_URL", "http://localhost:8142/auth/callback")
+	cfg, err = Load()
+	if err != nil || !cfg.AllowInsecureCookies {
+		t.Fatalf("при http BaseURL и SSORedirectURL допустимо: %+v %v", cfg, err)
+	}
+
+	t.Setenv("OMR_ALLOW_INSECURE_COOKIES", "not-a-bool")
+	if _, err := Load(); err == nil {
+		t.Fatal("некорректное bool-значение должно отклоняться")
+	}
+
+	// Из YAML + переопределение из env.
+	t.Setenv("OMR_ALLOW_INSECURE_COOKIES", "")
+	t.Setenv("OMR_BASE_URL", "")
+	t.Setenv("OMR_SSO_REDIRECT_URL", "")
+	path := writeConfig(t, "OMR_BASE_URL: http://192.168.1.10:8142\nOMR_ALLOW_INSECURE_COOKIES: true\nOMR_SSO_REDIRECT_URL: http://192.168.1.10:8142/auth/callback\n")
+	t.Setenv("OMR_CONFIG_FILE", path)
+	cfg, err = Load()
+	if err != nil || !cfg.AllowInsecureCookies {
+		t.Fatalf("из YAML: %+v %v", cfg, err)
+	}
+
+	t.Setenv("OMR_ALLOW_INSECURE_COOKIES", "false")
+	t.Setenv("OMR_BASE_URL", "https://omr.dieza.net")
+	t.Setenv("OMR_SSO_REDIRECT_URL", "https://omr.dieza.net/auth/callback")
+	cfg, err = Load()
+	if err != nil || cfg.AllowInsecureCookies {
+		t.Fatalf("env false должен перекрывать YAML true: %+v %v", cfg, err)
+	}
+}
+
+func TestLoadBaseURLPostLogoutAndProviders(t *testing.T) {
+	t.Chdir(t.TempDir())
+	setupEnv(t, "")
+	clearSSOEnv(t)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BaseURL != "https://omr.dieza.net" || cfg.SSOPostLogoutURL != "https://omr.dieza.net/" {
+		t.Fatalf("defaults BaseURL/PostLogout: %+v", cfg)
+	}
+	wantDefault := []string{"google", "github", "telegram"}
+	if len(cfg.SSOProviders) != len(wantDefault) {
+		t.Fatalf("default SSOProviders = %v", cfg.SSOProviders)
+	}
+	for i, w := range wantDefault {
+		if cfg.SSOProviders[i] != w {
+			t.Fatalf("default SSOProviders[%d] = %q, want %q", i, cfg.SSOProviders[i], w)
+		}
+	}
+
+	// Trailing slash trim + derived post-logout URL + providers dedup/lowercase/trim.
+	t.Setenv("OMR_BASE_URL", "http://localhost:8142/")
+	t.Setenv("OMR_SSO_PROVIDERS", " GitHub , google, TELEGRAM, google ")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BaseURL != "http://localhost:8142" || cfg.SSOPostLogoutURL != "http://localhost:8142/" {
+		t.Fatalf("custom BaseURL/PostLogout: %+v", cfg)
+	}
+	if got := strings.Join(cfg.SSOProviders, ","); got != "github,google,telegram" {
+		t.Fatalf("SSOProviders = %v", cfg.SSOProviders)
+	}
+
+	// Явный OMR_SSO_POST_LOGOUT_URL.
+	t.Setenv("OMR_SSO_POST_LOGOUT_URL", "https://omr.example.test/goodbye")
+	cfg, err = Load()
+	if err != nil || cfg.SSOPostLogoutURL != "https://omr.example.test/goodbye" {
+		t.Fatalf("explicit SSOPostLogoutURL: %+v %v", cfg, err)
+	}
+
+	// Невалидные URL отклоняются.
+	t.Setenv("OMR_SSO_POST_LOGOUT_URL", "ftp://bad.example/")
+	if _, err := Load(); err == nil {
+		t.Fatal("недопустимая схема OMR_SSO_POST_LOGOUT_URL должна отклоняться")
+	}
+	t.Setenv("OMR_SSO_POST_LOGOUT_URL", "")
+	t.Setenv("OMR_BASE_URL", "not-a-url")
+	if _, err := Load(); err == nil {
+		t.Fatal("некорректный OMR_BASE_URL должен отклоняться")
+	}
+	t.Setenv("OMR_BASE_URL", "https://")
+	if _, err := Load(); err == nil {
+		t.Fatal("OMR_BASE_URL без хоста должен отклоняться")
+	}
+
+	// Загрузка из YAML + перекрытие env.
+	t.Setenv("OMR_BASE_URL", "")
+	t.Setenv("OMR_SSO_PROVIDERS", "")
+	path := writeConfig(t, "OMR_BASE_URL: https://stage.omr.example/\nOMR_SSO_POST_LOGOUT_URL: https://stage.omr.example/done\nOMR_SSO_PROVIDERS: google,telegram\n")
+	t.Setenv("OMR_CONFIG_FILE", path)
+	cfg, err = Load()
+	if err != nil || cfg.BaseURL != "https://stage.omr.example" || cfg.SSOPostLogoutURL != "https://stage.omr.example/done" || strings.Join(cfg.SSOProviders, ",") != "google,telegram" {
+		t.Fatalf("YAML BaseURL/PostLogout/Providers: %+v %v", cfg, err)
 	}
 }

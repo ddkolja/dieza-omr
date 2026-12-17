@@ -55,7 +55,7 @@ func TestSmoke(t *testing.T) {
 	}
 	apiDone := startSmokeProcess(t, filepath.Join(dir, "api"),
 		"OMR_DATABASE_URL="+s.dsn, "OMR_STORAGE_PATH="+s.storage,
-		"OMR_SESSION_KEY="+s.secret, "OMR_SECRET="+s.secret,
+		"OMR_SESSION_KEY="+s.secret,
 		"OMR_PORT="+port, "OMR_STATIC_DIR="+filepath.Join(root, "app", "static"))
 	client := &http.Client{Timeout: 15 * time.Second}
 	t.Cleanup(client.CloseIdleConnections)

@@ -3,6 +3,7 @@ package db_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -497,5 +498,45 @@ func TestAddSupportMessage(t *testing.T) {
 	rows, err := db.Query[msg](ctx, d, `SELECT contact, message FROM support_message`)
 	if err != nil || len(rows) != 1 || rows[0].Contact != "a@example.com" || rows[0].Message != "it's broken; #{x} ${y} 'quote'" {
 		t.Fatalf("stored message mangled (parameters must be bound, not interpolated): %+v, %v", rows, err)
+	}
+}
+
+func TestListIdentityProviders(t *testing.T) {
+	d := dbtest.Open(t)
+	ctx := context.Background()
+
+	acc := dbtest.Account(t, d, 9601)
+	other := dbtest.Account(t, d, 9602)
+
+	empty, err := d.ListIdentityProviders(ctx, acc.ID)
+	if err != nil {
+		t.Fatalf("empty list: %v", err)
+	}
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("want non-nil empty slice, got %#v", empty)
+	}
+
+	for _, p := range []struct {
+		accID    int64
+		provider string
+		subject  string
+	}{
+		{acc.ID, "telegram", "tg-1"},
+		{acc.ID, "sso", "sso-1"},
+		{acc.ID, "apple", "ap-1"},
+		{other.ID, "dieza", "dz-other"},
+	} {
+		if ok, err := d.BindIdentity(ctx, p.accID, p.provider, p.subject); err != nil || !ok {
+			t.Fatalf("bind (%d, %s): ok=%v err=%v", p.accID, p.provider, ok, err)
+		}
+	}
+
+	got, err := d.ListIdentityProviders(ctx, acc.ID)
+	if err != nil {
+		t.Fatalf("list providers: %v", err)
+	}
+	want := []string{"apple", "sso", "telegram"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ListIdentityProviders = %v, want %v", got, want)
 	}
 }

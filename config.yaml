@@ -4,19 +4,24 @@
 
 OMR_PORT: "8142"
 OMR_STORAGE_PATH: "/var/lib/dieza-omr"
+OMR_BASE_URL: "https://omr.dieza.net"
 OMR_DIEZA_URL: "https://dieza.net"
 OMR_APPLE_CLIENT_ID: ""
+# Разрешать небезопасные cookie без флага Secure (только для локальных http:// стендов без TLS).
+OMR_ALLOW_INSECURE_COOKIES: false
 
-# Единый вход SSO (docs: ssonik). legacy — прежний вход; oidc — через sso.dieza.net.
+# Единый вход SSO (OIDC). legacy — прежний вход; oidc — через goauth / OIDC IdP.
 # Секрет клиента OMR_SSO_CLIENT_SECRET — только в .env на сервере; для goauth он не нужен (публичный PKCE-клиент).
 OMR_SSO_MODE: "legacy"
 OMR_SSO_ISSUER: "https://sso.dieza.net"
 # Переход на goauth (docs/CICD.md, «Смена OIDC-провайдера»): секрет не нужен.
 # OMR_SSO_ISSUER: "https://auth.dieza.net"
-# OMR_SSO_LEGACY_ISSUER: "https://sso.dieza.net"   # Bearer-токены iOS от старого SSO на время миграции
+OMR_SSO_LEGACY_ISSUER: ""
 OMR_SSO_CLIENT_ID: "omr-web"
 OMR_SSO_REDIRECT_URL: "https://omr.dieza.net/auth/callback"
+OMR_SSO_POST_LOGOUT_URL: "https://omr.dieza.net/"
 OMR_SSO_SCOPES: "openid profile email offline_access"
+OMR_SSO_PROVIDERS: "google,github,telegram"
 
 # Схема БД ведётся через Atlas (docs/DATABASE.md): schema.hcl — источник истины,
 # URL баз — секреты и живут только в .env (OMR_ATLAS_DATABASE_URL, OMR_ATLAS_DEV_URL).

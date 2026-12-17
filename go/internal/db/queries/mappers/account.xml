@@ -33,6 +33,14 @@
     WHERE i.provider = #{provider} AND i.subject = #{subject} AND a.deleted_at IS NULL
   </select>
 
+  <!-- list_identity_providers: все привязанные провайдеры входа аккаунта в детерминированном порядке. -->
+  <select id="list_identity_providers">
+    SELECT DISTINCT provider
+    FROM account_identity
+    WHERE account_id = #{accountID}
+    ORDER BY provider
+  </select>
+
   <!-- bind_identity: привязка ключа входа. DO NOTHING при гонке — вызывающий перечитывает find_identity. -->
   <insert id="bind_identity">
     INSERT INTO account_identity (account_id, provider, subject)

@@ -117,6 +117,32 @@ func (s *Service) AccountByID(ctx context.Context, accountID int64) (*db.Account
 	return account, nil
 }
 
+type identityProviderLister interface {
+	ListIdentityProviders(ctx context.Context, accountID int64) ([]string, error)
+}
+
+// IdentityProviders возвращает уникальные провайдеры входа аккаунта в алфавитном порядке.
+func (s *Service) IdentityProviders(ctx context.Context, accountID int64) ([]string, error) {
+	if s == nil || s.db == nil {
+		return nil, fmt.Errorf("identity providers: database is nil")
+	}
+	return identityProviders(ctx, s.db, accountID)
+}
+
+func identityProviders(ctx context.Context, lister identityProviderLister, accountID int64) ([]string, error) {
+	if accountID <= 0 {
+		return nil, fmt.Errorf("identity providers: %w", ErrInvalid)
+	}
+	providers, err := lister.ListIdentityProviders(ctx, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("identity providers: %w", err)
+	}
+	if providers == nil {
+		return []string{}, nil
+	}
+	return providers, nil
+}
+
 // SearchAccounts ищет аккаунты по подстроке для админки.
 func (s *Service) SearchAccounts(ctx context.Context, query string, limit int) ([]db.AccountMatch, error) {
 	matches, err := s.db.SearchAccounts(ctx, query, limit)

@@ -6,7 +6,11 @@ body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f5f
 .logo b span{color:#e8473f}
 h1{font-size:22px;letter-spacing:-.4px;margin:0 0 8px}
 p{color:#4b5563;margin:0 0 22px}
-.btn{display:block;text-align:center;height:44px;line-height:44px;border-radius:11px;color:#fff;font-weight:600;text-decoration:none;background:linear-gradient(135deg,#e8473f,#ff6b35)}
+.btn{display:flex;align-items:center;justify-content:center;gap:10px;box-sizing:border-box;text-align:center;height:44px;padding:0 16px;border-radius:11px;color:#fff;font-weight:600;text-decoration:none;background:linear-gradient(135deg,#e8473f,#ff6b35);transition:transform .12s ease,filter .15s ease,background-color .15s ease,border-color .15s ease,box-shadow .15s ease}
+.btn svg{width:18px;height:18px;flex:0 0 18px}
+.btn:hover{filter:brightness(1.04);box-shadow:0 4px 12px rgba(16,24,40,.12)}
+.btn:active{transform:translateY(1px)}
+.btn:focus-visible{outline:2px solid #e8473f;outline-offset:2px}
 .link{display:block;text-align:center;margin-top:14px;color:#6b7280;font-size:13px}
 button.btn{width:100%;border:0;font:inherit;font-weight:600;cursor:pointer}
 form{margin:0 0 6px}
@@ -17,11 +21,20 @@ form{margin:0 0 6px}
 @media(prefers-color-scheme:dark){body{background:#111317;color:#eef0f3}.card{background:#1a1d22;border-color:#2a2e35}p{color:#b6bcc6}}
 .how{margin:14px 0 0;text-align:center;font-size:13px;color:#6b7280}
 @media(prefers-color-scheme:dark){.how,.link{color:#aab1bd}.logo b{color:#eef0f3}h1{color:#eef0f3}.small{color:#aab1bd}}
+.card h1 + a.btn{margin-top:14px}
 a.btn{margin:0 0 10px}
-a.btn.apple{background:#000;color:#fff}
-a.btn.tgb{background:#2aabee;color:#fff}
-a.btn.mail{background:transparent;color:inherit;border:1px solid #d0d5dd}
-@media(prefers-color-scheme:dark){a.btn.apple{background:#fff;color:#000}a.btn.mail{border-color:#3a3f47}}
+.btn.dieza,a.btn.dieza{background:linear-gradient(135deg,#e8473f,#ff6b35);color:#fff}
+.btn.google,a.btn.google{background:#fff;color:#111827;border:1px solid #d0d5dd}
+.btn.google:hover,a.btn.google:hover{background:#f9fafb;border-color:#b8c0cc;filter:none}
+.btn.github,a.btn.github{background:#24292f;color:#fff}
+.btn.github:hover,a.btn.github:hover{filter:brightness(1.12)}
+.btn.apple,a.btn.apple{background:#000;color:#fff}
+.btn.tgb,a.btn.tgb{background:#2aabee;color:#fff}
+.btn.mail,a.btn.mail{background:transparent;color:inherit;border:1px solid #d0d5dd}
+@media(prefers-color-scheme:dark){.btn:hover{box-shadow:0 4px 12px rgba(0,0,0,.35)}.btn.google,a.btn.google{background:#22262e;border-color:#3a3f47;color:#eef0f3}.btn.google:hover,a.btn.google:hover{background:#2a2f39;border-color:#4b525d}.btn.github,a.btn.github{background:#f3f4f6;color:#111317}.btn.github:hover,a.btn.github:hover{background:#e5e7eb;filter:none}.btn.apple,a.btn.apple{background:#fff;color:#000}.btn.mail,a.btn.mail{border-color:#3a3f47}}
+.sep{display:flex;align-items:center;gap:12px;margin:4px 0 14px;color:#6b7280;font-size:12px;font-weight:500}
+.sep::before,.sep::after{content:"";flex:1;height:1px;background:#e6e8ec}
+@media(prefers-color-scheme:dark){.sep{color:#aab1bd}.sep::before,.sep::after{background:#2a2e35}}
 
 .home-link{display:inline-flex;align-items:center;gap:7px;margin-bottom:14px;color:#667085;text-decoration:none;font:700 11px Unbounded,sans-serif}
 .home-link i{width:22px;height:22px;border-radius:6px;font:900 12px/22px Unbounded,sans-serif;text-align:center;font-style:normal;color:#fff;background:linear-gradient(135deg,#e8473f,#ff6b35)}

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -123,6 +124,18 @@ func TestAuthCodeURLHasPKCE(t *testing.T) {
 	}
 	if q.Get("code_challenge") == "verifier-123456789012345678901234567890123" {
 		t.Fatal("challenge не должен совпадать с verifier")
+	}
+	if q.Has("idp_hint") {
+		t.Fatalf("AuthCodeURL без hint не должен добавлять idp_hint: %s", u)
+	}
+
+	uHint, err := c.AuthCodeURLWithHint(context.Background(), "st", "no", "verifier-123456789012345678901234567890123", "google")
+	if err != nil {
+		t.Fatal(err)
+	}
+	puHint, _ := url.Parse(uHint)
+	if got := puHint.Query().Get("idp_hint"); got != "google" {
+		t.Fatalf("AuthCodeURLWithHint idp_hint = %q, want google (%s)", got, uHint)
 	}
 }
 
@@ -303,5 +316,98 @@ func TestEndSessionURL(t *testing.T) {
 	u, err := p.client().EndSessionURL(context.Background(), "", "https://omr.example/")
 	if err != nil || !strings.HasPrefix(u, p.srv.URL+"/logout?") || !strings.Contains(u, "post_logout_redirect_uri=https%3A%2F%2Fomr.example%2F") {
 		t.Fatalf("end session: %q %v", u, err)
+	}
+}
+
+func TestUserInfo(t *testing.T) {
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var userInfoHandler http.HandlerFunc
+	var discHandler http.HandlerFunc
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	p := &idp{srv: srv, key: k, kid: "k1"}
+	discHandler = func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"issuer":                 srv.URL,
+			"authorization_endpoint": srv.URL + "/oauth2/auth",
+			"token_endpoint":         srv.URL + "/oauth2/token",
+			"jwks_uri":               srv.URL + "/oauth2/keys",
+			"userinfo_endpoint":      srv.URL + "/userinfo",
+		})
+	}
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		discHandler(w, r)
+	})
+	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {
+		userInfoHandler(w, r)
+	})
+
+	ctx := context.Background()
+	c := p.client()
+
+	// Пустой access_token отклоняется без HTTP-вызова.
+	if _, err := c.UserInfo(ctx, ""); err == nil {
+		t.Fatal("пустой accessToken должен отклоняться")
+	}
+
+	// Успешный ответ 200 с Authorization: Bearer и валидным sub.
+	userInfoHandler = func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer good-at" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"sub":            "u-1",
+			"email":          "anna@example.com",
+			"email_verified": true,
+			"name":           "Анна",
+		})
+	}
+	cl, err := c.UserInfo(ctx, "good-at")
+	if err != nil {
+		t.Fatalf("UserInfo(valid): %v", err)
+	}
+	if cl.Subject != "u-1" || cl.Email != "anna@example.com" || !cl.EmailVerified || cl.Name != "Анна" {
+		t.Fatalf("UserInfo claims: %+v", cl)
+	}
+
+	// HTTP 401 отклоняется.
+	if _, err := c.UserInfo(ctx, "bad-at"); err == nil {
+		t.Fatal("ожидалась ошибка при HTTP 401")
+	}
+
+	// Пустой sub отклоняется.
+	userInfoHandler = func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"email": "anna@example.com", "email_verified": true})
+	}
+	if _, err := c.UserInfo(ctx, "good-at"); err == nil {
+		t.Fatal("ожидалась ошибка при пустом sub")
+	}
+
+	// Некорректный JSON отклоняется.
+	userInfoHandler = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("not-json"))
+	}
+	if _, err := c.UserInfo(ctx, "good-at"); err == nil {
+		t.Fatal("ожидалась ошибка при некорректном JSON")
+	}
+
+	// Отсутствующий userinfo_endpoint возвращает ErrUserInfoUnsupported.
+	cNoUI := p.client()
+	discHandler = func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"issuer":                 srv.URL,
+			"authorization_endpoint": srv.URL + "/oauth2/auth",
+			"token_endpoint":         srv.URL + "/oauth2/token",
+			"jwks_uri":               srv.URL + "/oauth2/keys",
+		})
+	}
+	if _, err := cNoUI.UserInfo(ctx, "good-at"); !errors.Is(err, ErrUserInfoUnsupported) {
+		t.Fatalf("ожидалась ErrUserInfoUnsupported, получено: %v", err)
 	}
 }

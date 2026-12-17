@@ -4,9 +4,12 @@ package main
 import (
 	"context"
 	"log"
+	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -29,7 +32,8 @@ func main() {
 	}
 	defer database.Close()
 
-	log.Printf("connected to database: %s", cfg.DatabaseURL[:20]+"...")
+	dbHost, dbName := safeDatabaseTarget(cfg.DatabaseURL)
+	slog.Info("connected to database", "host", dbHost, "db", dbName)
 
 	// Временное открытие распознавания всем аккаунтам; закрыть — убрать переменную и перезапустить api.
 	if os.Getenv("OMR_OPEN_ACCESS") == "1" {
@@ -72,4 +76,14 @@ func main() {
 	}
 
 	log.Println("server stopped")
+}
+
+// safeDatabaseTarget извлекает из DSN только безопасные для логов host и имя БД,
+// не раскрывая учётные данные, query-параметры и не паникуя на коротких/невалидных строках.
+func safeDatabaseTarget(dsn string) (host, dbName string) {
+	u, err := url.Parse(dsn)
+	if err != nil || u.Scheme == "" {
+		return "", ""
+	}
+	return u.Host, strings.Trim(u.Path, "/")
 }
