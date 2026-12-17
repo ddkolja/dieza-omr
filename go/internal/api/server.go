@@ -74,6 +74,7 @@ func (s *Server) setupRoutes() {
 	s.router.Get("/auth/callback", s.handleAuthCallback)
 	s.router.Get("/auth/app", s.handleAuthApp)
 	s.router.Get("/auth/telegram", s.handleAuthTelegram)
+	s.router.Get("/auth/apple/start", s.handleAuthAppleStart)
 	s.router.Post("/auth/apple", s.handleAuthApple)
 	s.router.Get("/auth/logout", s.handleAuthLogout)
 

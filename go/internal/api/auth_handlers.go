@@ -25,9 +25,19 @@ import (
 )
 
 const (
-	CookieName   = "omr_account"
-	CookieMaxAge = 180 * 86400 // 180 дней
+	CookieName       = "omr_account"
+	CookieMaxAge     = 180 * 86400 // 180 дней
+	appleStateCookie = "omr_apple_state"
 )
+
+// appleState — содержимое подписанного state Apple-входа.
+type appleState struct {
+	State string `json:"s"`
+	Nonce string `json:"n"`
+	Next  string `json:"x"`
+	App   bool   `json:"a"`
+	Exp   int64  `json:"e"`
+}
 
 // handleAuthLogin перенаправляет на dieza.net/login
 func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
@@ -116,36 +126,154 @@ func (s *Server) handleAuthTelegram(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, next, http.StatusFound)
 }
 
+// handleAuthAppleStart выпускает подписанный state Apple-входа и уводит на Apple.
+// State привязан к браузеру cookie omr_apple_state (form_post — кросс-сайтовый POST).
+func (s *Server) handleAuthAppleStart(w http.ResponseWriter, r *http.Request) {
+	if s.cfg == nil || s.cfg.AppleClientID == "" {
+		http.NotFound(w, r)
+		return
+	}
+	state, err := randomString(24)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	nonce, err := randomString(24)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	st := appleState{
+		State: state,
+		Nonce: nonce,
+		Next:  safeNext(r.URL.Query().Get("next")),
+		App:   r.URL.Query().Get("app") == "1",
+		Exp:   time.Now().Add(oidcStateTTL).Unix(),
+	}
+	sealed := s.sealAppleState(st)
+	if sealed == "" {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	secure := s.cookieSecure()
+	sameSite := http.SameSiteLaxMode
+	if secure {
+		sameSite = http.SameSiteNoneMode
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     appleStateCookie,
+		Value:    sealed,
+		Path:     "/auth/apple",
+		MaxAge:   600,
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: sameSite,
+	})
+
+	q := url.Values{}
+	q.Set("client_id", s.cfg.AppleClientID)
+	q.Set("redirect_uri", s.baseURL()+"/auth/apple")
+	q.Set("response_type", "code id_token")
+	q.Set("response_mode", "form_post")
+	q.Set("scope", "name email")
+	q.Set("state", sealed)
+	q.Set("nonce", nonce)
+	http.Redirect(w, r, "https://appleid.apple.com/auth/authorize?"+q.Encode(), http.StatusFound)
+}
+
+// appleStateMAC — HMAC-SHA256 с доменным префиксом "apple-state.".
+func (s *Server) appleStateMAC(body string) string {
+	mac := hmac.New(sha256.New, []byte(s.sessionKey()))
+	mac.Write([]byte("apple-state." + body))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// sealAppleState подписывает состояние Apple-входа; пустой SessionKey — пустая строка.
+func (s *Server) sealAppleState(st appleState) string {
+	if s.sessionKey() == "" {
+		return ""
+	}
+	raw, _ := json.Marshal(st)
+	body := base64.RawURLEncoding.EncodeToString(raw)
+	return body + "." + s.appleStateMAC(body)
+}
+
+// openAppleState проверяет подпись, формат и срок подписанного state.
+func (s *Server) openAppleState(value string) (*appleState, error) {
+	if s.sessionKey() == "" {
+		return nil, fmt.Errorf("ключ сессии не настроен")
+	}
+	i := strings.LastIndex(value, ".")
+	if i <= 0 {
+		return nil, fmt.Errorf("формат")
+	}
+	body, sig := value[:i], value[i+1:]
+	if !hmac.Equal([]byte(sig), []byte(s.appleStateMAC(body))) {
+		return nil, fmt.Errorf("подпись")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(body)
+	if err != nil {
+		return nil, fmt.Errorf("формат")
+	}
+	var st appleState
+	if json.Unmarshal(raw, &st) != nil || st.Exp < time.Now().Unix() {
+		return nil, fmt.Errorf("срок")
+	}
+	return &st, nil
+}
+
 // handleAuthApple обрабатывает вход через Apple
 func (s *Server) handleAuthApple(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	next := r.URL.Query().Get("next")
-	if next == "" {
-		next = "/"
+
+	// State одноразовый в браузере: гасим cookie привязки при любом исходе.
+	secure := s.cookieSecure()
+	sameSite := http.SameSiteLaxMode
+	if secure {
+		sameSite = http.SameSiteNoneMode
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     appleStateCookie,
+		Value:    "",
+		Path:     "/auth/apple",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: sameSite,
+	})
+
+	reject := func() {
+		http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(safeNext(r.URL.Query().Get("next"))), http.StatusFound)
 	}
 
 	// Apple присылает POST с form_post: id_token (JWT) и state
 	if r.Method != http.MethodPost {
-		http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(next), http.StatusFound)
+		reject()
 		return
 	}
 
 	if err := r.ParseForm(); err != nil {
-		http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(next), http.StatusFound)
+		reject()
 		return
 	}
 
 	idToken := r.FormValue("id_token")
 	state := r.FormValue("state")
-	if idToken == "" {
-		http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(next), http.StatusFound)
+	if idToken == "" || state == "" {
+		reject()
 		return
 	}
 
-	// Проверяем state (web.* или app.*)
-	isApp := strings.HasPrefix(state, "app.")
-	if !isApp && !strings.HasPrefix(state, "web.") {
-		http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(next), http.StatusFound)
+	// State должен прийти из этого же браузера: cookie == form state.
+	binding, err := r.Cookie(appleStateCookie)
+	if err != nil || binding.Value == "" || !hmac.Equal([]byte(binding.Value), []byte(state)) {
+		reject()
+		return
+	}
+
+	st, err := s.openAppleState(state)
+	if err != nil {
+		reject()
 		return
 	}
 
@@ -153,7 +281,15 @@ func (s *Server) handleAuthApple(w http.ResponseWriter, r *http.Request) {
 	claims, err := s.verifyAppleIDToken(ctx, idToken)
 	if err != nil {
 		log.Printf("apple verify: %v", err)
-		http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(next), http.StatusFound)
+		reject()
+		return
+	}
+
+	// nonce из id_token должен совпадать с nonce подписанного state.
+	claimsNonce, ok := claims["nonce"].(string)
+	if !ok || claimsNonce == "" || !hmac.Equal([]byte(claimsNonce), []byte(st.Nonce)) {
+		log.Printf("apple nonce mismatch")
+		reject()
 		return
 	}
 
@@ -189,12 +325,12 @@ func (s *Server) handleAuthApple(w http.ResponseWriter, r *http.Request) {
 	// Ставим cookie
 	s.setAccountCookie(w, acc.ID)
 
-	if isApp {
+	if st.App {
 		// Возвращаем токен приложению
 		http.Redirect(w, r, fmt.Sprintf("scoreomr://auth?token=%s", s.newToken(acc)), http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, next, http.StatusSeeOther)
+	http.Redirect(w, r, safeNext(st.Next), http.StatusSeeOther)
 }
 
 // verifyAppleIDToken проверяет Apple ID token (JWT) через JWKS.
