@@ -69,7 +69,8 @@
   </select>
 
   <select id="list">
-    SELECT id, account_id, title, source_path, source_sha256, page_count, train_consent, created_at, deleted_at
+    SELECT id, account_id, title, source_path, source_sha256, page_count, train_consent, created_at, deleted_at,
+           composer, lyricist, tempo
     FROM score
     WHERE account_id = #{account} AND deleted_at IS NULL
     ORDER BY created_at DESC

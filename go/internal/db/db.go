@@ -209,6 +209,9 @@ type Score struct {
 	TrainConsent bool       `column:"train_consent"`
 	CreatedAt    time.Time  `column:"created_at"`
 	DeletedAt    *time.Time `column:"deleted_at"`
+	Composer     *string    `column:"composer" json:"-"`
+	Lyricist     *string    `column:"lyricist" json:"-"`
+	Tempo        *string    `column:"tempo" json:"-"`
 }
 
 // ListScores возвращает партитуры пользователя (nil, если их нет).

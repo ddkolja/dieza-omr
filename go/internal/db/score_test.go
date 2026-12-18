@@ -2,6 +2,7 @@ package db_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -337,5 +338,54 @@ func TestAudit(t *testing.T) {
 	}
 	if err := d.Audit(ctx, 987654321, "x", "", "", nil); err == nil {
 		t.Fatal("unknown account must fail on foreign key")
+	}
+}
+
+func TestListScoresIncludesPassport(t *testing.T) {
+	d := dbtest.Open(t)
+	ctx := context.Background()
+	acc := dbtest.Account(t, d, 9701)
+	id := dbtest.Score(t, d, acc.ID, "T", "/s/t.pdf")
+	if _, err := d.Exec(ctx, `UPDATE score SET composer='Чесноков', lyricist='Лермонтов', tempo='Andante' WHERE id = #{id}`, db.P("id", id)); err != nil {
+		t.Fatal(err)
+	}
+	bare := dbtest.Score(t, d, acc.ID, "Bare", "/s/bare.pdf")
+	scores, err := d.ListScores(ctx, acc.ID, 10, 0)
+	if err != nil || len(scores) != 2 {
+		t.Fatalf("ListScores: %v, %d", err, len(scores))
+	}
+	byID := make(map[string]*db.Score, len(scores))
+	for _, s := range scores {
+		byID[s.ID] = s
+	}
+	s := byID[id]
+	if s == nil {
+		t.Fatalf("score %s not returned: %+v", id, scores)
+	}
+	if s.Composer == nil || *s.Composer != "Чесноков" || s.Lyricist == nil || *s.Lyricist != "Лермонтов" || s.Tempo == nil || *s.Tempo != "Andante" {
+		t.Fatalf("passport fields = %+v", s)
+	}
+	b := byID[bare]
+	if b == nil {
+		t.Fatalf("score without passport %s not returned: %+v", bare, scores)
+	}
+	if b.Composer != nil || b.Lyricist != nil || b.Tempo != nil {
+		t.Fatalf("score without passport must have nil fields: %+v", b)
+	}
+}
+
+func TestScoreJSONDoesNotExposePassportFields(t *testing.T) {
+	raw, err := json.Marshal(db.Score{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"Composer", "Lyricist", "Tempo"} {
+		if _, ok := got[key]; ok {
+			t.Fatalf("public JSON of Score must not expose %q: %s", key, raw)
+		}
 	}
 }
