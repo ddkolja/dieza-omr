@@ -48,7 +48,7 @@ func TestDequeueUsesPartialIndexExplain(t *testing.T) {
 		t.Fatalf("dequeue query plan did not use partial index run_queue:\n%s", plan.String())
 	}
 
-	reclaimRows, err := db.Query[planRow](ctx, d, `EXPLAIN (FORMAT TEXT) SELECT id FROM run WHERE status = 'running' AND (locked_at IS NULL OR locked_at < now() - make_interval(mins => 30)) FOR UPDATE SKIP LOCKED`)
+	reclaimRows, err := db.Query[planRow](ctx, d, `EXPLAIN (FORMAT TEXT) SELECT id FROM run WHERE status = 'running' AND locked_at IS NOT NULL AND locked_at < now() - interval '5 minutes'`)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -156,20 +156,12 @@
     RETURNING id, score_id, status, pages, engine_version, engine, model_set_id, progress, error, locked_by, locked_at, queued_at, started_at, finished_at
   </insert>
 
-  <!-- reclaim_stale: возвращает зависшие в running задачи (locked_at старше #{stale_minutes} мин)
-       обратно в queued. Использует частичный индекс run_running_locked_at_idx (WHERE status = 'running'). -->
+  <!-- reclaim_stale: возвращает в очередь running-задачи с locked_at < #{cutoff}.
+       Использует частичный индекс run_running_locked_at_idx (WHERE status = 'running'). -->
   <update id="reclaim_stale">
     UPDATE run
-    SET status = 'queued',
-        locked_by = NULL,
-        locked_at = NULL
-    WHERE id IN (
-      SELECT id
-      FROM run
-      WHERE status = 'running'
-        AND (locked_at IS NULL OR locked_at &lt; now() - make_interval(mins => #{stale_minutes}))
-      FOR UPDATE SKIP LOCKED
-    )
+    SET status = 'queued', locked_by = NULL, locked_at = NULL
+    WHERE status = 'running' AND locked_at IS NOT NULL AND locked_at &lt; #{cutoff}
   </update>
 
   <!-- dequeue: выбирает самую старую задачу из очереди с частичным индексом run_queue (WHERE status = 'queued'). -->
@@ -196,7 +188,7 @@
 
   <update id="set_progress">
     UPDATE run
-    SET progress = #{progress}
+    SET progress = #{progress}, locked_at = now()
     WHERE id = #{id}
   </update>
 

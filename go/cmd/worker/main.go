@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 
 	"dieza-omr/internal/config"
@@ -16,19 +15,15 @@ import (
 	"dieza-omr/internal/worker"
 )
 
-func formatWorkerID(hostname string, pid int) string {
-	host := strings.TrimSpace(hostname)
-	if host == "" {
-		host = "unknown"
+// defaultWorkerID различает экземпляры worker: "<hostname>-<pid>", а без hostname — "worker-<pid>".
+func defaultWorkerID() string {
+	pid := os.Getpid()
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		return fmt.Sprintf("worker-%d", pid)
 	}
 	return fmt.Sprintf("%s-%d", host, pid)
 }
-
-func buildWorkerID() string {
-	host, _ := os.Hostname() // при ошибке os.Hostname возвращает пустую строку; fallback в formatWorkerID
-	return formatWorkerID(host, os.Getpid())
-}
-
 func main() {
 	// Загрузка конфигурации
 	cfg, err := config.Load()
@@ -45,7 +40,7 @@ func main() {
 	}
 	defer database.Close()
 
-	workerID := buildWorkerID()
+	workerID := defaultWorkerID()
 	slog.Info("worker connected to database, polling for tasks", "worker_id", workerID)
 
 	// Контекст с отменой

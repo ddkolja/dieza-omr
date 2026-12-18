@@ -188,32 +188,30 @@ func TestRenderLoginMultiProviderUIAndXSS(t *testing.T) {
 		SSOProviders:   []string{"google", "github", "telegram"},
 	}, nil)
 
-	// 1. Все 4 кнопки, логотипы .home-link / .svc-logo, разделитель .sep и host BaseURL.
+	// 1. В режиме единого входа (auth.dieza.net) своей страницы логина у OMR
+	// нет: неаутентифицированный GET / сразу уходит на issuer (302, authorize
+	// с PKCE и state-cookie), без HTML и без next в URL.
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/?next="+url.QueryEscape("https://stage.omr.example/admin/access?x=1"), nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /: HTTP %d", rec.Code)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("GET /: HTTP %d, want 302", rec.Code)
 	}
-	body := rec.Body.String()
-	for _, want := range []string{
-		`class="home-link" href="https://dieza.example/"`,
-		`class="svc-logo" href="/"><img src="/static/omr-logo.svg"`,
-		`class="btn google" href="/auth/login?provider=google&amp;next=%2Fadmin%2Faccess%3Fx%3D1"`,
-		`>Войти через Google</a>`,
-		`class="btn github" href="/auth/login?provider=github&amp;next=%2Fadmin%2Faccess%3Fx%3D1"`,
-		`>Войти через GitHub</a>`,
-		`class="btn tgb" href="/auth/login?provider=telegram&amp;next=%2Fadmin%2Faccess%3Fx%3D1"`,
-		`>Войти через Telegram</a>`,
-		`<div class="sep"><span>или</span></div>`,
-		`class="btn dieza" href="/auth/login?next=%2Fadmin%2Faccess%3Fx%3D1">Войти через DIEZA.NET</a>`,
-		`<svg viewBox="0 0 24 24"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("login page missing %q\nbody: %s", want, body)
-		}
+	loc := rec.Header().Get("Location")
+	if !strings.HasPrefix(loc, idp.srv.URL+"/authorize?") {
+		t.Fatalf("GET /: Location = %q, want issuer authorize", loc)
+	}
+	if u, err := url.Parse(loc); err != nil || u.Query().Get("client_id") != "omr-web" || u.Query().Get("code_challenge_method") != "S256" || u.Query().Get("state") == "" {
+		t.Fatalf("authorize URL query: %s", loc)
+	}
+	if body := rec.Body.String(); strings.Contains(body, "Войти через") || strings.Contains(body, "DIEZA.NET") {
+		t.Fatalf("своя страница входа осталась: %s", body)
+	}
+	if st := cookieByName(rec, oidcStateCookie); st == nil || !st.HttpOnly || !st.Secure {
+		t.Fatalf("cookie состояния oidc: %+v", st)
 	}
 
-	// 2. Чужие хосты (включая старый omr.dieza.net при другом BaseURL) и XSS-попытки.
+	// 2. next хранится в подписанной cookie состояния и не попадает в Location;
+	// чужие хосты и XSS-строки не утекают в редирект.
 	for _, evil := range []string{
 		"https://omr.dieza.net/admin",
 		"https://evil.example/x",
@@ -223,14 +221,15 @@ func TestRenderLoginMultiProviderUIAndXSS(t *testing.T) {
 	} {
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/?next="+url.QueryEscape(evil), nil))
-		b := rec.Body.String()
-		if strings.Contains(b, "<script>") || strings.Contains(b, "javascript:") || strings.Contains(b, "alert(1)") {
-			t.Fatalf("XSS/untrusted content leaked for next=%q: %s", evil, b)
+		if rec.Code != http.StatusFound {
+			t.Fatalf("evil next=%q: HTTP %d", evil, rec.Code)
 		}
-		if evil == "https://omr.dieza.net/admin" || evil == "https://evil.example/x" || evil == "javascript:alert(1)" || evil == "//evil.example/p" {
-			if !strings.Contains(b, `href="/auth/login?next=%2F"`) {
-				t.Fatalf("untrusted next=%q not reset to /: %s", evil, b)
-			}
+		l := rec.Header().Get("Location")
+		if strings.Contains(l, "evil.example") || strings.Contains(l, "omr.dieza.net") || strings.Contains(l, "alert(1)") || strings.Contains(l, "javascript:") {
+			t.Fatalf("untrusted next=%q leaked to Location: %s", evil, l)
+		}
+		if b := rec.Body.String(); strings.Contains(b, "<script>") || strings.Contains(b, "alert(1)") {
+			t.Fatalf("XSS leaked for next=%q: %s", evil, b)
 		}
 	}
 
@@ -294,10 +293,11 @@ func TestHandleIndexAuthenticatedNoStoreAndVaryCookie(t *testing.T) {
 		t.Fatalf("authenticated GET / Vary = %q, want Cookie", vary)
 	}
 
-	// Неаутентифицированный GET / также имеет Cache-Control: no-store и Vary: Cookie.
+	// Неаутентифицированный GET /: редирект на issuer (своей страницы входа нет),
+	// но Cache-Control: no-store и Vary: Cookie сохраняются.
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
+	if rec.Code != http.StatusFound || rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("unauthenticated GET /: %d Cache-Control=%q", rec.Code, rec.Header().Get("Cache-Control"))
 	}
 	if vary := strings.Join(rec.Header().Values("Vary"), ","); !strings.Contains(vary, "Cookie") {

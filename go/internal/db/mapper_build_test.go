@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-juicedev/juice"
 	"github.com/go-juicedev/juice/driver"
@@ -28,17 +29,18 @@ func TestQueueAndSchemaMappersBuildSQL(t *testing.T) {
 		if err != nil {
 			t.Fatalf("statement lookup: %v", err)
 		}
-		sqlText, args, err := stmt.Build((driver.PostgresDriver{}).Translator(), juice.H{"stale_minutes": 30})
+		cutoff := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+		sqlText, args, err := stmt.Build((driver.PostgresDriver{}).Translator(), juice.H{"cutoff": cutoff})
 		if err != nil {
 			t.Fatalf("build statement: %v", err)
 		}
-		for _, want := range []string{"UPDATE run", "status = 'queued'", "status = 'running'", "make_interval(mins => $1)", "FOR UPDATE SKIP LOCKED"} {
+		for _, want := range []string{"UPDATE run", "status = 'queued'", "status = 'running'", "locked_at IS NOT NULL", "locked_at < $1"} {
 			if !strings.Contains(sqlText, want) {
 				t.Fatalf("built SQL %q missing %q", sqlText, want)
 			}
 		}
-		if !reflect.DeepEqual(args, []any{30}) {
-			t.Fatalf("args = %#v, want [30]", args)
+		if !reflect.DeepEqual(args, []any{cutoff}) {
+			t.Fatalf("args = %#v, want [%v]", args, cutoff)
 		}
 	})
 

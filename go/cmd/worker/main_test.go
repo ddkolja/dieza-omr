@@ -1,37 +1,33 @@
 package main
 
 import (
+	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
 )
 
-func TestFormatWorkerIDDistinct(t *testing.T) {
-	a := formatWorkerID("node-1", 100)
-	b := formatWorkerID("node-2", 100)
-	c := formatWorkerID("node-1", 101)
-	if a == b {
-		t.Fatalf("different hosts produced identical workerID %q", a)
+func TestDefaultWorkerIDIsHostnameAndPID(t *testing.T) {
+	id := defaultWorkerID()
+	if id == "" {
+		t.Fatal("worker id must not be empty")
 	}
-	if a == c {
-		t.Fatalf("different PIDs produced identical workerID %q", a)
+	if id == "worker-1" {
+		t.Fatal("worker id must not be the hardcoded \"worker-1\"")
 	}
-	if a != "node-1-100" {
-		t.Fatalf("formatWorkerID = %q, want node-1-100", a)
+	pidSuffix := fmt.Sprintf("-%d", os.Getpid())
+	if !strings.HasSuffix(id, pidSuffix) {
+		t.Fatalf("worker id %q must end with %q", id, pidSuffix)
 	}
-	if got := formatWorkerID("  ", 42); got != "unknown-42" {
-		t.Fatalf("empty host fallback = %q, want unknown-42", got)
-	}
-}
 
-func TestBuildWorkerID(t *testing.T) {
-	id := buildWorkerID()
-	if id == "" || id == "worker-1" {
-		t.Fatalf("buildWorkerID must not be empty or hardcoded worker-1, got %q", id)
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		if want := fmt.Sprintf("worker-%d", os.Getpid()); id != want {
+			t.Fatalf("worker id = %q, want %q without hostname", id, want)
+		}
+		return
 	}
-	suffix := "-" + strconv.Itoa(os.Getpid())
-	if !strings.HasSuffix(id, suffix) {
-		t.Fatalf("buildWorkerID = %q, want suffix %q", id, suffix)
+	if want := fmt.Sprintf("%s-%d", host, os.Getpid()); id != want {
+		t.Fatalf("worker id = %q, want %q", id, want)
 	}
 }
