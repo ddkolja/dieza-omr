@@ -187,6 +187,7 @@ CREATE TABLE run (
 );
 CREATE INDEX run_queue ON run (queued_at) WHERE status = 'queued';
 CREATE INDEX run_score_id_id_idx ON run (score_id, id DESC);
+CREATE INDEX run_running_locked_idx ON run (locked_at) WHERE status = 'running';
 
 CREATE TABLE run_page (
   run_id       bigint NOT NULL REFERENCES run(id) ON DELETE CASCADE,

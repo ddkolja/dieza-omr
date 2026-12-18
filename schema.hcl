@@ -659,6 +659,10 @@ table "run" {
       desc   = true
     }
   }
+  index "run_running_locked_idx" {
+    columns = [column.locked_at]
+    where   = "status = 'running'"
+  }
   check "run_status_check" {
     expr = "status = ANY (ARRAY['queued'::text, 'running'::text, 'confirm'::text, 'done'::text, 'error'::text, 'canceled'::text])"
   }
