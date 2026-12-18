@@ -1,0 +1,9 @@
+# Baseline of known Go 1.27.4 standard library CVEs (all fixed in Go 1.27.5).
+# Third-party dependencies were upgraded so zero module CVEs remain.
+# Any NEW CVE (stdlib or module) fails CI. Remove this list once minimum go version >= 1.27.5.
+GO-2026-7037
+GO-2026-7038
+GO-2026-7039
+GO-2026-7049
+GO-2026-7051
+GO-2026-7052
