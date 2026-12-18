@@ -297,3 +297,16 @@
 ### Выкладка 2026-11-29 (воркер, коммит `0fbe8c5`)
 
 Заменён только worker (API и статика не менялись, миграций нет): сборка на `sniper` из `git archive HEAD go`, предыдущий бинарник — `/opt/dieza-omr/bin/worker.pre-nyne-20261129-2017` (откат: вернуть его как `worker` и `systemctl restart dieza-omr-worker`). Перед заменой активных запусков не было; после перезапуска оба сервиса `active`, воркер подключился к БД, публичный `/health` 200. `OMR_OPEN_ACCESS=1` остаётся включённым. Распознавание на проде после выкладки не запускалось (нужен пользовательский вход): «Ныне отпущаеши» и «Сосну» владельцу прогнать самому.
+
+## 2026-12-18 — ранний выход OCR при высокой уверенности для кириллицы (task 12)
+
+Изменено условие в `ocrOne` (`go/internal/ml/marks.go`): `if conf >= 90 && !cyr` → `if conf >= 90` (ранний выход после первого psm для всех языков, включая кириллицу). Число масштабов и `psm` не менялись.
+
+Замер: `cd go && go run ./cmd/dieza-page ../testsets/choir/scores/sosna-taneev.pdf "$TMPDIR/omr-eval/<before|after>" 1 2` — цепочка worker, PDF стр. 1–2, 300 dpi, `OMR_MODEL_PATH=models/dieza-unet-v6.onnx`, `OMR_LEX_DIR=models/`, `ORT_SHARED_LIBRARY_PATH=/opt/homebrew/lib/libonnxruntime.dylib`; `evaluate` против `testsets/choir/ground_truth/sosna-taneev.musicxml`. Обе прогонки на коммите `e18d0c0` (до) и с одной изменённой строкой в `marks.go` (после); файлы — `$TMPDIR/omr-eval/before.full.musicxml` и `after.full.musicxml`, вручную не правились, побайтно совпадают.
+
+| Состояние | Ноты | Такты | Время страниц (стр. 1 / стр. 2, лог worker) |
+| --- | --- | --- | --- |
+| до (`e18d0c0`) | 334/449 | 75/100 | 50 с / 51 с (real 115.5 с на 2 стр.) |
+| после (`conf >= 90` для всех языков) | 334/449 | 75/100 | 40 с / 40 с (real 80.3 с на 2 стр.) |
+
+Метрики не хуже, вывод байт-в-байт тот же, время страницы сократилось примерно на 20%. Тесты: `go test ./internal/ml -count=1` — ok.

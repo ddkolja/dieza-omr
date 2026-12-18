@@ -310,7 +310,7 @@ func ocrOne(pix []uint8, w, h int, lang string) (string, float64) {
 			if cyr && strings.ContainsRune(strings.ToLower(text), 'ё') && conf >= 40 && yo == "" {
 				yo = text
 			}
-			if conf >= 90 && !cyr {
+			if conf >= 90 {
 				return best, bestConf
 			}
 		}
