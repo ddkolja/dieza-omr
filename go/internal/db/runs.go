@@ -294,3 +294,100 @@ func (d *DB) DeleteSavedResult(ctx context.Context, accountID int64, scoreID str
 	}
 	return nil
 }
+
+// AccountRun — последний запуск партитуры аккаунта вместе с её id.
+type AccountRun struct {
+	ScoreID           string     `column:"score_id"`
+	ID                int64      `column:"id"`
+	Status            string     `column:"status"`
+	EngineVersion     string     `column:"engine_version"`
+	Engine            string     `column:"engine"`
+	Progress          int16      `column:"progress"`
+	Error             *string    `column:"error"`
+	Pages             IntArray   `column:"pages"`
+	Passport          JSONText   `column:"passport"`
+	PassportConfirmed JSONText   `column:"passport_confirmed"`
+	QueuedAt          time.Time  `column:"queued_at"`
+	StartedAt         *time.Time `column:"started_at"`
+	FinishedAt        *time.Time `column:"finished_at"`
+}
+
+// AccountExport — файл результата последнего запуска партитуры аккаунта.
+type AccountExport struct {
+	RunID int64  `column:"run_id"`
+	ID    int64  `column:"id"`
+	Kind  string `column:"kind"`
+	Path  string `column:"path"`
+}
+
+// AccountEdit — правка последнего запуска партитуры аккаунта.
+type AccountEdit struct {
+	RunID      int64      `column:"run_id"`
+	ID         string     `column:"id"`
+	Number     int        `column:"number"`
+	FinishedAt *time.Time `column:"finished_at"`
+	CreatedAt  time.Time  `column:"created_at"`
+}
+
+// AccountSaved — сохранённый результат партитуры аккаунта.
+type AccountSaved struct {
+	ScoreID       string     `column:"score_id"`
+	ExportID      int64      `column:"export_id"`
+	SavedAt       time.Time  `column:"saved_at"`
+	RunFinishedAt *time.Time `column:"run_finished_at"`
+}
+
+// JobExtras — данные последних запусков всех неудалённых партитур аккаунта:
+// запуски и сохранённые результаты по score id, экспорты и правки по run id.
+// Все четыре карты всегда non-nil.
+type JobExtras struct {
+	Runs    map[string]*RunCard
+	Exports map[int64][]RunExport
+	Edits   map[int64][]EditBrief
+	Saved   map[string]*SavedResult
+}
+
+// ListJobExtras возвращает последний запуск каждой неудалённой партитуры аккаунта
+// вместе с его экспортами, правками и сохранённым результатом (четыре запроса на аккаунт).
+func (d *DB) ListJobExtras(ctx context.Context, accountID int64) (*JobExtras, error) {
+	args := juice.H{"account": accountID}
+	runs, err := juice.QueryListContext[AccountRun](ctx, d.j.Engine(), "runs.account_latest_runs", args)
+	if err != nil {
+		return nil, fmt.Errorf("account latest runs: %w", err)
+	}
+	exports, err := juice.QueryListContext[AccountExport](ctx, d.j.Engine(), "runs.account_exports", args)
+	if err != nil {
+		return nil, fmt.Errorf("account exports: %w", err)
+	}
+	edits, err := juice.QueryListContext[AccountEdit](ctx, d.j.Engine(), "runs.account_edits", args)
+	if err != nil {
+		return nil, fmt.Errorf("account edits: %w", err)
+	}
+	saved, err := juice.QueryListContext[AccountSaved](ctx, d.j.Engine(), "runs.account_saved", args)
+	if err != nil {
+		return nil, fmt.Errorf("account saved: %w", err)
+	}
+	out := &JobExtras{
+		Runs:    make(map[string]*RunCard, len(runs)),
+		Exports: make(map[int64][]RunExport),
+		Edits:   make(map[int64][]EditBrief),
+		Saved:   make(map[string]*SavedResult),
+	}
+	for _, r := range runs {
+		out.Runs[r.ScoreID] = &RunCard{
+			ID: r.ID, Status: r.Status, EngineVersion: r.EngineVersion, Engine: r.Engine,
+			Progress: r.Progress, Error: r.Error, Pages: r.Pages, Passport: r.Passport,
+			PassportConfirmed: r.PassportConfirmed, QueuedAt: r.QueuedAt, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
+		}
+	}
+	for _, e := range exports {
+		out.Exports[e.RunID] = append(out.Exports[e.RunID], RunExport{ID: e.ID, Kind: e.Kind, Path: e.Path})
+	}
+	for _, ed := range edits {
+		out.Edits[ed.RunID] = append(out.Edits[ed.RunID], EditBrief{ID: ed.ID, Number: ed.Number, FinishedAt: ed.FinishedAt, CreatedAt: ed.CreatedAt})
+	}
+	for _, sr := range saved {
+		out.Saved[sr.ScoreID] = &SavedResult{ExportID: sr.ExportID, SavedAt: sr.SavedAt, RunFinishedAt: sr.RunFinishedAt}
+	}
+	return out, nil
+}

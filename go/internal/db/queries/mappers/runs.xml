@@ -212,4 +212,47 @@
       AND score_id IN (SELECT id FROM score WHERE account_id = #{account} AND deleted_at IS NULL)
   </delete>
 
+  <select id="account_latest_runs">
+    SELECT DISTINCT ON (r.score_id)
+           r.score_id, r.id, r.status, r.engine_version, r.engine, r.progress, r.error,
+           r.pages, r.passport, r.passport_confirmed, r.queued_at, r.started_at, r.finished_at
+    FROM run r
+    JOIN score s ON s.id = r.score_id
+    WHERE s.account_id = #{account} AND s.deleted_at IS NULL
+    ORDER BY r.score_id, r.queued_at DESC, r.id DESC
+  </select>
+
+  <select id="account_exports">
+    SELECT e.run_id, e.id, e.kind, e.path
+    FROM export e
+    JOIN (
+      SELECT DISTINCT ON (r.score_id) r.id AS run_id, r.score_id
+      FROM run r JOIN score s ON s.id = r.score_id
+      WHERE s.account_id = #{account} AND s.deleted_at IS NULL
+      ORDER BY r.score_id, r.queued_at DESC, r.id DESC
+    ) lr ON lr.run_id = e.run_id
+    ORDER BY e.run_id, e.id
+  </select>
+
+  <select id="account_edits">
+    SELECT ed.run_id, ed.id, ed.number, ed.finished_at, ed.created_at
+    FROM edit ed
+    JOIN (
+      SELECT DISTINCT ON (r.score_id) r.id AS run_id, r.score_id
+      FROM run r JOIN score s ON s.id = r.score_id
+      WHERE s.account_id = #{account} AND s.deleted_at IS NULL
+      ORDER BY r.score_id, r.queued_at DESC, r.id DESC
+    ) lr ON lr.run_id = ed.run_id
+    ORDER BY ed.run_id, ed.number
+  </select>
+
+  <select id="account_saved">
+    SELECT sr.score_id, sr.export_id, sr.saved_at, r.finished_at AS run_finished_at
+    FROM saved_result sr
+    JOIN score s ON s.id = sr.score_id
+    LEFT JOIN export e ON e.id = sr.export_id
+    LEFT JOIN run r ON r.id = e.run_id
+    WHERE s.account_id = #{account} AND s.deleted_at IS NULL
+  </select>
+
 </mapper>

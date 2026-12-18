@@ -321,3 +321,298 @@ func TestSavedResult(t *testing.T) {
 		t.Fatalf("deleting nothing must not fail: %v", err)
 	}
 }
+
+func testTime(t *testing.T, s string) time.Time {
+	t.Helper()
+	v, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func insertRun(t *testing.T, d *db.DB, scoreID, status string) int64 {
+	t.Helper()
+	ctx := context.Background()
+	run, err := d.EnqueueRun(ctx, scoreID, []int{1}, "v1", "go", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(ctx, `UPDATE run SET status = #{status} WHERE id = #{id}`,
+		db.P("status", status), db.P("id", run.ID)); err != nil {
+		t.Fatal(err)
+	}
+	return run.ID
+}
+
+func insertExport(t *testing.T, d *db.DB, runID int64, kind, path string) int64 {
+	t.Helper()
+	id, err := db.Scalar[int64](context.Background(), d,
+		`INSERT INTO export (run_id, kind, path, sha256) VALUES (#{run}, #{kind}, #{path}, decode('00','hex')) RETURNING id AS v`,
+		db.P("run", runID), db.P("kind", kind), db.P("path", path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func insertEdit(t *testing.T, d *db.DB, runID int64, id string, number int) {
+	t.Helper()
+	if _, err := d.Exec(context.Background(), `
+		INSERT INTO edit (id, run_id, source, source_sha256, sha256, change, note_id, pitch, number, created_at, finished_at)
+		VALUES (#{id}, #{run}, 'src', decode('0a0b','hex'), decode('0c0d','hex'), 'chg', 'n1', 'C4', #{n},
+		        '2026-01-01T00:00:00Z'::timestamptz, '2026-01-01T00:01:00Z'::timestamptz)`,
+		db.P("id", id), db.P("run", runID), db.P("n", number)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func insertSaved(t *testing.T, d *db.DB, scoreID string, exportID int64) {
+	t.Helper()
+	if _, err := d.Exec(context.Background(),
+		`INSERT INTO saved_result (score_id, export_id) VALUES (#{score}, #{export})`,
+		db.P("score", scoreID), db.P("export", exportID)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestListJobExtras(t *testing.T) {
+	t.Run("latest runs with extras", func(t *testing.T) {
+		d := dbtest.Open(t)
+		ctx := context.Background()
+		owner, other := dbtest.Account(t, d, 9711), dbtest.Account(t, d, 9712)
+		s1 := dbtest.Score(t, d, owner.ID, "one", "/s/one.pdf")
+		s2 := dbtest.Score(t, d, owner.ID, "two", "/s/two.pdf")
+		s3 := dbtest.Score(t, d, owner.ID, "three", "/s/three.pdf")
+		foreign := dbtest.Score(t, d, other.ID, "foreign", "/s/foreign.pdf")
+
+		run1 := insertRun(t, d, s1, "done")
+		run2 := insertRun(t, d, s1, "done")
+		if _, err := d.Exec(ctx, `UPDATE run SET queued_at = '2026-01-01T10:00:00Z'::timestamptz,
+			finished_at = '2026-01-01T10:05:00Z'::timestamptz WHERE id = #{id}`, db.P("id", run1)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Exec(ctx, `UPDATE run
+			SET queued_at = '2026-01-01T11:00:00Z'::timestamptz,
+			    started_at = '2026-01-01T11:05:00Z'::timestamptz,
+			    finished_at = '2026-01-01T11:30:00Z'::timestamptz,
+			    progress = 77, error = 'legacy', pages = ARRAY[1,2]::int4[],
+			    engine_version = 'v2', engine = 'seq',
+			    passport = '{"time":"6/8"}'::jsonb, passport_confirmed = '{"time":"3/4"}'::jsonb
+			WHERE id = #{id}`, db.P("id", run2)); err != nil {
+			t.Fatal(err)
+		}
+
+		oldExport := insertExport(t, d, run1, "musicxml", "/e/old.musicxml")
+		e1 := insertExport(t, d, run2, "musicxml", "/e/new.musicxml")
+		e2 := insertExport(t, d, run2, "mxl", "/e/new.mxl")
+		insertEdit(t, d, run2, "edit-1", 1)
+		insertSaved(t, d, s1, e1)
+
+		// Индекс (score_id, id DESC) маскирует отсутствие id DESC в ORDER BY:
+		// без него порядок равных queued_at определяется heap-порядком (меньший id раньше),
+		// поэтому tie-break проверяется на seq scan.
+		if _, err := d.Exec(ctx, `DROP INDEX run_score_id_id_idx`); err != nil {
+			t.Fatal(err)
+		}
+
+		// s2: два запуска с одинаковым queued_at; выигрывает больший id.
+		s2Run1 := insertRun(t, d, s2, "done")
+		s2Run2 := insertRun(t, d, s2, "done")
+		if s2Run2 <= s2Run1 {
+			t.Fatalf("second run id %d must be greater than %d", s2Run2, s2Run1)
+		}
+		if _, err := d.Exec(ctx, `UPDATE run SET queued_at = '2026-01-02T10:00:00Z'::timestamptz
+			WHERE id IN (#{a}, #{b})`, db.P("a", s2Run1), db.P("b", s2Run2)); err != nil {
+			t.Fatal(err)
+		}
+
+		// s3: удалённая партитура — не должна появиться нигде.
+		s3Run := insertRun(t, d, s3, "done")
+		s3Export := insertExport(t, d, s3Run, "musicxml", "/e/deleted.musicxml")
+		insertEdit(t, d, s3Run, "edit-del", 1)
+		insertSaved(t, d, s3, s3Export)
+		if _, err := d.Exec(ctx, `UPDATE score SET deleted_at = now() WHERE id = #{id}`, db.P("id", s3)); err != nil {
+			t.Fatal(err)
+		}
+
+		// foreign: чужая партитура — не должна появиться у owner.
+		fRun := insertRun(t, d, foreign, "done")
+		fExport := insertExport(t, d, fRun, "musicxml", "/e/foreign.musicxml")
+		insertEdit(t, d, fRun, "edit-foreign", 1)
+		insertSaved(t, d, foreign, fExport)
+
+		got, err := d.ListJobExtras(ctx, owner.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Runs == nil || got.Exports == nil || got.Edits == nil || got.Saved == nil {
+			t.Fatalf("maps must be non-nil: %+v", got)
+		}
+		if len(got.Runs) != 2 {
+			t.Fatalf("runs = %d, want 2: %+v", len(got.Runs), got.Runs)
+		}
+
+		card := got.Runs[s1]
+		if card == nil || card.ID != run2 {
+			t.Fatalf("runs[s1] = %+v, want run %d", card, run2)
+		}
+		if card.Status != "done" || card.EngineVersion != "v2" || card.Engine != "seq" || card.Progress != 77 ||
+			card.Error == nil || *card.Error != "legacy" ||
+			!card.QueuedAt.Equal(testTime(t, "2026-01-01T11:00:00Z")) ||
+			card.StartedAt == nil || !card.StartedAt.Equal(testTime(t, "2026-01-01T11:05:00Z")) ||
+			card.FinishedAt == nil || !card.FinishedAt.Equal(testTime(t, "2026-01-01T11:30:00Z")) {
+			t.Fatalf("run card fields: %+v", card)
+		}
+		if len(card.Pages) != 2 || card.Pages[0] != 1 || card.Pages[1] != 2 || card.Passport.Empty() || card.PassportConfirmed.Empty() {
+			t.Fatalf("run card pages/passport: %+v", card)
+		}
+
+		if card2 := got.Runs[s2]; card2 == nil || card2.ID != s2Run2 {
+			t.Fatalf("runs[s2] = %+v, want run %d (tie-break by larger id)", card2, s2Run2)
+		}
+
+		if _, ok := got.Runs[s3]; ok {
+			t.Fatal("deleted score leaked into runs")
+		}
+		if _, ok := got.Runs[foreign]; ok {
+			t.Fatal("foreign score leaked into runs")
+		}
+		if _, ok := got.Saved[s3]; ok {
+			t.Fatal("deleted score leaked into saved")
+		}
+		if _, ok := got.Saved[foreign]; ok {
+			t.Fatal("foreign score leaked into saved")
+		}
+
+		if len(got.Exports) != 1 {
+			t.Fatalf("exports keys = %d, want only run %d: %+v", len(got.Exports), run2, got.Exports)
+		}
+		if _, ok := got.Exports[run1]; ok {
+			t.Fatal("old run exports leaked")
+		}
+		if _, ok := got.Exports[s3Run]; ok {
+			t.Fatal("deleted score exports leaked")
+		}
+		if _, ok := got.Exports[fRun]; ok {
+			t.Fatal("foreign exports leaked")
+		}
+		exports := got.Exports[run2]
+		if len(exports) != 2 || exports[0].ID != e1 || exports[0].Kind != "musicxml" || exports[0].Path != "/e/new.musicxml" ||
+			exports[1].ID != e2 || exports[1].Kind != "mxl" || exports[1].Path != "/e/new.mxl" {
+			t.Fatalf("exports[run2] = %+v, want [%d %d] ordered by id", exports, e1, e2)
+		}
+		for _, list := range got.Exports {
+			for _, e := range list {
+				if e.ID == oldExport {
+					t.Fatal("old run export leaked into an exports list")
+				}
+			}
+		}
+
+		if len(got.Edits) != 1 {
+			t.Fatalf("edits keys = %d, want only run %d: %+v", len(got.Edits), run2, got.Edits)
+		}
+		edits := got.Edits[run2]
+		if len(edits) != 1 || edits[0].ID != "edit-1" || edits[0].Number != 1 ||
+			!edits[0].CreatedAt.Equal(testTime(t, "2026-01-01T00:00:00Z")) ||
+			edits[0].FinishedAt == nil || !edits[0].FinishedAt.Equal(testTime(t, "2026-01-01T00:01:00Z")) {
+			t.Fatalf("edits[run2] = %+v", edits)
+		}
+
+		saved := got.Saved[s1]
+		if saved == nil || saved.ExportID != e1 || saved.SavedAt.IsZero() ||
+			saved.RunFinishedAt == nil || !saved.RunFinishedAt.Equal(testTime(t, "2026-01-01T11:30:00Z")) {
+			t.Fatalf("saved[s1] = %+v, want export %d", saved, e1)
+		}
+		if len(got.Saved) != 1 {
+			t.Fatalf("saved keys = %d, want 1: %+v", len(got.Saved), got.Saved)
+		}
+
+		// Чужой аккаунт видит только свои данные.
+		otherGot, err := d.ListJobExtras(ctx, other.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(otherGot.Runs) != 1 || otherGot.Runs[foreign] == nil || otherGot.Runs[foreign].ID != fRun {
+			t.Fatalf("other runs = %+v, want only foreign run %d", otherGot.Runs, fRun)
+		}
+		if _, ok := otherGot.Runs[s1]; ok {
+			t.Fatal("owner score leaked into other account")
+		}
+		if len(otherGot.Exports) != 1 || len(otherGot.Exports[fRun]) != 1 || otherGot.Exports[fRun][0].Path != "/e/foreign.musicxml" {
+			t.Fatalf("other exports = %+v", otherGot.Exports)
+		}
+		if len(otherGot.Edits) != 1 || len(otherGot.Edits[fRun]) != 1 || otherGot.Edits[fRun][0].ID != "edit-foreign" {
+			t.Fatalf("other edits = %+v", otherGot.Edits)
+		}
+		if s := otherGot.Saved[foreign]; s == nil || s.ExportID != fExport {
+			t.Fatalf("other saved = %+v", otherGot.Saved)
+		}
+		if _, ok := otherGot.Saved[s1]; ok {
+			t.Fatal("owner saved leaked into other account")
+		}
+	})
+
+	t.Run("empty account", func(t *testing.T) {
+		d := dbtest.Open(t)
+		ctx := context.Background()
+		acc := dbtest.Account(t, d, 9711)
+		for name, id := range map[string]int64{"account without scores": acc.ID, "unknown account": 999999} {
+			got, err := d.ListJobExtras(ctx, id)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if got.Runs == nil || got.Exports == nil || got.Edits == nil || got.Saved == nil {
+				t.Fatalf("%s: maps must be non-nil: %+v", name, got)
+			}
+			if len(got.Runs) != 0 || len(got.Exports) != 0 || len(got.Edits) != 0 || len(got.Saved) != 0 {
+				t.Fatalf("%s: extras must be empty: %+v", name, got)
+			}
+		}
+	})
+
+	t.Run("saved result of old run", func(t *testing.T) {
+		d := dbtest.Open(t)
+		ctx := context.Background()
+		acc := dbtest.Account(t, d, 9711)
+		scoreID := dbtest.Score(t, d, acc.ID, "old-saved", "/s/old-saved.pdf")
+
+		oldRun := insertRun(t, d, scoreID, "done")
+		newRun := insertRun(t, d, scoreID, "done")
+		if _, err := d.Exec(ctx, `UPDATE run
+			SET queued_at = '2026-01-03T09:00:00Z'::timestamptz, finished_at = '2026-01-03T09:15:00Z'::timestamptz
+			WHERE id = #{id}`, db.P("id", oldRun)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Exec(ctx, `UPDATE run
+			SET queued_at = '2026-01-03T10:00:00Z'::timestamptz, finished_at = '2026-01-03T10:15:00Z'::timestamptz
+			WHERE id = #{id}`, db.P("id", newRun)); err != nil {
+			t.Fatal(err)
+		}
+		oldExport := insertExport(t, d, oldRun, "musicxml", "/e/old-saved.musicxml")
+		newExport := insertExport(t, d, newRun, "musicxml", "/e/new-saved.musicxml")
+		insertSaved(t, d, scoreID, oldExport)
+
+		got, err := d.ListJobExtras(ctx, acc.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Runs[scoreID] == nil || got.Runs[scoreID].ID != newRun {
+			t.Fatalf("runs[score] = %+v, want latest run %d", got.Runs[scoreID], newRun)
+		}
+		if _, ok := got.Exports[oldRun]; ok {
+			t.Fatal("old run exports leaked")
+		}
+		if ex := got.Exports[newRun]; len(ex) != 1 || ex[0].ID != newExport {
+			t.Fatalf("exports[newRun] = %+v, want [%d]", ex, newExport)
+		}
+		saved := got.Saved[scoreID]
+		if saved == nil || saved.ExportID != oldExport {
+			t.Fatalf("saved = %+v, want export %d", saved, oldExport)
+		}
+		if saved.RunFinishedAt == nil || !saved.RunFinishedAt.Equal(testTime(t, "2026-01-03T09:15:00Z")) {
+			t.Fatalf("saved run_finished_at = %v, want old run finish %v", saved.RunFinishedAt, testTime(t, "2026-01-03T09:15:00Z"))
+		}
+	})
+}

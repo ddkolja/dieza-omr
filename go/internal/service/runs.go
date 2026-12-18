@@ -284,3 +284,13 @@ func (s *Service) SavePageStatus(ctx context.Context, p db.PageStatus) error {
 	}
 	return nil
 }
+
+// ListJobExtras возвращает последний запуск каждой неудалённой партитуры аккаунта
+// вместе с его экспортами, правками и сохранённым результатом.
+func (s *Service) ListJobExtras(ctx context.Context, accountID int64) (*db.JobExtras, error) {
+	extras, err := s.db.ListJobExtras(ctx, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("list job extras: %w", err)
+	}
+	return extras, nil
+}
