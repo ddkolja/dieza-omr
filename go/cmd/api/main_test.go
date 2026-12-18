@@ -3,9 +3,34 @@ package main
 import (
 	"bytes"
 	"log/slog"
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestHTTPServerTimeouts(t *testing.T) {
+	mux := http.NewServeMux()
+	srv := newHTTPServer(":0", mux)
+	if srv.Addr != ":0" {
+		t.Fatalf("Addr = %q, want %q", srv.Addr, ":0")
+	}
+	if srv.Handler != mux {
+		t.Fatalf("Handler = %v, want the handler passed in", srv.Handler)
+	}
+	if srv.ReadHeaderTimeout != 10*time.Second {
+		t.Fatalf("ReadHeaderTimeout = %v, want 10s", srv.ReadHeaderTimeout)
+	}
+	if srv.ReadTimeout < 10*time.Minute {
+		t.Fatalf("ReadTimeout = %v, want >= 10m", srv.ReadTimeout)
+	}
+	if srv.WriteTimeout < 3*time.Minute {
+		t.Fatalf("WriteTimeout = %v, want >= 3m", srv.WriteTimeout)
+	}
+	if srv.IdleTimeout != 60*time.Second {
+		t.Fatalf("IdleTimeout = %v, want 60s", srv.IdleTimeout)
+	}
+}
 
 func TestSafeDatabaseTarget(t *testing.T) {
 	cases := []struct {

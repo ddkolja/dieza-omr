@@ -45,13 +45,7 @@ func main() {
 	server := api.New(cfg, database)
 
 	// HTTP сервер
-	httpServer := &http.Server{
-		Addr:         ":" + cfg.Port,
-		Handler:      server,
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
-		IdleTimeout:  60 * time.Second,
-	}
+	httpServer := newHTTPServer(":"+cfg.Port, server)
 
 	// Запуск в горутине
 	go func() {
@@ -76,6 +70,19 @@ func main() {
 	}
 
 	log.Println("server stopped")
+}
+
+// newHTTPServer — параметры HTTP-сервера API. Заголовки читаются быстро,
+// а тело/ответ живут дольше: загрузка до 100 МБ и verovio могут идти минуты.
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       10 * time.Minute,
+		WriteTimeout:      3 * time.Minute,
+		IdleTimeout:       60 * time.Second,
+	}
 }
 
 // safeDatabaseTarget извлекает из DSN только безопасные для логов host и имя БД,
