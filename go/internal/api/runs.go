@@ -522,9 +522,15 @@ func (s *Server) handleReviewSVG(w http.ResponseWriter, r *http.Request) {
 }
 
 // renderMusicXMLToSVG рендерит MusicXML в SVG через verovio.
+// Результат кэшируется рядом с исходником в <musicxml>.svg (инвалидация по mtime исходника).
 func renderMusicXMLToSVG(musicXMLPath string, page int) (string, error) {
-	if _, err := os.Stat(musicXMLPath); err != nil {
+	srcInfo, err := os.Stat(musicXMLPath)
+	if err != nil {
 		return "", err
+	}
+	cachePath := musicXMLPath + ".svg"
+	if cached, ok := readSVGCache(cachePath, srcInfo.ModTime()); ok {
+		return string(cached), nil
 	}
 
 	// verovio [-o outfile] infile; "-o -" пишет SVG в stdout (проверено на 6.4.1)
@@ -535,15 +541,56 @@ func renderMusicXMLToSVG(musicXMLPath string, page int) (string, error) {
 	if err := cmd.Run(); err != nil {
 		log.Printf("verovio render: %v: %s", err, strings.TrimSpace(stderr.String()))
 	} else if stdout.Len() > 0 {
-		return stdout.String(), nil
+		svg := stdout.String()
+		if err := writeSVGCacheAtomic(cachePath, []byte(svg)); err != nil {
+			log.Printf("svg cache write %s: %v", cachePath, err)
+		}
+		return svg, nil
 	}
 
-	// Fallback: заглушка SVG
+	// Fallback: заглушка SVG (не кэшируется)
 	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1100" viewBox="0 0 800 1100">
   <rect width="800" height="1100" fill="white"/>
   <text x="400" y="550" text-anchor="middle" font-size="24" fill="#666">Страница %d</text>
   <text x="400" y="590" text-anchor="middle" font-size="14" fill="#999">Рендер через verovio</text>
 </svg>`, page), nil
+}
+
+// readSVGCache читает кэш SVG, если он не устарел относительно исходника.
+// ok=false, если файла нет, это каталог, mtime кэша < srcMod, чтение упало или файл пуст.
+func readSVGCache(cachePath string, srcMod time.Time) ([]byte, bool) {
+	info, err := os.Stat(cachePath)
+	if err != nil || info.IsDir() || info.ModTime().Before(srcMod) {
+		return nil, false
+	}
+	b, err := os.ReadFile(cachePath)
+	if err != nil || len(b) == 0 {
+		return nil, false
+	}
+	return b, true
+}
+
+// writeSVGCacheAtomic атомарно пишет кэш SVG: CreateTemp в том же каталоге,
+// Write -> Chmod 0644 -> Close -> Rename; временный файл удаляется при любой ошибке.
+func writeSVGCacheAtomic(cachePath string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(cachePath), filepath.Base(cachePath)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, cachePath)
 }
 
 // handleFileDownload отдаёт файл по ID.
