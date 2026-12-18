@@ -50,18 +50,6 @@ func PredictONNX(gray []uint8, h, w int) ([]uint8, []float32, error) {
 	}
 	Hh, Ww := h+ph, w+pw
 
-	// padded (255 = white background)
-	pad := make([]float32, Hh*Ww)
-	for y := 0; y < Hh; y++ {
-		for x := 0; x < Ww; x++ {
-			v := uint8(255)
-			if y < h && x < w {
-				v = gray[y*w+x]
-			}
-			pad[y*Ww+x] = float32(v)
-		}
-	}
-
 	acc := make([]float32, NClasses*Hh*Ww)
 	cnt := make([]float32, Hh*Ww)
 
@@ -127,7 +115,7 @@ func PredictONNX(gray []uint8, h, w int) ([]uint8, []float32, error) {
 		workers = len(jobs)
 	}
 	jobCh := make(chan tileJob)
-	for w := 0; w < workers; w++ {
+	for wi := 0; wi < workers; wi++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -135,17 +123,7 @@ func PredictONNX(gray []uint8, h, w int) ([]uint8, []float32, error) {
 				y, x, hT, wT := j.y, j.x, j.hT, j.wT
 
 				// Extract patch
-				patch := make([]float32, hT*wT)
-				dark := 0
-				for yy := 0; yy < hT; yy++ {
-					for xx := 0; xx < wT; xx++ {
-						v := pad[(y+yy)*Ww+(x+xx)]
-						patch[yy*wT+xx] = v / 255.0
-						if v < 128 {
-							dark++
-						}
-					}
-				}
+				patch, dark := tilePatch(gray, h, w, y, x, hT, wT)
 
 				// Blank tile -> background
 				if float64(dark)/float64(hT*wT) < 0.002 {
@@ -171,7 +149,7 @@ func PredictONNX(gray []uint8, h, w int) ([]uint8, []float32, error) {
 					continue
 				}
 
-				probs := softmaxChannels(logits, NClasses, hT*wT)
+				softmaxChannelsInPlace(logits, NClasses, hT*wT)
 
 				mu.Lock()
 				for c := 0; c < NClasses; c++ {
@@ -180,7 +158,7 @@ func PredictONNX(gray []uint8, h, w int) ([]uint8, []float32, error) {
 						src := c*hT*wT + yy*wT
 						dst := ob + (y+yy)*Ww + x
 						for xx := 0; xx < wT; xx++ {
-							acc[dst+xx] += probs[src+xx]
+							acc[dst+xx] += logits[src+xx]
 						}
 					}
 				}
@@ -232,26 +210,54 @@ func PredictONNX(gray []uint8, h, w int) ([]uint8, []float32, error) {
 	return cls, head, nil
 }
 
-// softmaxChannels — softmax вдоль каналов для [C, N] (N = пиксели).
-func softmaxChannels(logits []float32, c, n int) []float32 {
-	out := make([]float32, c*n)
+// tilePatch извлекает тайл [hT, wT] из страницы gray(h,w) с началом в (y,x).
+// Пиксели вне страницы считаются белым фоном (255). Значения нормализованы
+// делением на 255.0, dark — число пикселей < 128 по исходным uint8.
+func tilePatch(gray []uint8, h, w, y, x, hT, wT int) (patch []float32, dark int) {
+	patch = make([]float32, hT*wT)
+	for yy := 0; yy < hT; yy++ {
+		for xx := 0; xx < wT; xx++ {
+			v := uint8(255)
+			gy, gx := y+yy, x+xx
+			if gy < h && gx < w {
+				v = gray[gy*w+gx]
+			}
+			patch[yy*wT+xx] = float32(v) / 255.0
+			if v < 128 {
+				dark++
+			}
+		}
+	}
+	return patch, dark
+}
+
+// softmaxChannelsInPlace — softmax вдоль каналов для [C, N] (N = пиксели),
+// перезаписывает buf вероятностями без аллокаций.
+func softmaxChannelsInPlace(buf []float32, c, n int) {
 	for i := 0; i < n; i++ {
 		mx := float32(math.Inf(-1))
 		for cc := 0; cc < c; cc++ {
-			v := logits[cc*n+i]
-			if v > mx {
+			if v := buf[cc*n+i]; v > mx {
 				mx = v
 			}
 		}
 		var sum float64
 		for cc := 0; cc < c; cc++ {
-			e := math.Exp(float64(logits[cc*n+i] - mx))
-			out[cc*n+i] = float32(e)
+			e := math.Exp(float64(buf[cc*n+i] - mx))
+			buf[cc*n+i] = float32(e)
 			sum += e
 		}
 		for cc := 0; cc < c; cc++ {
-			out[cc*n+i] /= float32(sum)
+			buf[cc*n+i] /= float32(sum)
 		}
 	}
+}
+
+// softmaxChannels — softmax вдоль каналов для [C, N] (N = пиксели).
+// Вход не мутирует; результат в новом срезе.
+func softmaxChannels(logits []float32, c, n int) []float32 {
+	out := make([]float32, c*n)
+	copy(out, logits[:c*n])
+	softmaxChannelsInPlace(out, c, n)
 	return out
 }
