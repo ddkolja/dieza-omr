@@ -35,6 +35,14 @@ type Server struct {
 	appleKeys        []appleKey
 	appleKeysFetched time.Time
 	appleJWKSMu      sync.Mutex
+
+	previewMu      sync.Mutex
+	previewFlights map[string]*previewFlight
+}
+
+type previewFlight struct {
+	done chan struct{}
+	err  error
 }
 
 func New(cfg *config.Config, database *db.DB) *Server {

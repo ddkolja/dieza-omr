@@ -27,6 +27,9 @@ import (
 // errScoreNotFound — партитуры нет, она чужая или удалена.
 var errScoreNotFound = errors.New("score not found")
 
+// errPreviewAborted — превью не сгенерировано: ведущая горутина упала с паникой.
+var errPreviewAborted = errors.New("preview generation aborted")
+
 // jobResponse — карточка работы в формате, который ждёт ui.js.
 func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID string) (map[string]any, error) {
 	// Score
@@ -399,14 +402,69 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Генерация превью
-	if err := generatePreview(sourcePath, page, previewPath, thumbnail); err != nil {
+	// Генерация превью: одновременные запросы одной страницы запускают pdftoppm один раз,
+	// результат пишется во временный файл и атомарно переименовывается.
+	if err := s.generatePreviewOnce(previewPath, func() error {
+		if _, err := os.Stat(previewPath); err == nil {
+			return nil // уже сгенерировано другим запросом
+		}
+		tmp, err := os.CreateTemp(filepath.Dir(previewPath), "preview-*.jpg")
+		if err != nil {
+			return err
+		}
+		tmpPath := tmp.Name()
+		tmp.Close()
+		if err := os.Remove(tmpPath); err != nil {
+			return err
+		}
+		if err := generatePreview(sourcePath, page, tmpPath, thumbnail); err != nil {
+			os.Remove(tmpPath)
+			return err
+		}
+		if err := os.Rename(tmpPath, previewPath); err != nil {
+			os.Remove(tmpPath)
+			return err
+		}
+		return nil
+	}); err != nil {
 		log.Printf("generate preview: %v", err)
 		http.Error(w, "failed to generate preview", http.StatusInternalServerError)
 		return
 	}
 
 	http.ServeFile(w, r, previewPath)
+}
+
+// generatePreviewOnce дедуплицирует генерацию превью по ключу: пока ведущая горутина
+// выполняет fn, ожидающие блокируются на done и получают тот же результат.
+// Ключ освобождается в defer, в том числе при панике fn; тогда ожидающие получают
+// errPreviewAborted, а паника не подавляется.
+func (s *Server) generatePreviewOnce(key string, fn func() error) error {
+	s.previewMu.Lock()
+	if s.previewFlights == nil {
+		s.previewFlights = map[string]*previewFlight{}
+	}
+	if f := s.previewFlights[key]; f != nil {
+		s.previewMu.Unlock()
+		<-f.done
+		return f.err
+	}
+	f := &previewFlight{done: make(chan struct{}), err: errPreviewAborted}
+	s.previewFlights[key] = f
+	s.previewMu.Unlock()
+
+	defer func() {
+		s.previewMu.Lock()
+		close(f.done)
+		delete(s.previewFlights, key)
+		s.previewMu.Unlock()
+	}()
+
+	err := fn()
+	s.previewMu.Lock()
+	f.err = err
+	s.previewMu.Unlock()
+	return err
 }
 
 // isPDFByMagic — файл в хранилище без расширения, определяем тип по магическим байтам.
