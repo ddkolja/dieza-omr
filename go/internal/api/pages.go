@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -146,6 +147,8 @@ func (s *Server) handlePromoPost(w http.ResponseWriter, r *http.Request) {
 var _ = time.Now
 
 // handleListJobs отдаёт список в виде, который ждёт страница.
+// Данные берутся батчем: ListScores (с паспортом) + ListJobExtras (4 запроса на аккаунт),
+// карточки собирает общий с jobResponse сборщик buildJobCard.
 func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 	account := r.Context().Value(ctxKeyAccount).(*db.Account)
 	ctx := r.Context()
@@ -154,13 +157,27 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	extras, err := s.svc.ListJobExtras(ctx, account.ID)
+	if err != nil {
+		log.Printf("list job extras: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 	jobs := make([]map[string]any, 0, len(scores))
 	for _, sc := range scores {
-		job, err := s.jobResponse(ctx, account, sc.ID)
-		if err != nil {
-			continue
+		var run *db.RunCard
+		var exports []db.RunExport
+		var edits []db.EditBrief
+		if rc := extras.Runs[sc.ID]; rc != nil {
+			run = rc
+			exports = extras.Exports[rc.ID]
+			edits = extras.Edits[rc.ID]
 		}
-		jobs = append(jobs, job)
+		jobs = append(jobs, s.buildJobCard(jobCardInput{
+			id: sc.ID, title: sc.Title, composer: sc.Composer, lyricist: sc.Lyricist, tempo: sc.Tempo,
+			createdAt: sc.CreatedAt, pageCount: sc.PageCount,
+			run: run, exports: exports, edits: edits, saved: extras.Saved[sc.ID],
+		}))
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(jobs)

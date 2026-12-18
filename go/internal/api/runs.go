@@ -30,6 +30,21 @@ var errScoreNotFound = errors.New("score not found")
 // errPreviewAborted — превью не сгенерировано: ведущая горутина упала с паникой.
 var errPreviewAborted = errors.New("preview generation aborted")
 
+// jobCardInput — данные для сборки карточки работы без обращения к БД.
+type jobCardInput struct {
+	id        string
+	title     string
+	composer  *string
+	lyricist  *string
+	tempo     *string
+	createdAt time.Time
+	pageCount int
+	run       *db.RunCard
+	exports   []db.RunExport
+	edits     []db.EditBrief
+	saved     *db.SavedResult
+}
+
 // jobResponse — карточка работы в формате, который ждёт ui.js.
 func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID string) (map[string]any, error) {
 	// Score
@@ -40,25 +55,63 @@ func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID s
 	if err != nil {
 		return nil, fmt.Errorf("load score card: %w", err)
 	}
-	title, pageCount, createdAt := card.Title, card.PageCount, card.CreatedAt
-	composer, lyricist, tempo := card.Composer, card.Lyricist, card.Tempo
 
 	// Last run (его может не быть: партитуру ещё не запускали)
-	var runID int64
-	var status, runEngine string
-	var runProgress int16
-	var pages []int
-	var runError *string
-	var passport, passportConfirmed db.JSONText
-	var finishedAt *time.Time
-	switch run, err := s.svc.LatestRun(ctx, scoreID); {
+	var run *db.RunCard
+	switch r, err := s.svc.LatestRun(ctx, scoreID); {
 	case errors.Is(err, service.ErrNotFound):
 	case err != nil:
 		return nil, fmt.Errorf("load latest run: %w", err)
 	default:
-		runID, status, runEngine, runProgress = run.ID, run.Status, run.Engine, run.Progress
-		pages, runError, finishedAt = run.Pages, run.Error, run.FinishedAt
-		passport, passportConfirmed = run.Passport, run.PassportConfirmed
+		run = r
+	}
+
+	var exports []db.RunExport
+	var edits []db.EditBrief
+	if run != nil {
+		exports, err = s.svc.RunExports(ctx, run.ID)
+		if err != nil {
+			return nil, fmt.Errorf("load exports: %w", err)
+		}
+		edits, err = s.svc.RunEditsBrief(ctx, run.ID)
+		if err != nil {
+			return nil, fmt.Errorf("load edits: %w", err)
+		}
+	}
+
+	var saved *db.SavedResult
+	switch sr, err := s.svc.SavedResult(ctx, account.ID, scoreID); {
+	case errors.Is(err, service.ErrNotFound):
+	case err != nil:
+		return nil, fmt.Errorf("load saved result: %w", err)
+	default:
+		saved = sr
+	}
+
+	return s.buildJobCard(jobCardInput{
+		id: scoreID, title: card.Title, composer: card.Composer, lyricist: card.Lyricist, tempo: card.Tempo,
+		createdAt: card.CreatedAt, pageCount: card.PageCount,
+		run: run, exports: exports, edits: edits, saved: saved,
+	}), nil
+}
+
+// buildJobCard собирает карточку работы в формате, который ждёт ui.js.
+// Чистая функция: без БД и сети; общая для jobResponse и handleListJobs.
+func (s *Server) buildJobCard(in jobCardInput) map[string]any {
+	// Last run (его может не быть: партитуру ещё не запускали)
+	status, runEngine := "", ""
+	var runProgress int16
+	pages := []int{}
+	var runError *string
+	var passport, passportConfirmed db.JSONText
+	var finishedAt *time.Time
+	if in.run != nil {
+		status, runEngine, runProgress = in.run.Status, in.run.Engine, in.run.Progress
+		if in.run.Pages != nil {
+			pages = in.run.Pages
+		}
+		runError, finishedAt = in.run.Error, in.run.FinishedAt
+		passport, passportConfirmed = in.run.Passport, in.run.PassportConfirmed
 	}
 
 	// Exports
@@ -67,14 +120,10 @@ func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID s
 		Name string `json:"name"`
 		Kind string `json:"kind"`
 	}
-	var exports []exportOut
-	var unmetered bool
-	if runID > 0 {
-		rows, err := s.svc.RunExports(ctx, runID)
-		if err != nil {
-			return nil, fmt.Errorf("load exports: %w", err)
-		}
-		for _, row := range rows {
+	exports := make([]exportOut, 0, len(in.exports))
+	unmetered := false
+	if in.run != nil {
+		for _, row := range in.exports {
 			// ui.js ждёт имя файла (…musicxml/…mxl) и kind "score" для главного результата
 			e := exportOut{ID: row.ID, Kind: row.Kind, Name: filepath.Base(row.Path)}
 			if status == "done" && e.Kind == "musicxml" {
@@ -86,9 +135,6 @@ func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID s
 			exports = append(exports, e)
 		}
 	}
-	if exports == nil {
-		exports = []exportOut{}
-	}
 
 	// Edits
 	type editOut struct {
@@ -97,29 +143,18 @@ func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID s
 		OriginFinishedAt float64   `json:"origin_finished_at"`
 		CreatedAt        time.Time `json:"created_at"`
 	}
-	var edits []editOut
-	if runID > 0 {
-		rows, err := s.svc.RunEditsBrief(ctx, runID)
-		if err != nil {
-			return nil, fmt.Errorf("load edits: %w", err)
-		}
-		for _, row := range rows {
+	edits := make([]editOut, 0, len(in.edits))
+	if in.run != nil {
+		for _, row := range in.edits {
 			edits = append(edits, editOut{ID: row.ID, Number: row.Number, OriginFinishedAt: floatPtrTime(row.FinishedAt), CreatedAt: row.CreatedAt})
 		}
-	}
-	if edits == nil {
-		edits = []editOut{}
 	}
 
 	// Saved
 	var saved any = nil
-	switch sr, err := s.svc.SavedResult(ctx, account.ID, scoreID); {
-	case errors.Is(err, service.ErrNotFound):
-	case err != nil:
-		return nil, fmt.Errorf("load saved result: %w", err)
-	default:
+	if in.saved != nil {
 		saved = map[string]any{
-			"at":          float64(sr.SavedAt.Unix()),
+			"at":          float64(in.saved.SavedAt.Unix()),
 			"finished_at": floatPtrTime(finishedAt),
 		}
 	}
@@ -128,11 +163,11 @@ func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID s
 	var passportObj any = nil
 	if !passportConfirmed.Empty() {
 		if err := passportConfirmed.Unmarshal(&passportObj); err != nil {
-			log.Printf("job %s: decode confirmed passport: %v", scoreID, err)
+			log.Printf("job %s: decode confirmed passport: %v", in.id, err)
 		}
 	} else if !passport.Empty() {
 		if err := passport.Unmarshal(&passportObj); err != nil {
-			log.Printf("job %s: decode passport: %v", scoreID, err)
+			log.Printf("job %s: decode passport: %v", in.id, err)
 		}
 	}
 
@@ -162,19 +197,19 @@ func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID s
 		uiStatus = "ready"
 	}
 
-	job := map[string]any{
-		"id":          scoreID,
-		"name":        title,
-		"composer":    strPtr(composer),
-		"lyricist":    strPtr(lyricist),
-		"tempo":       strPtr(tempo),
+	return map[string]any{
+		"id":          in.id,
+		"name":        in.title,
+		"composer":    strPtr(in.composer),
+		"lyricist":    strPtr(in.lyricist),
+		"tempo":       strPtr(in.tempo),
 		"status":      uiStatus,
 		"progress":    int(runProgress),
 		"stage":       stage,
 		"error":       stringPtr(runError),
-		"page_count":  pageCount,
+		"page_count":  in.pageCount,
 		"pages":       pages,
-		"created_at":  float64(createdAt.Unix()),
+		"created_at":  float64(in.createdAt.Unix()),
 		"exports":     exports,
 		"edits":       edits,
 		"saved":       saved,
@@ -186,8 +221,6 @@ func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID s
 		"warnings":    []string{},
 		"finished_at": floatPtrTime(finishedAt),
 	}
-
-	return job, nil
 }
 
 func strPtr(p *string) any {
