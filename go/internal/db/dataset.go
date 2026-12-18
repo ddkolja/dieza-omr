@@ -85,3 +85,19 @@ func (d *DB) ListSourcePaths(ctx context.Context) ([]string, error) {
 	}
 	return paths, nil
 }
+
+// SchemaOrphan — запись с нарушенной полиморфной или внешней ссылкой без SQL FK.
+type SchemaOrphan struct {
+	Kind  string `column:"kind"`
+	RowID string `column:"row_id"`
+	Ref   string `column:"ref"`
+}
+
+// FindSchemaOrphans ищет «сиротские» ссылки, не защищённые внешними ключами БД.
+func (d *DB) FindSchemaOrphans(ctx context.Context) ([]SchemaOrphan, error) {
+	rows, err := juice.QueryListContext[SchemaOrphan](ctx, d.j.Engine(), "dataset.find_orphans", juice.H{})
+	if err != nil {
+		return nil, fmt.Errorf("find schema orphans: %w", err)
+	}
+	return rows, nil
+}

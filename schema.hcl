@@ -110,8 +110,9 @@ table "entitlement" {
     type = text
   }
   column "external_id" {
-    null = true
-    type = text
+    null    = true
+    type    = text
+    comment = "Внешний идентификатор права (Stripe ID, App Store original_transaction_id, код промо или admin_grant; не FK)"
   }
   column "valid_from" {
     null    = false
@@ -374,6 +375,7 @@ table "dataset" {
   unique "dataset_name_version_key" {
     columns = [column.name, column.version]
   }
+  comment = "Задел на будущее: реестр версий обучающих датасетов (пока не используется кодом)"
 }
 
 table "model" {
@@ -435,6 +437,7 @@ table "model" {
   check "model_status_check" {
     expr = "status = ANY (ARRAY['candidate'::text, 'production'::text, 'retired'::text])"
   }
+  comment = "Задел на будущее: реестр ML-моделей (пока не используется кодом)"
 }
 
 table "model_set" {
@@ -454,6 +457,7 @@ table "model_set" {
   primary_key {
     columns = [column.id]
   }
+  comment = "Задел на будущее: набор моделей для инференса (пока не заполняется кодом)"
 }
 
 table "eval_result" {
@@ -490,6 +494,7 @@ table "eval_result" {
     columns     = [column.model_set_id]
     ref_columns = [table.model_set.column.id]
   }
+  comment = "Задел на будущее: метрики оценки model_set (пока не используется кодом)"
 }
 
 table "score" {
@@ -588,8 +593,9 @@ table "run" {
     type = text
   }
   column "model_set_id" {
-    null = true
-    type = bigint
+    null    = true
+    type    = bigint
+    comment = "Задел на будущее (FK на model_set.id; пока всегда NULL)"
   }
   column "passport" {
     null = true
@@ -650,6 +656,10 @@ table "run" {
     columns = [column.queued_at]
     where   = "status = 'queued'"
   }
+  index "run_running_locked_at_idx" {
+    columns = [column.locked_at]
+    where   = "status = 'running'"
+  }
   index "run_score_id_id_idx" {
     on {
       column = column.score_id
@@ -683,8 +693,9 @@ table "run_page" {
     type = int
   }
   column "bad_measures" {
-    null = true
-    type = int
+    null    = true
+    type    = int
+    comment = "Устаревшее неиспользуемое поле (движок передаёт 0; замечания пишутся в warnings)"
   }
   column "notes" {
     null = true
@@ -809,6 +820,7 @@ table "correction" {
     columns = [column.kind]
     where   = "kind IS NOT NULL"
   }
+  comment = "Задел на будущее: пользовательские правки для дообучения (пока не используется кодом)"
 }
 
 table "audit_log" {
@@ -830,8 +842,9 @@ table "audit_log" {
     type = text
   }
   column "target_id" {
-    null = true
-    type = text
+    null    = true
+    type    = text
+    comment = "Полиморфный внешний идентификатор объекта (UUID score, id run и др. по target_type; не FK)"
   }
   column "details" {
     null = true
@@ -918,8 +931,9 @@ table "edit" {
     type = text
   }
   column "note_id" {
-    null = false
-    type = text
+    null    = false
+    type    = text
+    comment = "Внешний идентификатор ноты внутри MusicXML-документа (не FK)"
   }
   column "pitch" {
     null = false
@@ -993,8 +1007,9 @@ table "stripe_subscription" {
     type = bigint
   }
   column "stripe_subscription_id" {
-    null = false
-    type = text
+    null    = false
+    type    = text
+    comment = "Внешний идентификатор подписки Stripe (не FK)"
   }
   column "status" {
     null = false
@@ -1028,8 +1043,9 @@ table "appstore_receipt" {
     type = bigint
   }
   column "original_transaction_id" {
-    null = false
-    type = text
+    null    = false
+    type    = text
+    comment = "Внешний идентификатор транзакции Apple App Store (PK таблицы, не FK)"
   }
   primary_key {
     columns = [column.original_transaction_id]

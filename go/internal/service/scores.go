@@ -113,11 +113,20 @@ func (s *Service) ExportPathByID(ctx context.Context, accountID int64, runID, ex
 	return path, nil
 }
 
-// ScoreExportPathByIndex возвращает index-й экспорт партитуры аккаунта.
+// ScoreExportPathByIndex возвращает index-й экспорт последнего запуска партитуры аккаунта.
 func (s *Service) ScoreExportPathByIndex(ctx context.Context, accountID int64, scoreID string, index int) (string, error) {
 	path, err := s.db.ScoreExportPathByIndex(ctx, accountID, scoreID, index)
 	if err != nil {
 		return "", mapNotFound(err, "score export path by index")
+	}
+	return path, nil
+}
+
+// ScoreRunExportPathByIndex возвращает index-й экспорт указанного запуска партитуры аккаунта.
+func (s *Service) ScoreRunExportPathByIndex(ctx context.Context, accountID int64, scoreID string, runID int64, index int) (string, error) {
+	path, err := s.db.ScoreRunExportPathByIndex(ctx, accountID, scoreID, runID, index)
+	if err != nil {
+		return "", mapNotFound(err, "score run export path by index")
 	}
 	return path, nil
 }

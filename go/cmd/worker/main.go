@@ -3,9 +3,11 @@ package main
 
 import (
 	"context"
-	"log"
+	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"dieza-omr/internal/config"
@@ -13,21 +15,37 @@ import (
 	"dieza-omr/internal/worker"
 )
 
+func formatWorkerID(hostname string, pid int) string {
+	host := strings.TrimSpace(hostname)
+	if host == "" {
+		host = "unknown"
+	}
+	return fmt.Sprintf("%s-%d", host, pid)
+}
+
+func buildWorkerID() string {
+	host, _ := os.Hostname() // при ошибке os.Hostname возвращает пустую строку; fallback в formatWorkerID
+	return formatWorkerID(host, os.Getpid())
+}
+
 func main() {
 	// Загрузка конфигурации
 	cfg, err := config.Load()
 	if err != nil {
-		log.Fatalf("load config: %v", err)
+		slog.Error("load config", "err", err)
+		os.Exit(1)
 	}
 
 	// Подключение к БД
 	database, err := db.Connect(cfg.DatabaseURL)
 	if err != nil {
-		log.Fatalf("connect to database: %v", err)
+		slog.Error("connect to database", "err", err)
+		os.Exit(1)
 	}
 	defer database.Close()
 
-	log.Printf("worker connected to database, polling for tasks...")
+	workerID := buildWorkerID()
+	slog.Info("worker connected to database, polling for tasks", "worker_id", workerID)
 
 	// Контекст с отменой
 	ctx, cancel := context.WithCancel(context.Background())
@@ -38,15 +56,14 @@ func main() {
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 
 	// Создание и запуск worker
-	workerID := "worker-1"
 	w := worker.New(database, workerID, cfg.StoragePath)
 
 	go w.Run(ctx)
 
 	// Ожидание сигнала
 	<-quit
-	log.Println("shutting down worker...")
+	slog.Info("shutting down worker", "worker_id", workerID)
 	cancel()
 
-	log.Println("worker stopped")
+	slog.Info("worker stopped", "worker_id", workerID)
 }

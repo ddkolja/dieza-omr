@@ -126,11 +126,29 @@ func (d *DB) ExportPath(ctx context.Context, accountID int64, runID, exportID in
 	return row.V, nil
 }
 
-// ScoreExportPathByIndex возвращает index-й (0-based, по id) экспорт партитуры аккаунта; ErrNotFound, если его нет.
+// ScoreExportPathByIndex возвращает index-й (0-based, по e.id) экспорт последнего запуска партитуры аккаунта;
+// ErrNotFound, если его нет или index < 0.
 func (d *DB) ScoreExportPathByIndex(ctx context.Context, accountID int64, scoreID string, index int) (string, error) {
+	return d.scoreExportPathByIndex(ctx, accountID, scoreID, nil, index)
+}
+
+// ScoreRunExportPathByIndex возвращает index-й (0-based, по e.id) экспорт указанного запуска партитуры аккаунта;
+// ErrNotFound, если запуска/экспорта нет, партитура чужая или index < 0.
+func (d *DB) ScoreRunExportPathByIndex(ctx context.Context, accountID int64, scoreID string, runID int64, index int) (string, error) {
+	if runID <= 0 {
+		return "", ErrNotFound
+	}
+	return d.scoreExportPathByIndex(ctx, accountID, scoreID, runID, index)
+}
+
+func (d *DB) scoreExportPathByIndex(ctx context.Context, accountID int64, scoreID string, runID any, index int) (string, error) {
+	if index < 0 {
+		return "", ErrNotFound
+	}
 	row, err := juice.QueryContext[scalarRow[string]](ctx, d.j.Engine(), "scores.export_path_by_index", juice.H{
 		"score":   scoreID,
 		"account": accountID,
+		"run_id":  runID,
 		"index":   index,
 	})
 	if err != nil {

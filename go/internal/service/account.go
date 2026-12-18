@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
+	"time"
 
 	"dieza-omr/internal/db"
 )
@@ -160,7 +162,146 @@ func (s *Service) AddSupportMessage(ctx context.Context, contact, message string
 	return nil
 }
 
-// AccountByAPIToken находит аккаунт по sha256-хешу токена (hex) и отмечает его использование.
+const (
+	defaultTouchDebounce = time.Minute
+	defaultTouchTimeout  = 5 * time.Second
+	defaultShutdownGrace = 2 * time.Second
+	maxTouchQueue        = 64
+	maxTouchCache        = 4096
+)
+
+type tokenToucher struct {
+	debounce      time.Duration
+	timeout       time.Duration
+	shutdownGrace time.Duration
+	now           func() time.Time
+	touch         func(context.Context, string) error
+
+	mu      sync.Mutex
+	baseCtx context.Context
+	cancel  context.CancelFunc
+	seen    map[string]time.Time
+	queued  map[string]struct{}
+	pending []string
+	running bool
+	closed  bool
+	wg      sync.WaitGroup
+}
+
+func newTokenToucher(touchFn func(context.Context, string) error) *tokenToucher {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &tokenToucher{
+		debounce:      defaultTouchDebounce,
+		timeout:       defaultTouchTimeout,
+		shutdownGrace: defaultShutdownGrace,
+		now:           time.Now,
+		touch:         touchFn,
+		baseCtx:       ctx,
+		cancel:        cancel,
+		seen:          make(map[string]time.Time),
+		queued:        make(map[string]struct{}),
+	}
+}
+
+// Enqueue ставит обновление last_used в ограниченную очередь с дебаунсом, не блокируя запрос.
+func (t *tokenToucher) Enqueue(tokenHashHex string) {
+	if t == nil || tokenHashHex == "" {
+		return
+	}
+	now := t.now()
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return
+	}
+	if last, ok := t.seen[tokenHashHex]; ok && now.Sub(last) < t.debounce {
+		return
+	}
+	if _, ok := t.queued[tokenHashHex]; ok {
+		return
+	}
+	if len(t.pending) >= maxTouchQueue {
+		return
+	}
+	if len(t.seen) >= maxTouchCache {
+		for k, ts := range t.seen {
+			if now.Sub(ts) >= t.debounce {
+				delete(t.seen, k)
+			}
+		}
+		if len(t.seen) >= maxTouchCache {
+			clear(t.seen)
+		}
+	}
+	t.seen[tokenHashHex] = now
+	t.queued[tokenHashHex] = struct{}{}
+	t.pending = append(t.pending, tokenHashHex)
+	if !t.running {
+		t.running = true
+		t.wg.Add(1)
+		go t.drain()
+	}
+}
+
+func (t *tokenToucher) drain() {
+	defer t.wg.Done()
+	for {
+		t.mu.Lock()
+		if len(t.pending) == 0 {
+			t.running = false
+			t.mu.Unlock()
+			return
+		}
+		hash := t.pending[0]
+		copy(t.pending, t.pending[1:])
+		t.pending[len(t.pending)-1] = ""
+		t.pending = t.pending[:len(t.pending)-1]
+		delete(t.queued, hash)
+		baseCtx := t.baseCtx
+		timeout := t.timeout
+		t.mu.Unlock()
+
+		ctx, cancel := context.WithTimeout(baseCtx, timeout)
+		if err := t.touch(ctx, hash); err != nil {
+			slog.WarnContext(ctx, "touch api token", "err", err)
+		}
+		cancel()
+	}
+}
+
+func (t *tokenToucher) Close() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.closed = true
+	grace := t.shutdownGrace
+	t.mu.Unlock()
+
+	if grace <= 0 {
+		grace = defaultShutdownGrace
+	}
+	done := make(chan struct{})
+	go func() {
+		t.wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		if t.cancel != nil {
+			t.cancel()
+		}
+	case <-time.After(grace):
+		if t.cancel != nil {
+			t.cancel()
+		}
+		<-done
+	}
+}
+
+// AccountByAPIToken находит аккаунт по sha256-хешу токена (hex) и отмечает его использование с дебаунсом.
 func (s *Service) AccountByAPIToken(ctx context.Context, tokenHashHex string) (*db.Account, error) {
 	account, err := s.db.GetAccountByAPIToken(ctx, tokenHashHex)
 	if errors.Is(err, db.ErrNotFound) {
@@ -169,11 +310,9 @@ func (s *Service) AccountByAPIToken(ctx context.Context, tokenHashHex string) (*
 	if err != nil {
 		return nil, fmt.Errorf("account by api token: %w", err)
 	}
-	// Отметка last_used не должна задерживать запрос.
-	go func() {
-		if err := s.db.TouchAPIToken(context.Background(), tokenHashHex); err != nil {
-			slog.Warn("touch api token", "err", err)
-		}
-	}()
+	// Отметка last_used выполняется ограниченным фоновым обработчиком с дебаунсом.
+	if s.toucher != nil {
+		s.toucher.Enqueue(tokenHashHex)
+	}
 	return account, nil
 }

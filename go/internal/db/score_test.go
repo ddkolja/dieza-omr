@@ -187,13 +187,32 @@ func TestExportLookups(t *testing.T) {
 		t.Fatalf("foreign account: want ErrNotFound, got %v", err)
 	}
 
-	for i, want := range []string{"/e/old.xml", "/e/old.pdf", "/e/new.xml", "/e/pending.xml"} {
-		if p, err := d.ScoreExportPathByIndex(ctx, acc.ID, scoreID, i); err != nil || p != want {
-			t.Fatalf("export #%d = %q, %v; want %q", i, p, err, want)
+	// Без run_id выбирается только последний запуск партитуры (run3), а не сквозной OFFSET по всем runs.
+	if p, err := d.ScoreExportPathByIndex(ctx, acc.ID, scoreID, 0); err != nil || p != "/e/pending.xml" {
+		t.Fatalf("latest run export #0 = %q, %v; want /e/pending.xml", p, err)
+	}
+	for _, idx := range []int{1, -1} {
+		if _, err := d.ScoreExportPathByIndex(ctx, acc.ID, scoreID, idx); !errors.Is(err, db.ErrNotFound) {
+			t.Fatalf("latest run export #%d: want ErrNotFound, got %v", idx, err)
 		}
 	}
-	if _, err := d.ScoreExportPathByIndex(ctx, acc.ID, scoreID, 4); !errors.Is(err, db.ErrNotFound) {
-		t.Fatalf("index past the end: want ErrNotFound, got %v", err)
+
+	// Явный выбор run_id возвращает экспорты именно этого запуска.
+	for i, want := range []string{"/e/old.xml", "/e/old.pdf"} {
+		if p, err := d.ScoreRunExportPathByIndex(ctx, acc.ID, scoreID, run1.ID, i); err != nil || p != want {
+			t.Fatalf("run1 export #%d = %q, %v; want %q", i, p, err, want)
+		}
+	}
+	for _, idx := range []int{2, -1} {
+		if _, err := d.ScoreRunExportPathByIndex(ctx, acc.ID, scoreID, run1.ID, idx); !errors.Is(err, db.ErrNotFound) {
+			t.Fatalf("run1 export #%d: want ErrNotFound, got %v", idx, err)
+		}
+	}
+	if _, err := d.ScoreRunExportPathByIndex(ctx, other.ID, scoreID, run1.ID, 0); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("foreign account run export: want ErrNotFound, got %v", err)
+	}
+	if _, err := d.ScoreRunExportPathByIndex(ctx, acc.ID, scoreID, 0, 0); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("zero run_id: want ErrNotFound, got %v", err)
 	}
 	_ = e3
 }

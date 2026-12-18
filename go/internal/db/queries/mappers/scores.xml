@@ -47,12 +47,21 @@
     WHERE r.id = #{run} AND e.id = #{export} AND s.account_id = #{account} AND s.deleted_at IS NULL
   </select>
 
+  <!-- export_path_by_index: index-й (0-based, по e.id) экспорт последнего запуска партитуры аккаунта
+       либо конкретного запуска при переданном run_id (без сквозного OFFSET по всем запускам). -->
   <select id="export_path_by_index">
+    WITH target_run AS (
+      SELECT r.id
+      FROM run r
+      JOIN score s ON s.id = r.score_id
+      WHERE s.id = #{score} AND s.account_id = #{account} AND s.deleted_at IS NULL
+      <if test="run_id != nil">AND r.id = #{run_id}</if>
+      ORDER BY r.queued_at DESC, r.id DESC
+      LIMIT 1
+    )
     SELECT e.path AS v
     FROM export e
-    JOIN run r ON r.id = e.run_id
-    JOIN score s ON s.id = r.score_id
-    WHERE s.id = #{score} AND s.account_id = #{account} AND s.deleted_at IS NULL
+    JOIN target_run tr ON tr.id = e.run_id
     ORDER BY e.id
     LIMIT 1 OFFSET #{index}
   </select>

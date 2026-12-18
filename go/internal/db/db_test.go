@@ -308,6 +308,88 @@ func TestConcurrentDequeueGivesEachRunOnce(t *testing.T) {
 	}
 }
 
+func TestDequeueReclaimsStaleKilledWorkerAndUsesDistinctWorkerIDs(t *testing.T) {
+	d := dbtest.Open(t)
+	ctx := context.Background()
+	acc := dbtest.Account(t, d, 9331)
+	score := dbtest.Score(t, d, acc.ID, "reclaim", "reclaim.pdf")
+
+	staleRun, err := d.EnqueueRun(ctx, score, []int{1}, "v", "go", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * time.Millisecond)
+	liveRun, err := d.EnqueueRun(ctx, score, []int{2}, "v", "go", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got1, err := d.DequeueRun(ctx, "host-a-1001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got2, err := d.DequeueRun(ctx, "host-b-1002")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got1.ID != staleRun.ID || got2.ID != liveRun.ID {
+		t.Fatalf("dequeued order = (%d, %d), want (%d, %d)", got1.ID, got2.ID, staleRun.ID, liveRun.ID)
+	}
+	if got1.LockedBy == nil || got2.LockedBy == nil || *got1.LockedBy == *got2.LockedBy {
+		t.Fatalf("expected distinct workerIDs, got %v and %v", got1.LockedBy, got2.LockedBy)
+	}
+
+	// Имитируем падение первого воркера (> 30 минут назад) и живую работу второго (5 минут назад).
+	if _, err := d.Exec(ctx, `UPDATE run SET locked_at = now() - interval '31 minutes' WHERE id = #{id}`, db.P("id", staleRun.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(ctx, `UPDATE run SET locked_at = now() - interval '5 minutes' WHERE id = #{id}`, db.P("id", liveRun.ID)); err != nil {
+		t.Fatal(err)
+	}
+
+	reclaimed, err := d.DequeueRun(ctx, "host-c-1003")
+	if err != nil {
+		t.Fatalf("reclaim dequeue: %v", err)
+	}
+	if reclaimed.ID != staleRun.ID || reclaimed.Status != "running" {
+		t.Fatalf("reclaimed wrong run: %+v (want id=%d)", reclaimed, staleRun.ID)
+	}
+	if reclaimed.LockedBy == nil || *reclaimed.LockedBy != "host-c-1003" || reclaimed.LockedAt == nil || time.Since(*reclaimed.LockedAt) > time.Minute {
+		t.Fatalf("reclaimed run lock not refreshed: %+v", reclaimed)
+	}
+
+	// Живой запуск второго воркера не должен быть перехвачен.
+	if _, err := d.DequeueRun(ctx, "host-c-1003"); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("fresh running job must not be reclaimed, got %v", err)
+	}
+	type runLock struct {
+		Status   string  `column:"status"`
+		LockedBy *string `column:"locked_by"`
+	}
+	rows, err := db.Query[runLock](ctx, d, `SELECT status, locked_by FROM run WHERE id = #{id}`, db.P("id", liveRun.ID))
+	if err != nil || len(rows) != 1 || rows[0].Status != "running" || rows[0].LockedBy == nil || *rows[0].LockedBy != "host-b-1002" {
+		t.Fatalf("live run changed unexpectedly: %+v, %v", rows, err)
+	}
+
+	// Прямой вызов ReclaimStaleRuns возвращает зависший запуск в queued со сбросом lock-полей.
+	if _, err := d.Exec(ctx, `UPDATE run SET locked_at = now() - interval '35 minutes' WHERE id = #{id}`, db.P("id", liveRun.ID)); err != nil {
+		t.Fatal(err)
+	}
+	n, err := d.ReclaimStaleRuns(ctx, db.DefaultRunLockTTL)
+	if err != nil || n != 1 {
+		t.Fatalf("ReclaimStaleRuns = %d, %v; want 1", n, err)
+	}
+	type qState struct {
+		Status   string     `column:"status"`
+		LockedBy *string    `column:"locked_by"`
+		LockedAt *time.Time `column:"locked_at"`
+	}
+	qRows, err := db.Query[qState](ctx, d, `SELECT status, locked_by, locked_at FROM run WHERE id = #{id}`, db.P("id", liveRun.ID))
+	if err != nil || len(qRows) != 1 || qRows[0].Status != "queued" || qRows[0].LockedBy != nil || qRows[0].LockedAt != nil {
+		t.Fatalf("reclaimed run must be queued with nil lock: %+v, %v", qRows, err)
+	}
+}
+
 func TestOpenAccessEntitlesEveryone(t *testing.T) {
 	d := dbtest.Open(t)
 	ctx := context.Background()

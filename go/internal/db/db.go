@@ -60,8 +60,6 @@ type Account struct {
 	DeletedAt   *time.Time `column:"deleted_at"`
 }
 
-const accountColumns = `id, dieza_uid, display_name, is_admin, created_at, deleted_at`
-
 // GetAccountByDiezaUID находит пользователя по ID единого входа; ErrNotFound, если его нет.
 func (d *DB) GetAccountByDiezaUID(ctx context.Context, diezaUID int64) (*Account, error) {
 	account, err := juice.QueryContext[Account](ctx, d.j.Engine(), "account.find", juice.H{"id": nil, "uid": diezaUID})
@@ -298,8 +296,32 @@ func (d *DB) GetRunOverrides(ctx context.Context, runID int64) (*Overrides, erro
 	return &o, nil
 }
 
-// DequeueRun берёт задачу из очереди (для worker); ErrNotFound, если очередь пуста.
+// DefaultRunLockTTL — время удержания задачи воркером, после которого она считается зависшей.
+const DefaultRunLockTTL = 30 * time.Minute
+
+// ReclaimStaleRuns возвращает в queued запуски в статусе running, чей lock старше staleAfter.
+func (d *DB) ReclaimStaleRuns(ctx context.Context, staleAfter time.Duration) (int64, error) {
+	mins := int(staleAfter / time.Minute)
+	if mins < 1 {
+		mins = 1
+	}
+	res, err := juice.ExecContext(ctx, d.j.Engine(), "runs.reclaim_stale", juice.H{"stale_minutes": mins})
+	if err != nil {
+		return 0, fmt.Errorf("reclaim stale runs: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("reclaim stale runs: %w", err)
+	}
+	return n, nil
+}
+
+// DequeueRun предварительно возвращает зависшие запуски (locked_at старше DefaultRunLockTTL) в очередь
+// и берёт задачу из очереди (для worker); ErrNotFound, если очередь пуста.
 func (d *DB) DequeueRun(ctx context.Context, workerID string) (*Run, error) {
+	if _, err := d.ReclaimStaleRuns(ctx, DefaultRunLockTTL); err != nil {
+		return nil, err
+	}
 	run, err := juice.QueryContext[Run](ctx, d.j.Engine(), "runs.dequeue", juice.H{"worker": workerID})
 	if err != nil {
 		return nil, err

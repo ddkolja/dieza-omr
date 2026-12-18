@@ -24,12 +24,27 @@ var (
 
 // Service — сервисы домена поверх слоя данных.
 type Service struct {
-	db *db.DB
+	db      *db.DB
+	toucher *tokenToucher
 }
 
 // New собирает сервисы на существующем подключении к БД.
 func New(database *db.DB) *Service {
-	return &Service{db: database}
+	var toucher *tokenToucher
+	if database != nil {
+		toucher = newTokenToucher(database.TouchAPIToken)
+	}
+	return &Service{
+		db:      database,
+		toucher: toucher,
+	}
+}
+
+// Close останавливает фоновое обновление токенов и дожидается его завершения.
+func (s *Service) Close() {
+	if s != nil && s.toucher != nil {
+		s.toucher.Close()
+	}
 }
 
 // Ping проверяет доступность базы.
