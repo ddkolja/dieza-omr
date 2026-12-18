@@ -150,7 +150,7 @@ struct AccountView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmDelete = false
 
-    private let names = ["apple": "Apple", "telegram": "Telegram", "dieza": "dieza.net"]
+    private let names = ["apple": "Apple", "telegram": "Telegram", "dieza": "dieza.net", "sso": "dieza.net"]
 
     var body: some View {
         NavigationStack {

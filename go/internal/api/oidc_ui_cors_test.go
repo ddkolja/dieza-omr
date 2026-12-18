@@ -259,7 +259,6 @@ func TestHandleIndexAuthenticatedNoStoreAndVaryCookie(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(static, "index.html"), []byte(workspaceHTML), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("OMR_STATIC_DIR", static)
 
 	idp := newRealIdP(t)
 	store := &fakeAccountStore{
@@ -269,6 +268,7 @@ func TestHandleIndexAuthenticatedNoStoreAndVaryCookie(t *testing.T) {
 	}
 	srv := New(&config.Config{
 		SessionKey:       "0123456789abcdef0123456789abcdef",
+		StaticDir:        static,
 		BaseURL:          "http://localhost:8142",
 		SSOMode:          "oidc",
 		SSOIssuer:        idp.srv.URL,

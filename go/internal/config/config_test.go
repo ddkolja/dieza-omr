@@ -12,7 +12,12 @@ func setupEnv(t *testing.T, configPath string) {
 	t.Setenv("OMR_CONFIG_FILE", configPath)
 	t.Setenv("OMR_DATABASE_URL", "postgres:///dieza_omr_test")
 	t.Setenv("OMR_SESSION_KEY", "test-session-key-0123456789abcdef")
-	for _, key := range []string{"OMR_PORT", "OMR_STORAGE_PATH", "OMR_BASE_URL", "OMR_DIEZA_URL", "OMR_APPLE_CLIENT_ID", "OMR_ALLOW_INSECURE_COOKIES"} {
+	for _, key := range []string{
+		"OMR_PORT", "OMR_STORAGE_PATH", "OMR_STATIC_DIR", "OMR_BASE_URL", "OMR_DIEZA_URL",
+		"OMR_DIEZA_PROFILE_URL", "OMR_APPLE_CLIENT_ID", "OMR_APPLE_BUNDLE_ID", "OMR_ALLOW_INSECURE_COOKIES",
+		"DIEZA_SID_SECRET", "OMR_SSO_SECRET", "TELEGRAM_BOT_TOKEN",
+		"STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "APPSTORE_SHARED_SECRET", "OMR_OPEN_ACCESS",
+	} {
 		t.Setenv(key, "")
 	}
 }
@@ -345,5 +350,75 @@ func TestLoadBaseURLPostLogoutAndProviders(t *testing.T) {
 	cfg, err = Load()
 	if err != nil || cfg.BaseURL != "https://stage.omr.example" || cfg.SSOPostLogoutURL != "https://stage.omr.example/done" || strings.Join(cfg.SSOProviders, ",") != "google,telegram" {
 		t.Fatalf("YAML BaseURL/PostLogout/Providers: %+v %v", cfg, err)
+	}
+}
+
+func TestLoadConsolidatedSecretsAndPaths(t *testing.T) {
+	t.Chdir(t.TempDir())
+	setupEnv(t, "")
+	clearSSOEnv(t)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.StaticDir != "/home/ubuntu/dieza-omr/app/static" ||
+		cfg.DiezaProfileURL != "https://games.dieza.net/api/me" ||
+		cfg.AppleBundleID != "net.dieza.scoreomr" ||
+		cfg.OpenAccess {
+		t.Fatalf("unexpected defaults: %+v", cfg)
+	}
+
+	// Секреты и биллинг загружаются только из env; в config.yaml отклоняются.
+	for _, secretKey := range []string{
+		"DIEZA_SID_SECRET", "OMR_SSO_SECRET", "TELEGRAM_BOT_TOKEN",
+		"STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "APPSTORE_SHARED_SECRET",
+	} {
+		path := writeConfig(t, secretKey+": leaked-value\n")
+		t.Setenv("OMR_CONFIG_FILE", path)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), secretKey) {
+			t.Fatalf("expected secret %s in YAML to be rejected, got %v", secretKey, err)
+		}
+	}
+
+	t.Setenv("OMR_CONFIG_FILE", writeConfig(t, "OMR_STATIC_DIR: /srv/omr/static\nOMR_DIEZA_PROFILE_URL: https://profile.example/me\nOMR_APPLE_BUNDLE_ID: net.dieza.custom\n"))
+	t.Setenv("DIEZA_SID_SECRET", "sid-secret")
+	t.Setenv("OMR_SSO_SECRET", "sso-secret")
+	t.Setenv("TELEGRAM_BOT_TOKEN", "tg-token")
+	t.Setenv("STRIPE_SECRET_KEY", "sk_test_123")
+	t.Setenv("STRIPE_WEBHOOK_SECRET", "whsec_123")
+	t.Setenv("APPSTORE_SHARED_SECRET", "appstore-secret")
+	t.Setenv("OMR_OPEN_ACCESS", "1")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.StaticDir != "/srv/omr/static" ||
+		cfg.DiezaProfileURL != "https://profile.example/me" ||
+		cfg.AppleBundleID != "net.dieza.custom" ||
+		cfg.DiezaSIDSecret != "sid-secret" ||
+		cfg.SSOSecret != "sso-secret" ||
+		cfg.TelegramBotToken != "tg-token" ||
+		cfg.StripeSecretKey != "sk_test_123" ||
+		cfg.StripeWebhookSecret != "whsec_123" ||
+		cfg.AppStoreSharedSecret != "appstore-secret" ||
+		!cfg.OpenAccess {
+		t.Fatalf("consolidated env/config not applied: %+v", cfg)
+	}
+
+	// Невалидные URL и bool отклоняются fail-fast.
+	t.Setenv("OMR_DIEZA_PROFILE_URL", "not-a-url")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected invalid OMR_DIEZA_PROFILE_URL to fail")
+	}
+	t.Setenv("OMR_DIEZA_PROFILE_URL", "")
+	t.Setenv("OMR_DIEZA_URL", "ftp://bad.example")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected invalid OMR_DIEZA_URL to fail")
+	}
+	t.Setenv("OMR_DIEZA_URL", "")
+	t.Setenv("OMR_OPEN_ACCESS", "not-a-bool")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected invalid OMR_OPEN_ACCESS to fail")
 	}
 }

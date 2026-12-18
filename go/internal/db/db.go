@@ -3,6 +3,7 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync/atomic"
@@ -163,16 +164,68 @@ func (d *DB) UpdateIdentity(ctx context.Context, provider, subject, email string
 	return err
 }
 
+func isUniqueViolation(err error) bool {
+	var st interface{ SQLState() string }
+	return errors.As(err, &st) && st.SQLState() == "23505"
+}
+
+// ReleaseDeletedDiezaUID очищает dieza_uid у мягко удалённого аккаунта, чтобы повторный вход не падал по UNIQUE(dieza_uid).
+func (d *DB) ReleaseDeletedDiezaUID(ctx context.Context, diezaUID int64) (bool, error) {
+	res, err := juice.ExecContext(ctx, d.j.Engine(), "account.release_deleted_uid", juice.H{"uid": diezaUID})
+	if err != nil {
+		return false, fmt.Errorf("release deleted dieza_uid: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("release deleted dieza_uid rows: %w", err)
+	}
+	return n > 0, nil
+}
+
+// DeleteAccount мягко удаляет аккаунт и его партитуры, отменяет активные запуски и очищает ключи входа.
+func (d *DB) DeleteAccount(ctx context.Context, accountID int64) error {
+	return d.InTx(ctx, func(tx *Tx) error {
+		if _, err := juice.ExecContext(ctx, tx.tx, "account.cancel_account_runs", juice.H{"account": accountID}); err != nil {
+			return fmt.Errorf("cancel account runs: %w", err)
+		}
+		if _, err := juice.ExecContext(ctx, tx.tx, "account.soft_delete_account_scores", juice.H{"account": accountID}); err != nil {
+			return fmt.Errorf("delete account scores: %w", err)
+		}
+		if _, err := juice.ExecContext(ctx, tx.tx, "account.delete_api_tokens", juice.H{"account": accountID}); err != nil {
+			return fmt.Errorf("delete account tokens: %w", err)
+		}
+		if _, err := juice.ExecContext(ctx, tx.tx, "account.delete_identities", juice.H{"account": accountID}); err != nil {
+			return fmt.Errorf("delete account identities: %w", err)
+		}
+		res, err := juice.ExecContext(ctx, tx.tx, "account.soft_delete", juice.H{"id": accountID})
+		if err != nil {
+			return fmt.Errorf("soft delete account: %w", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("soft delete account rows: %w", err)
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
 // CreateAccountWithIdentity создаёт аккаунт и привязывает к нему ключ входа в одной транзакции.
 // diezaUID передаётся только для единого входа dieza.net; для Apple/Telegram — nil.
 // При гонке (ключ уже занят) транзакция откатывается вместе с созданным аккаунтом и
 // возвращается ErrIdentityTaken — вызывающий перечитывает аккаунт через GetAccountByIdentity.
+// При конфликте по UNIQUE(dieza_uid) возвращается ErrDiezaUIDTaken.
 func (d *DB) CreateAccountWithIdentity(ctx context.Context, provider, subject string, diezaUID *int64, displayName string) (*Account, error) {
 	var created *Account
 	err := d.InTx(ctx, func(tx *Tx) error {
 		account, err := juice.QueryContext[Account](ctx, tx.tx, "account.create",
 			juice.H{"uid": diezaUID, "name": displayName})
 		if err != nil {
+			if isUniqueViolation(err) {
+				return fmt.Errorf("create account: %w: %w", ErrDiezaUIDTaken, err)
+			}
 			return fmt.Errorf("create account: %w", err)
 		}
 		res, err := juice.ExecContext(ctx, tx.tx, "account.bind_identity",

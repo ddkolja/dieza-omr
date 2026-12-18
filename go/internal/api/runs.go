@@ -207,17 +207,22 @@ func (s *Server) handleRecognize(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	scoreID := chi.URLParam(r, "id")
 
-	// Проверка подписки
-	entitled, err := s.svc.Entitled(ctx, account.ID)
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
+	// Проверка подписки (включая подписанную транзакцию из заголовка X-Dieza-AppStore)
+	entitled := s.syncAppStoreHeader(ctx, account.ID, r)
+	if !entitled {
+		var err error
+		entitled, err = s.svc.Entitled(ctx, account.ID)
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
 	}
 	if !entitled {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
 		json.NewEncoder(w).Encode(map[string]any{
 			"error":  "no_access",
+			"code":   "subscription",
 			"detail": "Распознавание доступно по подписке или промокоду",
 			"url":    "/subscribe",
 		})
@@ -447,6 +452,109 @@ func generatePreview(sourcePath string, page int, outPath string, thumbnail bool
 	return cmd.Run()
 }
 
+type reviewInfoReader interface {
+	ScoreSourcePath(ctx context.Context, accountID int64, scoreID string) (string, error)
+	LatestRunID(ctx context.Context, scoreID string) (int64, error)
+	RunExportPathByIndex(ctx context.Context, runID int64, index int) (string, error)
+}
+
+// handleReviewInfo возвращает ключ экспорта и количество страниц для просмотра (GET /api/jobs/{id}/review/{index}).
+func (s *Server) handleReviewInfo(w http.ResponseWriter, r *http.Request) {
+	s.writeReviewInfo(w, r, s.svc)
+}
+
+func (s *Server) writeReviewInfo(w http.ResponseWriter, r *http.Request, reader reviewInfoReader) {
+	account := r.Context().Value(ctxKeyAccount).(*db.Account)
+	ctx := r.Context()
+	idParam := chi.URLParam(r, "id")
+	indexStr := chi.URLParam(r, "index")
+
+	idx, err := strconv.Atoi(indexStr)
+	if err != nil || idx < 0 {
+		http.Error(w, "bad index", http.StatusBadRequest)
+		return
+	}
+	if reader == nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+
+	if _, err := reader.ScoreSourcePath(ctx, account.ID, idParam); errors.Is(err, service.ErrNotFound) {
+		http.Error(w, "score not found", http.StatusNotFound)
+		return
+	} else if err != nil {
+		log.Printf("review info: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+
+	runID, err := reader.LatestRunID(ctx, idParam)
+	if errors.Is(err, service.ErrNotFound) {
+		http.Error(w, "run not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		log.Printf("review info: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+
+	exportPath, err := reader.RunExportPathByIndex(ctx, runID, idx)
+	if errors.Is(err, service.ErrNotFound) {
+		http.Error(w, "export not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		log.Printf("review info: find export: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if _, err := os.Stat(exportPath); err != nil {
+		http.Error(w, "export not found", http.StatusNotFound)
+		return
+	}
+
+	pages := countMusicXMLPages(ctx, exportPath)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"key":        fmt.Sprintf("export:%d", idx),
+		"page_count": pages,
+	})
+}
+
+func countMusicXMLPages(ctx context.Context, musicXMLPath string) int {
+	verovio, err := exec.LookPath("verovio")
+	if err != nil {
+		return 1
+	}
+	tmpDir, err := os.MkdirTemp("", "omr-review-pages-*")
+	if err != nil {
+		return 1
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+
+	renderCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(renderCtx, verovio, "--all-pages", musicXMLPath, "-o", filepath.Join(tmpDir, "page.svg"))
+	if err := cmd.Run(); err != nil {
+		return 1
+	}
+	entries, err := os.ReadDir(tmpDir)
+	if err != nil {
+		return 1
+	}
+	count := 0
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".svg") {
+			count++
+		}
+	}
+	if count < 1 {
+		return 1
+	}
+	return count
+}
+
 // handleReviewSVG отдаёт SVG для просмотра результата.
 func (s *Server) handleReviewSVG(w http.ResponseWriter, r *http.Request) {
 	account := r.Context().Value(ctxKeyAccount).(*db.Account)
@@ -527,8 +635,12 @@ func renderMusicXMLToSVG(musicXMLPath string, page int) (string, error) {
 		return "", err
 	}
 
-	// verovio [-o outfile] infile; "-o -" пишет SVG в stdout (проверено на 6.4.1)
-	cmd := exec.Command("verovio", musicXMLPath, "-o", "-")
+	// verovio [-p page] [-o outfile] infile; "-o -" пишет SVG в stdout (проверено на 6.4.1)
+	args := []string{musicXMLPath, "-o", "-"}
+	if page > 0 {
+		args = []string{"-p", strconv.Itoa(page), musicXMLPath, "-o", "-"}
+	}
+	cmd := exec.Command("verovio", args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

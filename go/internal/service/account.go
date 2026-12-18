@@ -12,28 +12,127 @@ import (
 	"dieza-omr/internal/db"
 )
 
+type identityAccountStore interface {
+	GetAccountByIdentity(ctx context.Context, provider, subject string) (*db.Account, error)
+	GetAccountByDiezaUID(ctx context.Context, diezaUID int64) (*db.Account, error)
+	BindIdentity(ctx context.Context, accountID int64, provider, subject string) (bool, error)
+	ReleaseDeletedDiezaUID(ctx context.Context, diezaUID int64) (bool, error)
+	CreateAccountWithIdentity(ctx context.Context, provider, subject string, diezaUID *int64, displayName string) (*db.Account, error)
+}
+
 // AccountByIdentity находит аккаунт по ключу входа (provider, subject) или создаёт его
 // при первом входе. diezaUID передаётся только для единого входа dieza.net (nil для
 // Apple/Telegram). Одновременные первые входы одного человека дают один аккаунт:
-// проигравший гонку перечитывает уже созданный.
+// проигравший гонку перечитывает уже созданный. При коллизии по UNIQUE(dieza_uid)
+// привязывает ключ к существующему активному аккаунту (или освобождает dieza_uid у удалённого)
+// вместо 500 и тихих дублей.
 func (s *Service) AccountByIdentity(ctx context.Context, provider, subject, displayName string, diezaUID *int64) (*db.Account, error) {
-	account, err := s.db.GetAccountByIdentity(ctx, provider, subject)
+	if s == nil || s.db == nil {
+		return nil, fmt.Errorf("account by identity %s: database is nil", provider)
+	}
+	return accountByIdentity(ctx, s.db, provider, subject, displayName, diezaUID)
+}
+
+func accountByIdentity(ctx context.Context, store identityAccountStore, provider, subject, displayName string, diezaUID *int64) (*db.Account, error) {
+	if strings.TrimSpace(provider) == "" || strings.TrimSpace(subject) == "" {
+		return nil, fmt.Errorf("account by identity %s: %w", provider, ErrInvalid)
+	}
+	account, err := store.GetAccountByIdentity(ctx, provider, subject)
 	if err == nil {
 		return account, nil
 	}
 	if !errors.Is(err, db.ErrNotFound) {
-		return nil, fmt.Errorf("account by identity %s: %w", provider, err)
+		slog.ErrorContext(ctx, "lookup account by identity failed", "provider", provider, "subject", subject, "err", err)
+		return nil, fmt.Errorf("account by identity %s/%s: %w", provider, subject, err)
 	}
 
-	account, err = s.db.CreateAccountWithIdentity(ctx, provider, subject, diezaUID, displayName)
-	if errors.Is(err, db.ErrIdentityTaken) {
-		// Ключ привязал параллельный вход — отдаём его аккаунт.
-		account, err = s.db.GetAccountByIdentity(ctx, provider, subject)
+	if diezaUID != nil && *diezaUID > 0 {
+		existing, err := store.GetAccountByDiezaUID(ctx, *diezaUID)
+		if err == nil && existing != nil {
+			bound, bindErr := store.BindIdentity(ctx, existing.ID, provider, subject)
+			if bindErr != nil {
+				slog.ErrorContext(ctx, "bind identity to existing dieza_uid failed",
+					"provider", provider, "subject", subject, "account_id", existing.ID, "err", bindErr)
+				return nil, fmt.Errorf("bind identity %s/%s to account %d: %w", provider, subject, existing.ID, bindErr)
+			}
+			if bound {
+				slog.InfoContext(ctx, "bound identity to existing dieza account",
+					"provider", provider, "subject", subject, "account_id", existing.ID)
+				return existing, nil
+			}
+			if acc, getErr := store.GetAccountByIdentity(ctx, provider, subject); getErr == nil {
+				return acc, nil
+			}
+			slog.ErrorContext(ctx, "identity conflict on existing dieza account",
+				"provider", provider, "subject", subject, "account_id", existing.ID)
+			return nil, fmt.Errorf("bind identity %s/%s to account %d: %w", provider, subject, existing.ID, db.ErrIdentityTaken)
+		}
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
+			slog.ErrorContext(ctx, "lookup account by dieza_uid failed",
+				"provider", provider, "subject", subject, "dieza_uid", *diezaUID, "err", err)
+			return nil, fmt.Errorf("account by dieza_uid %d: %w", *diezaUID, err)
+		}
 	}
-	if err != nil {
-		return nil, fmt.Errorf("create account by identity %s: %w", provider, err)
+
+	account, err = store.CreateAccountWithIdentity(ctx, provider, subject, diezaUID, displayName)
+	if err == nil {
+		return account, nil
 	}
-	return account, nil
+
+	if errors.Is(err, db.ErrIdentityTaken) || errors.Is(err, db.ErrDiezaUIDTaken) {
+		if existing, getErr := store.GetAccountByIdentity(ctx, provider, subject); getErr == nil {
+			return existing, nil
+		}
+	}
+
+	if errors.Is(err, db.ErrDiezaUIDTaken) && diezaUID != nil {
+		existing, getErr := store.GetAccountByDiezaUID(ctx, *diezaUID)
+		if getErr == nil && existing != nil {
+			bound, bindErr := store.BindIdentity(ctx, existing.ID, provider, subject)
+			if bindErr != nil {
+				slog.ErrorContext(ctx, "bind identity after dieza_uid collision failed",
+					"provider", provider, "subject", subject, "account_id", existing.ID, "err", bindErr)
+				return nil, fmt.Errorf("bind identity %s/%s to account %d: %w", provider, subject, existing.ID, bindErr)
+			}
+			if bound {
+				return existing, nil
+			}
+			if acc, reErr := store.GetAccountByIdentity(ctx, provider, subject); reErr == nil {
+				return acc, nil
+			}
+			slog.ErrorContext(ctx, "identity conflict after dieza_uid collision",
+				"provider", provider, "subject", subject, "account_id", existing.ID)
+			return nil, fmt.Errorf("bind identity %s/%s to account %d: %w", provider, subject, existing.ID, db.ErrIdentityTaken)
+		}
+		if errors.Is(getErr, db.ErrNotFound) {
+			released, relErr := store.ReleaseDeletedDiezaUID(ctx, *diezaUID)
+			if relErr != nil {
+				slog.ErrorContext(ctx, "release deleted dieza_uid failed",
+					"provider", provider, "subject", subject, "dieza_uid", *diezaUID, "err", relErr)
+				return nil, fmt.Errorf("release deleted dieza_uid %d: %w", *diezaUID, relErr)
+			}
+			if released {
+				account, err = store.CreateAccountWithIdentity(ctx, provider, subject, diezaUID, displayName)
+				if err == nil {
+					return account, nil
+				}
+				if errors.Is(err, db.ErrIdentityTaken) || errors.Is(err, db.ErrDiezaUIDTaken) {
+					if existing, reErr := store.GetAccountByIdentity(ctx, provider, subject); reErr == nil {
+						return existing, nil
+					}
+					if existing, reErr := store.GetAccountByDiezaUID(ctx, *diezaUID); reErr == nil && existing != nil {
+						if bound, bindErr := store.BindIdentity(ctx, existing.ID, provider, subject); bindErr == nil && bound {
+							return existing, nil
+						}
+					}
+				}
+			}
+		}
+	}
+
+	slog.ErrorContext(ctx, "create account by identity failed",
+		"provider", provider, "subject", subject, "err", err)
+	return nil, fmt.Errorf("create account by identity %s/%s: %w", provider, subject, err)
 }
 
 // AccountByOIDC находит или создаёт аккаунт по входу через SSO (provider "sso", subject = sub).
@@ -117,6 +216,17 @@ func (s *Service) AccountByID(ctx context.Context, accountID int64) (*db.Account
 		return nil, fmt.Errorf("account by id: %w", err)
 	}
 	return account, nil
+}
+
+// DeleteAccount мягко удаляет аккаунт и связанные данные (DELETE /api/me).
+func (s *Service) DeleteAccount(ctx context.Context, accountID int64) error {
+	if s == nil || s.db == nil {
+		return fmt.Errorf("delete account: database is nil")
+	}
+	if err := s.db.DeleteAccount(ctx, accountID); err != nil {
+		return mapNotFound(err, "delete account")
+	}
+	return nil
 }
 
 type identityProviderLister interface {

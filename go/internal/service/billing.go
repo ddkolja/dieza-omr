@@ -64,6 +64,14 @@ func (s *Service) AppStoreReceiptAccount(ctx context.Context, originalTransactio
 	return id, nil
 }
 
+// LinkAppStoreReceipt привязывает original_transaction_id к аккаунту, если он не занят другим аккаунтом.
+func (s *Service) LinkAppStoreReceipt(ctx context.Context, accountID int64, originalTransactionID string) error {
+	if err := s.db.LinkAppStoreReceipt(ctx, accountID, originalTransactionID); err != nil {
+		return fmt.Errorf("link appstore receipt: %w", err)
+	}
+	return nil
+}
+
 // GrantAppStoreEntitlementByReceipt продлевает право по чеку App Store.
 func (s *Service) GrantAppStoreEntitlementByReceipt(ctx context.Context, originalTransactionID string, until time.Time) error {
 	if err := s.db.GrantAppStoreEntitlementByReceipt(ctx, originalTransactionID, until); err != nil {

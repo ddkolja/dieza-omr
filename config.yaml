@@ -4,9 +4,12 @@
 
 OMR_PORT: "8142"
 OMR_STORAGE_PATH: "/var/lib/dieza-omr"
+OMR_STATIC_DIR: "/home/ubuntu/dieza-omr/app/static"
 OMR_BASE_URL: "https://omr.dieza.net"
 OMR_DIEZA_URL: "https://dieza.net"
+OMR_DIEZA_PROFILE_URL: "https://games.dieza.net/api/me"
 OMR_APPLE_CLIENT_ID: ""
+OMR_APPLE_BUNDLE_ID: "net.dieza.scoreomr"
 # Разрешать небезопасные cookie без флага Secure (только для локальных http:// стендов без TLS).
 OMR_ALLOW_INSECURE_COOKIES: false
 

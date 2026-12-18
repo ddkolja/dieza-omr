@@ -36,9 +36,9 @@ func main() {
 	slog.Info("connected to database", "host", dbHost, "db", dbName)
 
 	// Временное открытие распознавания всем аккаунтам; закрыть — убрать переменную и перезапустить api.
-	if os.Getenv("OMR_OPEN_ACCESS") == "1" {
+	if cfg.OpenAccess {
 		database.SetOpenAccess(true)
-		log.Printf("WARNING: OMR_OPEN_ACCESS=1 — recognition is open to every account")
+		slog.Warn("OMR_OPEN_ACCESS=true — recognition is open to every account")
 	}
 
 	// Создание API сервера

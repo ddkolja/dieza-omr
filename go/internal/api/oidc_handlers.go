@@ -64,6 +64,7 @@ type oidcState struct {
 	Nonce    string `json:"n"`
 	Verifier string `json:"v"`
 	Next     string `json:"x"`
+	App      bool   `json:"a,omitempty"`
 	Exp      int64  `json:"e"`
 }
 
@@ -158,7 +159,7 @@ func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: oidcStateCookie, Path: "/auth", MaxAge: int(oidcStateTTL.Seconds()), HttpOnly: true, Secure: s.cookieSecure(), SameSite: http.SameSiteLaxMode,
-		Value: s.sealState(oidcState{State: state, Nonce: nonce, Verifier: verifier, Next: safeNext(r.URL.Query().Get("next")), Exp: time.Now().Add(oidcStateTTL).Unix()}),
+		Value: s.sealState(oidcState{State: state, Nonce: nonce, Verifier: verifier, Next: safeNext(r.URL.Query().Get("next")), App: r.URL.Query().Get("app") == "1", Exp: time.Now().Add(oidcStateTTL).Unix()}),
 	})
 	http.Redirect(w, r, u, http.StatusFound)
 }
@@ -217,8 +218,22 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	acc, err := accounts.AccountByOIDC(r.Context(), cl.Subject, cl.Email, cl.EmailVerified, cl.Name)
 	if err != nil {
-		log.Printf("oidc callback: аккаунт: %v", err)
+		slog.ErrorContext(r.Context(), "oidc callback account lookup failed",
+			slog.String("request_id", middleware.GetReqID(r.Context())),
+			slog.String("provider", "sso"),
+			slog.String("subject", cl.Subject),
+			slog.String("err", err.Error()),
+		)
 		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if st.App {
+		tok := s.newToken(acc)
+		if tok == "" {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		http.Redirect(w, r, "scoreomr://auth?token="+url.QueryEscape(tok), http.StatusFound)
 		return
 	}
 	s.setAccountCookie(w, acc.ID)

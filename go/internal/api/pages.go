@@ -3,32 +3,26 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
 	"time"
 
 	"dieza-omr/internal/db"
+	"dieza-omr/internal/service"
+	"github.com/go-chi/chi/v5/middleware"
 )
-
-// staticDir — каталог статики; OMR_STATIC_DIR переопределяет путь (локальная разработка).
-func staticDir() string {
-	if d := os.Getenv("OMR_STATIC_DIR"); d != "" {
-		return d
-	}
-	return "/home/ubuntu/dieza-omr/app/static"
-}
 
 // handlePrivacy и handleSupport отдают страницы без входа.
 func (s *Server) handlePrivacy(w http.ResponseWriter, r *http.Request) {
-	http.ServeFile(w, r, staticDir()+"/privacy.html")
+	http.ServeFile(w, r, s.staticDir()+"/privacy.html")
 }
 
 func (s *Server) handleSupport(w http.ResponseWriter, r *http.Request) {
-	http.ServeFile(w, r, staticDir()+"/support.html")
+	http.ServeFile(w, r, s.staticDir()+"/support.html")
 }
 
 // handleSupportPost принимает обращение из формы поддержки.
@@ -57,17 +51,32 @@ type accountMeReader interface {
 
 // handleAPIMe — ответ для приложения.
 func (s *Server) handleAPIMe(w http.ResponseWriter, r *http.Request) {
-	s.writeAPIMe(w, r, s.svc)
+	account := r.Context().Value(ctxKeyAccount).(*db.Account)
+	appStoreEntitled := s.syncAppStoreHeader(r.Context(), account.ID, r)
+	s.writeAPIMeWithHeader(w, r, s.svc, appStoreEntitled)
 }
 
 func (s *Server) writeAPIMe(w http.ResponseWriter, r *http.Request, reader accountMeReader) {
+	s.writeAPIMeWithHeader(w, r, reader, false)
+}
+
+func (s *Server) writeAPIMeWithHeader(w http.ResponseWriter, r *http.Request, reader accountMeReader, appStoreEntitled bool) {
 	account := r.Context().Value(ctxKeyAccount).(*db.Account)
 	ctx := r.Context()
 
-	entitled, err := reader.Entitled(ctx, account.ID)
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
+	entitled := appStoreEntitled
+	if !entitled {
+		var err error
+		entitled, err = reader.Entitled(ctx, account.ID)
+		if err != nil {
+			slog.ErrorContext(ctx, "entitled lookup failed",
+				slog.String("request_id", middleware.GetReqID(ctx)),
+				slog.Int64("account_id", account.ID),
+				slog.String("err", err.Error()),
+			)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
 	}
 	methods, err := reader.IdentityProviders(ctx, account.ID)
 	if err != nil {
@@ -90,6 +99,32 @@ func (s *Server) writeAPIMe(w http.ResponseWriter, r *http.Request, reader accou
 	}); err != nil {
 		slog.Warn("encode /api/me response", "account_id", account.ID, "err", err)
 	}
+}
+
+// handleDeleteMe мягко удаляет аккаунт и его проекты (DELETE /api/me для ScoreOMR).
+func (s *Server) handleDeleteMe(w http.ResponseWriter, r *http.Request) {
+	account := r.Context().Value(ctxKeyAccount).(*db.Account)
+	ctx := r.Context()
+
+	if err := s.deleteAccount(ctx, account.ID); err != nil {
+		if errors.Is(err, service.ErrNotFound) {
+			http.Error(w, `{"detail":"Аккаунт не найден"}`, http.StatusNotFound)
+			return
+		}
+		slog.ErrorContext(ctx, "delete account failed",
+			slog.String("request_id", middleware.GetReqID(ctx)),
+			slog.Int64("account_id", account.ID),
+			slog.String("err", err.Error()),
+		)
+		http.Error(w, `{"detail":"Не удалось удалить аккаунт"}`, http.StatusInternalServerError)
+		return
+	}
+
+	http.SetCookie(w, &http.Cookie{
+		Name: CookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.cookieSecure(), SameSite: http.SameSiteLaxMode,
+	})
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write([]byte(`{"ok":true}`))
 }
 
 func simplePage(w http.ResponseWriter, body string) {
