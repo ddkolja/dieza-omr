@@ -59,22 +59,31 @@ func (w *Worker) Run(ctx context.Context) {
 			log.Printf("worker %s stopping", w.workerID)
 			return
 		default:
-			if err := w.processNext(ctx); err != nil {
+			processed, err := w.processNext(ctx)
+			if err != nil {
 				log.Printf("process error: %v", err)
 			}
-			time.Sleep(1 * time.Second)
+			if processed {
+				continue
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(1 * time.Second):
+			}
 		}
 	}
 }
 
 // processNext берёт и обрабатывает одну задачу.
-func (w *Worker) processNext(ctx context.Context) error {
+// Возвращает processed=true, если задача была взята из очереди (независимо от исхода обработки).
+func (w *Worker) processNext(ctx context.Context) (bool, error) {
 	run, err := w.db.DequeueRun(ctx, w.workerID)
 	if errors.Is(err, db.ErrNotFound) {
-		return nil // нет задач
+		return false, nil // нет задач
 	}
 	if err != nil {
-		return fmt.Errorf("dequeue run: %w", err)
+		return false, fmt.Errorf("dequeue run: %w", err)
 	}
 
 	log.Printf("processing run %d for score %s (pages %v)", run.ID, run.ScoreID, run.Pages)
@@ -82,13 +91,13 @@ func (w *Worker) processNext(ctx context.Context) error {
 	score, err := w.db.GetScoreSource(ctx, run.ScoreID)
 	if err != nil {
 		w.complete(ctx, run.ID, "error", ptr(err.Error()))
-		return fmt.Errorf("get score: %w", err)
+		return true, fmt.Errorf("get score: %w", err)
 	}
 
 	runDir := filepath.Join(w.storagePath, "runs", strconv.FormatInt(run.ID, 10))
 	if err := os.MkdirAll(runDir, 0755); err != nil {
 		w.complete(ctx, run.ID, "error", ptr(err.Error()))
-		return fmt.Errorf("create run dir: %w", err)
+		return true, fmt.Errorf("create run dir: %w", err)
 	}
 
 	// Источники старого формата (<sha256> без расширения) домигрируются лениво:
@@ -96,7 +105,7 @@ func (w *Worker) processNext(ctx context.Context) error {
 	migrated, err := filestore.Ensure(ctx, w.db, score.SourcePath)
 	if err != nil {
 		w.complete(ctx, run.ID, "error", ptr(err.Error()))
-		return fmt.Errorf("migrate source: %w", err)
+		return true, fmt.Errorf("migrate source: %w", err)
 	}
 	if migrated != score.SourcePath {
 		log.Printf("source migrated: %s -> %s", score.SourcePath, migrated)
@@ -104,21 +113,21 @@ func (w *Worker) processNext(ctx context.Context) error {
 	}
 
 	if isOMRFile(score.SourcePath) {
-		return w.processOMR(ctx, run.ID, score.SourcePath, score.Title, runDir)
+		return true, w.processOMR(ctx, run.ID, score.SourcePath, score.Title, runDir)
 	}
 
 	switch engine := engines.Normalize(run.Engine); {
 	case engines.IsExternal(engine):
-		return w.processExternal(ctx, run, engine, score.SourcePath, runDir)
+		return true, w.processExternal(ctx, run, engine, score.SourcePath, runDir)
 	}
 
 	if err := checkModelAvailable(); err != nil {
 		msg := "ML-модель не найдена: " + err.Error()
 		w.complete(ctx, run.ID, "error", ptr(msg))
-		return fmt.Errorf("%s", msg)
+		return true, fmt.Errorf("%s", msg)
 	}
 
-	return w.processImage(ctx, run.ID, run.ScoreID, score.SourcePath, score.Title, run.Pages, runDir)
+	return true, w.processImage(ctx, run.ID, run.ScoreID, score.SourcePath, score.Title, run.Pages, runDir)
 }
 
 // checkModelAvailable — модель существует на диске.

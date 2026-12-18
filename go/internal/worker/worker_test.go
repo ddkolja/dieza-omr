@@ -42,7 +42,11 @@ func TestProcessNextMigratesLegacySource(t *testing.T) {
 	w := New(d, "worker-test", storage)
 	// Внешний движок без OMR_ENGINE_MUSVIT_CMD завершает запуск ошибкой,
 	// но домиграция источника обязана случиться до этого.
-	if err := w.processNext(ctx); err == nil {
+	processed, err := w.processNext(ctx)
+	if !processed {
+		t.Fatal("run was dequeued, processed must be true")
+	}
+	if err == nil {
 		t.Fatal("unconfigured external engine must fail")
 	}
 
@@ -74,7 +78,10 @@ func TestProcessNextRejectsUnknownSourceFormat(t *testing.T) {
 	}
 
 	w := New(d, "worker-test", storage)
-	err := w.processNext(ctx)
+	processed, err := w.processNext(ctx)
+	if !processed {
+		t.Fatal("run was dequeued, processed must be true")
+	}
 	if err == nil || !strings.Contains(err.Error(), "неизвестный формат") {
 		t.Fatalf("err = %v, want unknown-format diagnostic", err)
 	}
@@ -97,8 +104,12 @@ func TestProcessNextRejectsUnknownSourceFormat(t *testing.T) {
 func TestProcessNextEmptyQueueIsNotAnError(t *testing.T) {
 	d := dbtest.Open(t)
 	w := New(d, "worker-test", t.TempDir())
-	if err := w.processNext(context.Background()); err != nil {
+	processed, err := w.processNext(context.Background())
+	if err != nil {
 		t.Fatalf("empty queue must be quiet, got %v", err)
+	}
+	if processed {
+		t.Fatal("empty queue must report processed == false")
 	}
 }
 
@@ -108,8 +119,8 @@ func TestProcessNextReportsDatabaseErrors(t *testing.T) {
 	w := New(d, "worker-test", t.TempDir())
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := w.processNext(ctx); err == nil {
-		t.Fatal("a database failure must not be reported as an empty queue")
+	if processed, err := w.processNext(ctx); err == nil || processed {
+		t.Fatalf("a database failure must not be reported as an empty queue (processed=%v, err=%v)", processed, err)
 	}
 }
 
