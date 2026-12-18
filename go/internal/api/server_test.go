@@ -222,6 +222,47 @@ func TestUploadStoresSourceWithExtension(t *testing.T) {
 	if _, err := os.Stat(sourcePath); err != nil {
 		t.Fatalf("stored source missing: %v", err)
 	}
+	want, err := os.ReadFile(filepath.Join(repoRoot, scorePDF))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("stored source differs from uploaded PDF (got %d bytes, want %d)", len(got), len(want))
+	}
+	info, err := os.Stat(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o644 {
+		t.Fatalf("stored source mode = %o, want 644", perm)
+	}
+	if leftovers := uploadLeftovers(t, s.storage); len(leftovers) != 0 {
+		t.Fatalf("leftover upload files in storage: %v", leftovers)
+	}
+}
+
+// uploadLeftovers возвращает пути файлов с префиксом upload- или .tmp в хранилище.
+func uploadLeftovers(t *testing.T, root string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		name := d.Name()
+		if !d.IsDir() && (strings.HasPrefix(name, "upload-") || strings.HasPrefix(name, ".tmp")) {
+			out = append(out, path)
+		}
+		return nil
+	})
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return out
 }
 
 func TestDuplicateUploadMigratesLegacySource(t *testing.T) {
@@ -253,6 +294,9 @@ func TestDuplicateUploadMigratesLegacySource(t *testing.T) {
 	}
 	if _, err := os.Stat(stored); err != nil {
 		t.Fatalf("migrated file missing: %v", err)
+	}
+	if leftovers := uploadLeftovers(t, s.storage); len(leftovers) != 0 {
+		t.Fatalf("leftover upload files after duplicate: %v", leftovers)
 	}
 }
 

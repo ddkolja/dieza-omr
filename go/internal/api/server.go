@@ -38,6 +38,9 @@ type Server struct {
 
 	previewMu      sync.Mutex
 	previewFlights map[string]*previewFlight
+
+	// ocrSem ограничивает число одновременно идущих OCR шапки (максимум 2).
+	ocrSem chan struct{}
 }
 
 type previewFlight struct {
@@ -52,6 +55,7 @@ func New(cfg *config.Config, database *db.DB) *Server {
 		router:     chi.NewRouter(),
 		oidc:       newOIDCClient(cfg),
 		oidcLegacy: newLegacyOIDCClient(cfg),
+		ocrSem:     make(chan struct{}, 2),
 	}
 	s.setupRoutes()
 	return s

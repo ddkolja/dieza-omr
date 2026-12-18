@@ -48,6 +48,21 @@ func tempoWords() []string {
 	return tempoWordsList
 }
 
+// enqueueHeaderOCR запускает OCR шапки, если есть свободный слот (максимум 2
+// одновременно); при переполнении очереди OCR пропускается с записью в лог.
+// Nil-канал (нулевой Server{}) означает пропуск.
+func (s *Server) enqueueHeaderOCR(scoreID, path string, isPDF bool) {
+	select {
+	case s.ocrSem <- struct{}{}:
+		go func() {
+			defer func() { <-s.ocrSem }()
+			s.ocrScoreHeader(context.Background(), scoreID, path, isPDF)
+		}()
+	default:
+		log.Printf("passport %s: OCR queue full, skipped", scoreID)
+	}
+}
+
 // ocrScoreHeader читает шапку первой страницы (название, композитор, автор слов)
 // и обновляет score. Вызывается асинхронно после загрузки; ошибки не мешают загрузке.
 func (s *Server) ocrScoreHeader(ctx context.Context, scoreID, sourcePath string, isPDF bool) {
