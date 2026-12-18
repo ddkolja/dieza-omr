@@ -5,9 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"image"
-	_ "image/jpeg"
 	"image/png"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -19,7 +18,9 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"dieza-omr/internal/db"
+	"dieza-omr/internal/filestore"
 	"dieza-omr/internal/knowledge"
+	"dieza-omr/internal/media"
 	"dieza-omr/internal/service"
 )
 
@@ -51,46 +52,35 @@ func tempoWords() []string {
 // ocrScoreHeader читает шапку первой страницы (название, композитор, автор слов)
 // и обновляет score. Вызывается асинхронно после загрузки; ошибки не мешают загрузке.
 func (s *Server) ocrScoreHeader(ctx context.Context, scoreID, sourcePath string, isPDF bool) {
-	log.Printf("passport %s: goroutine entered", scoreID)
+	slog.InfoContext(ctx, "passport header ocr started", "score_id", scoreID, "pdf", isPDF)
 	defer func() {
-		if r := recover(); r != nil {
-			log.Printf("passport %s: PANIC: %v", scoreID, r)
+		if rec := recover(); rec != nil {
+			slog.ErrorContext(ctx, "passport header ocr recovered from panic", "score_id", scoreID, "panic", rec)
 		}
 	}()
 	work, err := os.MkdirTemp("", "omr-passport-")
 	if err != nil {
-		log.Printf("passport %s: mkdir: %v", scoreID, err)
+		slog.WarnContext(ctx, "passport mkdir temp failed", "score_id", scoreID, "err", err)
 		return
 	}
 	defer os.RemoveAll(work)
 
-	log.Printf("passport %s: start (pdf=%v, src=%s)", scoreID, isPDF, sourcePath)
-	page := filepath.Join(work, "p1.png")
+	if !isPDF {
+		isPDF = filestore.IsPDFByMagic(sourcePath)
+	}
+	imgPath := sourcePath
 	if isPDF {
-		out := exec.CommandContext(ctx, "pdftoppm", "-png", "-singlefile", "-f", "1", "-l", "1", "-r", "200", sourcePath, strings.TrimSuffix(page, ".png"))
-		if err := out.Run(); err != nil {
-			log.Printf("passport %s: pdftoppm: %v", scoreID, err)
+		page := filepath.Join(work, "p1.png")
+		if err := media.RenderPDFPage(ctx, sourcePath, 1, page, 200, false); err != nil {
+			slog.WarnContext(ctx, "passport pdf render failed", "score_id", scoreID, "err", err)
 			return
 		}
-	} else {
-		data, err := os.ReadFile(sourcePath)
-		if err != nil {
-			return
-		}
-		if os.WriteFile(page, data, 0644) != nil {
-			return
-		}
+		imgPath = page
 	}
 
-	f, err := os.Open(page)
+	img, _, err := media.DecodeImage(imgPath)
 	if err != nil {
-		log.Printf("passport %s: open render: %v", scoreID, err)
-		return
-	}
-	img, _, err := image.Decode(f)
-	f.Close()
-	if err != nil {
-		log.Printf("passport %s: decode: %v", scoreID, err)
+		slog.WarnContext(ctx, "passport decode image failed", "score_id", scoreID, "err", err)
 		return
 	}
 	b := img.Bounds()
@@ -106,29 +96,32 @@ func (s *Server) ocrScoreHeader(ctx context.Context, scoreID, sourcePath string,
 	crop := filepath.Join(work, "header.png")
 	cf, err := os.Create(crop)
 	if err != nil {
-		log.Printf("passport %s: crop create: %v", scoreID, err)
+		slog.WarnContext(ctx, "passport crop create failed", "score_id", scoreID, "err", err)
 		return
 	}
-	if png.Encode(cf, top) != nil {
-		log.Printf("passport %s: crop encode: %v", scoreID, err)
-		cf.Close()
+	if err := png.Encode(cf, top); err != nil {
+		slog.WarnContext(ctx, "passport crop encode failed", "score_id", scoreID, "err", err)
+		// Best-effort close on PNG encode error.
+		_ = cf.Close()
 		return
 	}
-	cf.Close()
+	if err := cf.Close(); err != nil {
+		slog.WarnContext(ctx, "passport crop close failed", "score_id", scoreID, "err", err)
+		return
+	}
 
 	out, err := exec.CommandContext(ctx, "tesseract", crop, "stdout", "-l", "rus+eng", "--psm", "6").Output()
 	if err != nil {
-		log.Printf("passport %s: tesseract: %v", scoreID, err)
+		slog.WarnContext(ctx, "passport tesseract failed", "score_id", scoreID, "err", err)
 		return
 	}
-	log.Printf("passport %s: raw=%q", scoreID, string(out))
 	composer, lyricist, tempo := parseHeaderOCR(string(out))
-	log.Printf("passport %s: parsed composer=%q lyricist=%q tempo=%q", scoreID, composer, lyricist, tempo)
+	slog.InfoContext(ctx, "passport header ocr parsed", "score_id", scoreID, "composer", composer, "lyricist", lyricist, "tempo", tempo)
 	if composer == "" && lyricist == "" && tempo == "" {
 		return
 	}
 	if err := s.svc.SetScoreHeader(ctx, scoreID, composer, lyricist, tempo); err != nil {
-		log.Printf("passport %s: save header: %v", scoreID, err)
+		slog.WarnContext(ctx, "passport save header failed", "score_id", scoreID, "err", err)
 	}
 }
 
@@ -216,10 +209,8 @@ func (s *Server) handlePassportSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Printf("patch score: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "patch score failed", err, slog.String("score_id", scoreID))
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+	s.writeJSON(w, r, http.StatusOK, map[string]bool{"ok": true})
 }

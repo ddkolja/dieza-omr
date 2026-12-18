@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -38,6 +37,8 @@ type Server struct {
 	appleKeys        []appleKey
 	appleKeysFetched time.Time
 	appleJWKSMu      sync.Mutex
+	maxUploadBytes   int64
+	uploadSvc        uploadService
 }
 
 func New(cfg *config.Config, database *db.DB) *Server {
@@ -113,7 +114,6 @@ func (s *Server) setupRoutes() {
 	s.router.Post("/api/jobs/{id}/start", s.withAuth(s.handleRecognize))
 	s.router.Post("/api/jobs/{id}/resume", s.withAuth(s.handleResume))
 	s.router.Post("/api/jobs/{id}/cancel", s.withAuth(s.handleCancel))
-	s.router.Post("/api/jobs/{id}/confirm", s.withAuth(s.handleConfirm))
 	s.router.Post("/api/jobs/{id}/passport", s.withAuth(s.handlePassportSave))
 	s.router.Post("/api/jobs/{id}/save", s.withAuth(s.handleSaveResult))
 	s.router.Delete("/api/jobs/{id}", s.withAuth(s.handleDeleteScore))
@@ -236,8 +236,7 @@ func (s *Server) handleListScores(w http.ResponseWriter, r *http.Request) {
 
 	scores, err := s.svc.ListScores(ctx, account.ID, 100, 0)
 	if err != nil {
-		log.Printf("list scores: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "list scores failed", err, slog.Int64("account_id", account.ID))
 		return
 	}
 
@@ -274,4 +273,32 @@ func noCache(h http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-cache")
 		h.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) logError(r *http.Request, msg string, err error, attrs ...any) {
+	base := []any{
+		slog.String("request_id", middleware.GetReqID(r.Context())),
+		slog.String("path", requestPath(r)),
+		slog.String("err", err.Error()),
+	}
+	slog.ErrorContext(r.Context(), msg, append(base, attrs...)...)
+}
+
+func (s *Server) respondInternalError(w http.ResponseWriter, r *http.Request, clientMsg, logMsg string, err error, attrs ...any) {
+	s.logError(r, logMsg, err, attrs...)
+	http.Error(w, clientMsg, http.StatusInternalServerError)
+}
+
+func (s *Server) writeJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	if status != 0 && status != http.StatusOK {
+		w.WriteHeader(status)
+	}
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		slog.WarnContext(r.Context(), "encode json response failed",
+			slog.String("request_id", middleware.GetReqID(r.Context())),
+			slog.String("path", requestPath(r)),
+			slog.String("err", err.Error()),
+		)
+	}
 }

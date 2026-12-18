@@ -31,6 +31,7 @@ func Connect(databaseURL string) (*DB, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := j.Ping(ctx); err != nil {
+		// Best-effort close on failed initial ping.
 		_ = j.Close()
 		return nil, fmt.Errorf("connect to database: %w", err)
 	}

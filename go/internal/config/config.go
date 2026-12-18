@@ -31,7 +31,6 @@ type Config struct {
 	StripeWebhookSecret  string // только env
 	AppStoreSharedSecret string // только env
 	OpenAccess           bool   // только env (OMR_OPEN_ACCESS); временный открытый доступ
-	ModelPath            string // путь к ONNX-модели U-Net (только env)
 
 	// Единый вход SSO (OIDC). SSOMode: legacy — прежние механизмы входа, oidc — вход через sso.dieza.net.
 	BaseURL          string
@@ -123,7 +122,6 @@ func Load() (*Config, error) {
 		StripeSecretKey:      os.Getenv("STRIPE_SECRET_KEY"),
 		StripeWebhookSecret:  os.Getenv("STRIPE_WEBHOOK_SECRET"),
 		AppStoreSharedSecret: os.Getenv("APPSTORE_SHARED_SECRET"),
-		ModelPath:            os.Getenv("OMR_MODEL_PATH"),
 
 		BaseURL:              file.BaseURL,
 		SSOMode:              file.SSOMode,

@@ -98,3 +98,10 @@ func TestVocalRange(t *testing.T) {
 		t.Fatalf("VocalRange(tenor) = (%d,%d), want (47,72)", *lo, *hi)
 	}
 }
+
+func TestLoadMissingDoesNotPanic(t *testing.T) {
+	var out map[string]any
+	if load("does-not-exist", &out) {
+		t.Fatal("expected load of missing data to return false without panicking")
+	}
+}

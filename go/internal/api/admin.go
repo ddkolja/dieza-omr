@@ -3,7 +3,7 @@ package api
 import (
 	"fmt"
 	"html"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -25,22 +25,19 @@ func (s *Server) handleAdminAccess(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	grants, err := s.svc.ActiveGrants(ctx)
 	if err != nil {
-		log.Printf("admin access: grants: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "admin access grants failed", err)
 		return
 	}
 	promos, err := s.svc.PromoCodes(ctx)
 	if err != nil {
-		log.Printf("admin access: promos: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "admin access promos failed", err)
 		return
 	}
 	var found []db.AccountMatch
 	if q != "" {
 		found, err = s.svc.SearchAccounts(ctx, q, 20)
 		if err != nil {
-			log.Printf("admin access: search: %v", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			s.respondInternalError(w, r, "internal error", "admin access search failed", err)
 			return
 		}
 	}
@@ -158,7 +155,7 @@ func (s *Server) handleAdminGrant(w http.ResponseWriter, r *http.Request) {
 	var msg string
 	switch {
 	case err != nil:
-		log.Printf("admin grant: account %d: %v", uid, err)
+		s.logError(r, "admin grant failed", err, slog.Int64("target_account_id", uid))
 		msg = fmt.Sprintf("Ошибка: не удалось обновить доступ #%d", uid)
 	case days > 0:
 		msg = fmt.Sprintf("Пользователю #%d открыто на %d дн.", uid, days)
@@ -187,7 +184,7 @@ func (s *Server) handleAdminPromo(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	msg := "Код создан"
 	if err := s.svc.CreatePromoCode(ctx, code, days, maxUses, note); err != nil {
-		log.Printf("admin promo: %v", err)
+		s.logError(r, "admin promo create failed", err)
 		msg = "Ошибка: не удалось создать код (возможно, такой уже есть)"
 	}
 	http.Redirect(w, r, "/admin/access?msg="+url.QueryEscape(msg), http.StatusSeeOther)
@@ -210,7 +207,7 @@ func (s *Server) handleAdminPromoToggle(w http.ResponseWriter, r *http.Request) 
 
 	ctx := r.Context()
 	if err := s.svc.SetPromoActive(ctx, code, active); err != nil {
-		log.Printf("admin promo toggle: %v", err)
+		s.logError(r, "admin promo toggle failed", err)
 	}
 	http.Redirect(w, r, "/admin/access", http.StatusSeeOther)
 }

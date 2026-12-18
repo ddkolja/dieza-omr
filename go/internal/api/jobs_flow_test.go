@@ -51,14 +51,14 @@ func (f flowStack) card(t *testing.T, c *http.Cookie) map[string]any {
 	return card
 }
 
-func TestRunLifecycleCancelResumeConfirm(t *testing.T) {
+func TestRunLifecycleCancelResume(t *testing.T) {
 	f := newFlow(t)
 	f.h.start(t, f.owner, f.job.ID, selectPages).want(t, 202)
 	if st := f.card(t, f.owner)["status"]; st != "queued" {
 		t.Fatalf("status after start = %v", st)
 	}
 
-	// Чужой аккаунт не может ни остановить, ни возобновить, ни подтвердить чужой запуск.
+	// Чужой аккаунт не может ни остановить, ни возобновить чужой запуск.
 	runID := f.runID(t)
 	runPath := func(action string) string { return "/api/jobs/" + f.job.ID + "/" + action }
 	f.h.request(t, "POST", "/api/jobs/"+itoa(runID)+"/cancel", f.other, "application/json", nil).want(t, 404)
@@ -86,23 +86,8 @@ func TestRunLifecycleCancelResumeConfirm(t *testing.T) {
 	}
 	f.h.request(t, "POST", runPath("resume"), f.owner, "application/json", nil).want(t, 404) // прерванных больше нет
 
-	// Подтверждение паспорта возможно только в статусе confirm.
-	f.h.request(t, "POST", runPath("confirm"), f.owner, "application/json", strings.NewReader(`{}`)).want(t, 409)
-	f.setRun(t, runID, "confirm")
-	f.h.request(t, "POST", runPath("confirm"), f.other, "application/json", strings.NewReader(`{}`)).want(t, 409)
-	f.h.request(t, "POST", "/api/jobs/"+itoa(runID)+"/confirm", f.other, "application/json", strings.NewReader(`{}`)).want(t, 404)
-	f.h.request(t, "POST", runPath("confirm"), f.owner, "application/json", strings.NewReader(`{bad json`)).want(t, 400)
-	body := `{"title":"It's a \"test\"","meter":"3/4","fifths":-2}`
-	f.h.request(t, "POST", runPath("confirm"), f.owner, "application/json", strings.NewReader(body)).want(t, 200)
-	card := f.card(t, f.owner)
-	if card["status"] != "queued" {
-		t.Fatalf("status after confirm = %v", card["status"])
-	}
-	passport, _ := card["passport"].(map[string]any)
-	if passport["title"] != `It's a "test"` || passport["meter"] != "3/4" {
-		t.Fatalf("confirmed passport not in card: %+v", card["passport"])
-	}
-	f.h.request(t, "POST", runPath("confirm"), f.owner, "application/json", strings.NewReader(body)).want(t, 409) // двойное подтверждение
+	// Недостижимая стадия confirm удалена: endpoint /confirm больше не обслуживается.
+	f.h.request(t, "POST", runPath("confirm"), f.owner, "application/json", strings.NewReader(`{}`)).want(t, 404)
 }
 
 func itoa(n int64) string { return strings.TrimSpace(strings.Join([]string{formatInt(n)}, "")) }

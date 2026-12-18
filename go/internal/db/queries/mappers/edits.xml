@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Модуль edits: правки запусков, подтверждение паспорта, возобновление и отмена.
+  Модуль edits: правки запусков, возобновление и отмена.
   В файле только SQL и теги разметки; бизнес-логика — в Go.
-  Незавершённые статусы перечисляются в тексте: ('queued', 'running', 'confirm').
+  Незавершённые статусы перечисляются в тексте: ('queued', 'running').
   Сравнения с «&lt;» в XML экранируются.
 -->
 <mapper namespace="edits">
@@ -19,16 +19,7 @@
     FROM run r
     JOIN score s ON s.id = r.score_id
     WHERE s.id = #{score} AND s.account_id = #{account} AND s.deleted_at IS NULL
-      AND r.status IN ('queued', 'running', 'confirm')
-    ORDER BY r.queued_at DESC, r.id DESC
-    LIMIT 1
-  </select>
-
-  <select id="latest_run_id_in_status">
-    SELECT r.id AS v
-    FROM run r
-    JOIN score s ON s.id = r.score_id
-    WHERE s.id = #{score} AND s.account_id = #{account} AND s.deleted_at IS NULL AND r.status = #{status}
+      AND r.status IN ('queued', 'running')
     ORDER BY r.queued_at DESC, r.id DESC
     LIMIT 1
   </select>
@@ -47,14 +38,7 @@
   <update id="cancel_run">
     UPDATE run
     SET status = 'canceled', error = #{reason}, finished_at = now(), locked_by = NULL
-    WHERE id = #{run} AND status IN ('queued', 'running', 'confirm')
-  </update>
-
-  <update id="confirm_run">
-    UPDATE run
-    SET passport_confirmed = #{passport}::jsonb, status = 'queued', progress = 0,
-        error = NULL, locked_by = NULL, locked_at = NULL
-    WHERE id = #{run} AND status = 'confirm'
+    WHERE id = #{run} AND status IN ('queued', 'running')
   </update>
 
   <select id="saved_score_source">

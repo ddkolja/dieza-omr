@@ -3,12 +3,11 @@ package api
 import (
 	"bytes"
 	"context"
-	"dieza-omr/internal/engines"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"mime"
 	"net/http"
 	"os"
@@ -19,6 +18,8 @@ import (
 	"time"
 
 	"dieza-omr/internal/db"
+	"dieza-omr/internal/engines"
+	"dieza-omr/internal/media"
 	"dieza-omr/internal/service"
 	"dieza-omr/internal/worker"
 	"github.com/go-chi/chi/v5"
@@ -125,11 +126,11 @@ func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID s
 	var passportObj any = nil
 	if !passportConfirmed.Empty() {
 		if err := passportConfirmed.Unmarshal(&passportObj); err != nil {
-			log.Printf("job %s: decode confirmed passport: %v", scoreID, err)
+			slog.WarnContext(ctx, "decode confirmed passport failed", "score_id", scoreID, "err", err)
 		}
 	} else if !passport.Empty() {
 		if err := passport.Unmarshal(&passportObj); err != nil {
-			log.Printf("job %s: decode passport: %v", scoreID, err)
+			slog.WarnContext(ctx, "decode passport failed", "score_id", scoreID, "err", err)
 		}
 	}
 
@@ -140,8 +141,6 @@ func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID s
 		stage = "В очереди"
 	case "running":
 		stage = "Распознавание"
-	case "confirm":
-		stage = "Паспорт"
 	case "done":
 		stage = "Готово"
 	case "error":
@@ -213,7 +212,7 @@ func (s *Server) handleRecognize(w http.ResponseWriter, r *http.Request) {
 		var err error
 		entitled, err = s.svc.Entitled(ctx, account.ID)
 		if err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			s.respondInternalError(w, r, "internal error", "recognize entitlement check failed", err, slog.String("score_id", scoreID))
 			return
 		}
 	}
@@ -252,8 +251,7 @@ func (s *Server) handleRecognize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Printf("recognize: load page count: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "recognize load page count failed", err, slog.String("score_id", scoreID))
 		return
 	}
 
@@ -299,8 +297,7 @@ func (s *Server) handleRecognize(w http.ResponseWriter, r *http.Request) {
 
 	// Отменяем предыдущий незавершённый run для этой партитуры
 	if err := s.svc.CancelActiveRuns(ctx, account.ID, scoreID, "Заменено новым запуском"); err != nil {
-		log.Printf("recognize: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "recognize cancel active runs failed", err, slog.String("score_id", scoreID))
 		return
 	}
 
@@ -320,8 +317,7 @@ func (s *Server) handleRecognize(w http.ResponseWriter, r *http.Request) {
 	// Создание задачи
 	_, err = s.svc.EnqueueRun(ctx, scoreID, pages, worker.EngineVersion, engine, overrides)
 	if err != nil {
-		log.Printf("enqueue run: %v", err)
-		http.Error(w, "failed to enqueue", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "failed to enqueue", "enqueue run failed", err, slog.String("score_id", scoreID))
 		return
 	}
 
@@ -335,21 +331,19 @@ func (s *Server) handleRecognize(w http.ResponseWriter, r *http.Request) {
 func (s *Server) writeJobCard(w http.ResponseWriter, r *http.Request, account *db.Account, scoreID string) {
 	job, err := s.jobResponse(r.Context(), account, scoreID)
 	if err != nil {
-		jobError(w, err)
+		s.jobError(w, r, err)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(job)
+	s.writeJSON(w, r, http.StatusOK, job)
 }
 
 // jobError отвечает на ошибку jobResponse: 404 для «нет такой партитуры», 500 для сбоев БД.
-func jobError(w http.ResponseWriter, err error) {
+func (s *Server) jobError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, errScoreNotFound) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
-	log.Printf("job card: %v", err)
-	http.Error(w, "internal error", http.StatusInternalServerError)
+	s.respondInternalError(w, r, "internal error", "job card failed", err)
 }
 
 // handleGetRun возвращает карточку работы по score ID (UUID).
@@ -360,12 +354,11 @@ func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 
 	job, err := s.jobResponse(ctx, account, idParam)
 	if err != nil {
-		jobError(w, err)
+		s.jobError(w, r, err)
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(job)
+	s.writeJSON(w, r, http.StatusOK, job)
 }
 
 // handlePreview отдаёт превью страницы.
@@ -388,8 +381,7 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Printf("preview: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "preview source lookup failed", err, slog.String("score_id", idParam))
 		return
 	}
 
@@ -405,51 +397,12 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Генерация превью
-	if err := generatePreview(sourcePath, page, previewPath, thumbnail); err != nil {
-		log.Printf("generate preview: %v", err)
-		http.Error(w, "failed to generate preview", http.StatusInternalServerError)
+	if err := media.RenderPreview(ctx, sourcePath, page, previewPath, thumbnail); err != nil {
+		s.respondInternalError(w, r, "failed to generate preview", "generate preview failed", err, slog.String("score_id", idParam), slog.Int("page", page))
 		return
 	}
 
 	http.ServeFile(w, r, previewPath)
-}
-
-// isPDFByMagic — файл в хранилище без расширения, определяем тип по магическим байтам.
-func isPDFByMagic(path string) bool {
-	f, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	buf := make([]byte, 5)
-	if _, err := f.Read(buf); err != nil {
-		return false
-	}
-	return string(buf) == "%PDF-"
-}
-
-// generatePreview создаёт превью страницы.
-func generatePreview(sourcePath string, page int, outPath string, thumbnail bool) error {
-	isPDF := isPDFByMagic(sourcePath)
-	var cmd *exec.Cmd
-	if isPDF {
-		dpi := 150
-		if thumbnail {
-			dpi = 72
-		}
-		base := strings.TrimSuffix(outPath, ".jpg")
-		cmd = exec.Command("pdftoppm", "-jpeg", "-singlefile",
-			"-f", strconv.Itoa(page), "-l", strconv.Itoa(page),
-			"-r", strconv.Itoa(dpi), sourcePath, base)
-	} else {
-		// Изображение: ресайз через ImageMagick
-		resize := "1200x"
-		if thumbnail {
-			resize = "300x"
-		}
-		cmd = exec.Command("convert", sourcePath, "-resize", resize, outPath)
-	}
-	return cmd.Run()
 }
 
 type reviewInfoReader interface {
@@ -483,8 +436,7 @@ func (s *Server) writeReviewInfo(w http.ResponseWriter, r *http.Request, reader 
 		http.Error(w, "score not found", http.StatusNotFound)
 		return
 	} else if err != nil {
-		log.Printf("review info: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "review info score lookup failed", err, slog.String("score_id", idParam))
 		return
 	}
 
@@ -494,8 +446,7 @@ func (s *Server) writeReviewInfo(w http.ResponseWriter, r *http.Request, reader 
 		return
 	}
 	if err != nil {
-		log.Printf("review info: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "review info latest run lookup failed", err, slog.String("score_id", idParam))
 		return
 	}
 
@@ -505,8 +456,7 @@ func (s *Server) writeReviewInfo(w http.ResponseWriter, r *http.Request, reader 
 		return
 	}
 	if err != nil {
-		log.Printf("review info: find export: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "review info find export failed", err, slog.Int64("run_id", runID), slog.Int("index", idx))
 		return
 	}
 	if _, err := os.Stat(exportPath); err != nil {
@@ -515,8 +465,7 @@ func (s *Server) writeReviewInfo(w http.ResponseWriter, r *http.Request, reader 
 	}
 
 	pages := countMusicXMLPages(ctx, exportPath)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	s.writeJSON(w, r, http.StatusOK, map[string]any{
 		"key":        fmt.Sprintf("export:%d", idx),
 		"page_count": pages,
 	})
@@ -554,7 +503,6 @@ func countMusicXMLPages(ctx context.Context, musicXMLPath string) int {
 	}
 	return count
 }
-
 // handleReviewSVG отдаёт SVG для просмотра результата.
 func (s *Server) handleReviewSVG(w http.ResponseWriter, r *http.Request) {
 	account := r.Context().Value(ctxKeyAccount).(*db.Account)
@@ -574,8 +522,7 @@ func (s *Server) handleReviewSVG(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "score not found", http.StatusNotFound)
 		return
 	} else if err != nil {
-		log.Printf("review svg: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "review svg score lookup failed", err, slog.String("score_id", idParam))
 		return
 	}
 	scoreID := idParam
@@ -587,8 +534,7 @@ func (s *Server) handleReviewSVG(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Printf("review svg: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "review svg latest run lookup failed", err, slog.String("score_id", scoreID))
 		return
 	}
 
@@ -596,7 +542,11 @@ func (s *Server) handleReviewSVG(w http.ResponseWriter, r *http.Request) {
 	var exportPath string
 	switch {
 	case strings.HasPrefix(key, "export:"):
-		idx, _ := strconv.Atoi(strings.TrimPrefix(key, "export:"))
+		idx, convErr := strconv.Atoi(strings.TrimPrefix(key, "export:"))
+		if convErr != nil || idx < 0 {
+			http.Error(w, "bad key", http.StatusBadRequest)
+			return
+		}
 		exportPath, err = s.svc.RunExportPathByIndex(ctx, runID, idx)
 	case strings.HasPrefix(key, "edit:"):
 		exportPath, err = s.svc.RunEditPath(ctx, runID, strings.TrimPrefix(key, "edit:"))
@@ -611,16 +561,14 @@ func (s *Server) handleReviewSVG(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Printf("review svg: find export: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "review svg find export failed", err, slog.Int64("run_id", runID), slog.String("key", key))
 		return
 	}
 
 	// Рендер MusicXML → SVG
 	svg, err := renderMusicXMLToSVG(exportPath, page)
 	if err != nil {
-		log.Printf("render svg: %v", err)
-		http.Error(w, "failed to render", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "failed to render", "render svg failed", err, slog.String("score_id", scoreID), slog.Int("page", page))
 		return
 	}
 
@@ -645,7 +593,7 @@ func renderMusicXMLToSVG(musicXMLPath string, page int) (string, error) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		log.Printf("verovio render: %v: %s", err, strings.TrimSpace(stderr.String()))
+		slog.Warn("verovio render failed", "path", musicXMLPath, "err", err, "stderr", strings.TrimSpace(stderr.String()))
 	} else if stdout.Len() > 0 {
 		return stdout.String(), nil
 	}
@@ -676,8 +624,7 @@ func (s *Server) handleFileDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Printf("file download: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "file download lookup failed", err, slog.Int64("file_id", fileID))
 		return
 	}
 
@@ -690,21 +637,18 @@ func (s *Server) handleListEdits(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	idParam := chi.URLParam(r, "id")
 
-	w.Header().Set("Content-Type", "application/json")
 	runID, err := s.svc.LatestRunIDForAccount(ctx, account.ID, idParam)
 	if errors.Is(err, service.ErrNotFound) {
-		json.NewEncoder(w).Encode([]any{})
+		s.writeJSON(w, r, http.StatusOK, []any{})
 		return
 	}
 	if err != nil {
-		log.Printf("list edits: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "list edits latest run failed", err, slog.String("score_id", idParam))
 		return
 	}
 	rows, err := s.svc.RunEdits(ctx, runID)
 	if err != nil {
-		log.Printf("list edits: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "list edits query failed", err, slog.Int64("run_id", runID))
 		return
 	}
 
@@ -748,8 +692,7 @@ func (s *Server) handleEditDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Printf("edit download: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "edit download lookup failed", err, slog.String("edit_id", editID))
 		return
 	}
 
@@ -770,8 +713,7 @@ func (s *Server) handleEditDownload(w http.ResponseWriter, r *http.Request) {
 		data, err = packMXL(data)
 	}
 	if err != nil {
-		log.Printf("edit MXL download: %v", err)
-		http.Error(w, "failed to package edit", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "failed to package edit", "edit MXL download failed", err, slog.String("edit_id", editID))
 		return
 	}
 	w.Header().Set("Content-Type", mxlType)
@@ -788,15 +730,19 @@ func (s *Server) handleEditReview(w http.ResponseWriter, r *http.Request) {
 
 	page := 1
 	if p := r.URL.Query().Get("page"); p != "" {
-		page, _ = strconv.Atoi(p)
+		parsed, err := strconv.Atoi(p)
+		if err != nil || parsed < 1 {
+			http.Error(w, "bad page", http.StatusBadRequest)
+			return
+		}
+		page = parsed
 	}
 
 	if _, err := s.svc.ScoreSourcePath(ctx, account.ID, idParam); errors.Is(err, service.ErrNotFound) {
 		http.Error(w, "score not found", http.StatusNotFound)
 		return
 	} else if err != nil {
-		log.Printf("edit review: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "edit review score lookup failed", err, slog.String("score_id", idParam))
 		return
 	}
 
@@ -806,8 +752,7 @@ func (s *Server) handleEditReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Printf("edit review: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "edit review latest run lookup failed", err, slog.String("score_id", idParam))
 		return
 	}
 
@@ -817,14 +762,13 @@ func (s *Server) handleEditReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Printf("edit review: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "edit review path lookup failed", err, slog.Int64("run_id", runID), slog.String("edit_id", key))
 		return
 	}
 
 	svg, err := renderMusicXMLToSVG(editPath, page)
 	if err != nil {
-		http.Error(w, "failed to render", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "failed to render", "edit review render failed", err, slog.Int64("run_id", runID), slog.String("edit_id", key))
 		return
 	}
 
@@ -839,19 +783,17 @@ func (s *Server) handleSaved(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	idParam := chi.URLParam(r, "id")
 
-	w.Header().Set("Content-Type", "application/json")
 	sr, err := s.svc.SavedResult(ctx, account.ID, idParam)
 	if errors.Is(err, service.ErrNotFound) {
-		json.NewEncoder(w).Encode(map[string]any{"saved": false})
+		s.writeJSON(w, r, http.StatusOK, map[string]any{"saved": false})
 		return
 	}
 	if err != nil {
-		log.Printf("saved: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "saved result lookup failed", err, slog.String("score_id", idParam))
 		return
 	}
 
-	json.NewEncoder(w).Encode(map[string]any{
+	s.writeJSON(w, r, http.StatusOK, map[string]any{
 		"saved": map[string]any{
 			"at":          float64(sr.SavedAt.Unix()),
 			"finished_at": floatPtrTime(sr.RunFinishedAt),
@@ -870,8 +812,7 @@ func (s *Server) handleSaveResult(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "export not found", http.StatusNotFound)
 		return
 	} else if err != nil {
-		log.Printf("save result: %v", err)
-		http.Error(w, "failed to save", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "failed to save", "save result failed", err, slog.String("score_id", idParam))
 		return
 	}
 
@@ -885,8 +826,7 @@ func (s *Server) handleDeleteSaved(w http.ResponseWriter, r *http.Request) {
 	idParam := chi.URLParam(r, "id")
 
 	if err := s.svc.DeleteSavedResult(ctx, account.ID, idParam); err != nil {
-		log.Printf("delete saved: %v", err)
-		http.Error(w, "failed to delete", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "failed to delete", "delete saved result failed", err, slog.String("score_id", idParam))
 		return
 	}
 
@@ -905,8 +845,7 @@ func (s *Server) handleSavedDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Printf("saved download: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "saved download lookup failed", err, slog.String("score_id", idParam))
 		return
 	}
 
@@ -921,7 +860,12 @@ func (s *Server) handleSavedReview(w http.ResponseWriter, r *http.Request) {
 
 	page := 1
 	if p := r.URL.Query().Get("page"); p != "" {
-		page, _ = strconv.Atoi(p)
+		parsed, err := strconv.Atoi(p)
+		if err != nil || parsed < 1 {
+			http.Error(w, "bad page", http.StatusBadRequest)
+			return
+		}
+		page = parsed
 	}
 
 	filePath, err := s.svc.SavedExportPath(ctx, account.ID, idParam)
@@ -930,14 +874,13 @@ func (s *Server) handleSavedReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Printf("saved review: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "saved review lookup failed", err, slog.String("score_id", idParam))
 		return
 	}
 
 	svg, err := renderMusicXMLToSVG(filePath, page)
 	if err != nil {
-		http.Error(w, "failed to render", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "failed to render", "saved review render failed", err, slog.String("score_id", idParam), slog.Int("page", page))
 		return
 	}
 
@@ -956,13 +899,11 @@ func (s *Server) handleDeleteScore(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	} else if err != nil {
-		log.Printf("delete score: %v", err)
-		http.Error(w, "failed to delete", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "failed to delete", "delete score failed", err, slog.String("score_id", idParam))
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	s.writeJSON(w, r, http.StatusOK, map[string]any{"ok": true})
 }
 
 // handleDeleteResult удаляет результат (все exports).
@@ -973,15 +914,13 @@ func (s *Server) handleDeleteResult(w http.ResponseWriter, r *http.Request) {
 
 	// Удаляем saved
 	if err := s.svc.DeleteSavedResult(ctx, account.ID, idParam); err != nil {
-		log.Printf("delete result: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "delete result saved failed", err, slog.String("score_id", idParam))
 		return
 	}
 
 	// Отменяем все runs
 	if err := s.svc.CancelActiveRuns(ctx, account.ID, idParam, "Удалено пользователем"); err != nil {
-		log.Printf("delete result: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "delete result cancel runs failed", err, slog.String("score_id", idParam))
 		return
 	}
 
@@ -997,6 +936,5 @@ func stringPtr(s *string) string {
 
 // handleEngines — список движков распознавания для выбора перед запуском.
 func (s *Server) handleEngines(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"default": engines.Default, "engines": engines.List()})
+	s.writeJSON(w, r, http.StatusOK, map[string]any{"default": engines.Default, "engines": engines.List()})
 }

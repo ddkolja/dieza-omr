@@ -26,6 +26,21 @@
     ORDER BY source_path
   </select>
 
+  <select id="list_live_source_paths">
+    SELECT DISTINCT source_path
+    FROM score
+    WHERE deleted_at IS NULL
+    ORDER BY source_path
+  </select>
+
+  <select id="list_live_run_ids">
+    SELECT r.id AS v
+    FROM run r
+    JOIN score s ON s.id = r.score_id
+    WHERE s.deleted_at IS NULL
+    ORDER BY r.id
+  </select>
+
   <insert id="audit">
     INSERT INTO audit_log (account_id, action, target_type, target_id, details)
     VALUES (#{account}, #{action}, #{ttype}, #{tid}, #{details}::jsonb)

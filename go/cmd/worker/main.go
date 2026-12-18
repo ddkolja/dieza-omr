@@ -12,6 +12,7 @@ import (
 
 	"dieza-omr/internal/config"
 	"dieza-omr/internal/db"
+	"dieza-omr/internal/ml"
 	"dieza-omr/internal/worker"
 )
 
@@ -57,13 +58,20 @@ func main() {
 
 	// Создание и запуск worker
 	w := worker.New(database, workerID, cfg.StoragePath)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.Run(ctx)
+	}()
 
-	go w.Run(ctx)
-
-	// Ожидание сигнала
+	// Ожидание сигнала и graceful shutdown
 	<-quit
 	slog.Info("shutting down worker", "worker_id", workerID)
 	cancel()
+	<-done
 
+	if err := ml.Close(); err != nil {
+		slog.Warn("close onnx runtime", "worker_id", workerID, "err", err)
+	}
 	slog.Info("worker stopped", "worker_id", workerID)
 }

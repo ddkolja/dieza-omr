@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"image"
@@ -23,7 +24,11 @@ func main() {
 	if len(args) < 1 {
 		log.Fatal("usage: omr-debug image.jpg [image2.jpg ...]")
 	}
-	_ = *model
+	if *model != "" {
+		if err := os.Setenv("OMR_MODEL_PATH", *model); err != nil {
+			log.Fatalf("set OMR_MODEL_PATH: %v", err)
+		}
+	}
 
 	var totalSheets []*dieza.Sheet
 	for _, path := range args {
@@ -33,7 +38,7 @@ func main() {
 		}
 		fmt.Printf("=== %s: %dx%d\n", path, w, h)
 
-		cls, head, err := ml.PredictONNX(gray, h, w)
+		cls, _, err := ml.PredictONNX(context.Background(), gray, h, w)
 		if err != nil {
 			log.Fatalf("predict: %v", err)
 		}
@@ -111,8 +116,6 @@ func main() {
 				fmt.Printf("  staff %d: timesig x=%.0f\n", stID, t.Cx)
 			}
 		}
-		_ = head
-
 		sheets := dieza.ResultFromImage(clsGrid, gray, w, h)
 		for i, s := range sheets {
 			s.Number = i + 1

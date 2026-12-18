@@ -35,7 +35,6 @@
   }
   function statusText(j) {
     if (active(j)) return `${j.progress || 0}%`;
-    if (j.status === 'confirm') return 'проверка';
     if (j.status === 'error') return 'ошибка';
     if (j.exports?.length) return 'готово';
     return `${j.page_count} стр.`;
@@ -154,8 +153,6 @@
       halt.disabled = j.stage === 'Останавливаем…'; halt.onclick = stop;
       const box = document.createElement('div'); box.append(sp, big, t, halt); ph.append(box);
       $('status').textContent = j.stage || '';
-    } else if (j.status === 'confirm' && j.passport) {
-      ph.classList.add('scroll'); ph.append(passportForm(j)); $('status').textContent = 'Проверьте данные';
     } else if (['error', 'interrupted', 'canceled'].includes(j.status) && !j.exports?.length) {
       const box = document.createElement('div'); box.innerHTML = j.stage === 'Остановлено' ? '<div class="big">Остановлено</div>' : (j.status === 'canceled' ? '<div class="big">Запуск заменён</div>' : '<div class="big">Не получилось</div>');
       const t = document.createElement('div'); t.textContent = j.status === 'canceled' ? 'Запущено новое распознавание этого файла.' : j.status === 'interrupted' ? (j.stage === 'Остановлено' ? 'Распознавание остановлено. Нажмите «Распознать заново», когда будете готовы.' : 'Обработка была прервана. Нажмите «Распознать заново».') : (j.error || 'Попробуйте ещё раз или выберите другие страницы.'); box.append(t); ph.append(box);
@@ -177,61 +174,6 @@
     $('save-result').hidden = !draft || cur;
     $('discard-result').disabled = !draft; $('delete-saved').disabled = !saved; $('delete-file').disabled = run;
     renderDownloads();
-  }
-
-  /* ---------- passport: what the engine understood from the opening page, confirmed by the user ---------- */
-  const KEYS = [[-7, 'C♭', 'a♭'], [-6, 'G♭', 'e♭'], [-5, 'D♭', 'b♭'], [-4, 'A♭', 'f'], [-3, 'E♭', 'c'], [-2, 'B♭', 'g'],
-    [-1, 'F', 'd'], [0, 'C', 'a'], [1, 'G', 'e'], [2, 'D', 'b'], [3, 'A', 'f♯'], [4, 'E', 'c♯'], [5, 'B', 'g♯'], [6, 'F♯', 'd♯'], [7, 'C♯', 'a♯']];
-  function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
-  function field(label, input) { const l = el('label', 'pp-field'); l.append(el('span', null, label), input); return l; }
-  function inp(value, ph) { const i = el('input'); i.type = 'text'; i.value = value || ''; if (ph) i.placeholder = ph; return i; }
-  function passportForm(j) {
-    const p = j.passport, box = el('div', 'passport');
-    const head = el('div', 'pp-head');
-    head.append(el('div', 'pp-title', 'Проверьте, что движок понял по первой странице'),
-      el('div', 'pp-note', 'Зелёным отмечено найденное на странице, жёлтым — что найти не удалось (заполните, если знаете, или оставьте пустым). Затем нажмите «Распознать всё произведение». Смены тональности, размера и состава внутри пьесы движок найдёт сам.'));
-    const go = el('button', 'primary', 'Распознать всё произведение');
-    head.append(go); box.append(head);
-    const grid = el('div', 'pp-grid');
-    const mark = (lab, input, found) => {
-      const f = field(lab, input); f.classList.add(found ? 'pp-found' : 'pp-missing');
-      const tag = el('em', 'pp-tag', found ? 'найдено' : 'не найдено'); f.firstChild.append(' ', tag);
-      input.addEventListener('input', () => { f.classList.remove('pp-missing'); f.classList.add('pp-found'); tag.textContent = 'указано'; });
-      return f;
-    };
-    const title = inp(p.title, ''), composer = inp(p.composer, ''), lyricist = inp(p.lyricist, ''), kind = inp(p.kind_ru, '');
-    const meter = inp(p.meter, '');
-    const key = el('select');
-    for (const [f, maj, min] of KEYS) for (const [m, name] of [['major', `${maj} мажор`], ['minor', `${min} минор`]]) {
-      const o = el('option', null, `${name} (${f > 0 ? f + '♯' : f < 0 ? -f + '♭' : 'без знаков'})`); o.value = `${f}|${m}`; key.append(o);
-    }
-    key.value = `${p.fifths ?? 0}|${p.mode || 'major'}`;
-    const tempo = inp(p.tempo, ''), bpm = el('input'); bpm.type = 'number'; bpm.min = 10; bpm.max = 400; bpm.value = p.bpm || '';
-    const lang = $('language').cloneNode(true); lang.id = ''; lang.value = [...lang.options].some(o => o.value === p.language) ? p.language : 'auto';
-    grid.append(mark('Название', title, !!p.title), mark('Композитор', composer, !!p.composer), mark('Автор текста', lyricist, !!p.lyricist),
-      mark('Вид нот', kind, !!p.kind_ru), mark('Размер', meter, !!p.meter), mark('Тональность', key, p.fifths != null),
-      mark('Темп (слово)', tempo, !!p.tempo), mark('Темп, ударов в минуту', bpm, !!p.bpm), mark('Язык текста', lang, !!p.language));
-    box.append(grid);
-    const partsBox = el('div', 'pp-parts'); partsBox.append(el('div', 'pp-sub', `Партии сверху вниз (найдено: ${(p.parts || []).length})`));
-    const list = el('div', 'pp-list');
-    const addPart = v => { const row = el('div', 'pp-part'); const i = inp(v, 'Название партии'); const x = el('button', 'pl-btn small', '×'); x.type = 'button'; x.title = 'Убрать'; x.onclick = () => row.remove(); row.append(i, x); list.append(row); };
-    (p.parts || []).forEach(addPart);
-    const add = el('button', 'secondary', '+ Партия'); add.type = 'button'; add.onclick = () => addPart('');
-    partsBox.append(list, add); box.append(partsBox);
-    const go2 = el('button', 'primary', 'Распознать всё произведение'); box.append(go2);
-    const submit = async () => {
-      const [f, m] = key.value.split('|');
-      const body = { title: title.value.trim() || null, composer: composer.value.trim() || null, lyricist: lyricist.value.trim() || null,
-        kind_ru: kind.value.trim() || null, parts: [...list.querySelectorAll('input')].map(i => i.value.trim()).filter(Boolean),
-        meter: meter.value.trim() || null, fifths: +f, mode: m, tempo: tempo.value.trim() || null,
-        bpm: bpm.value ? Math.round(+bpm.value) : null, language: lang.value === 'auto' ? null : lang.value };
-      go.disabled = go2.disabled = true;
-      try { const nj = await api(`/api/jobs/${j.id}/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-        jobs = jobs.map(x => x.id === nj.id ? nj : x); setCurrent(nj, false); }
-      catch (e) { toast(e.message); go.disabled = go2.disabled = false; }
-    };
-    go.onclick = submit; go2.onclick = submit;
-    return box;
   }
 
   /* ---------- pages selection ---------- */

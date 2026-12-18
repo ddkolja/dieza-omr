@@ -38,8 +38,7 @@ func (s *Server) handleDownloadExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		slog.ErrorContext(ctx, "export path", "err", err, "run_id", runID, "export_id", exportID)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "export path failed", err, slog.Int("run_id", runID), slog.Int("export_id", exportID))
 		return
 	}
 
@@ -80,8 +79,7 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			slog.ErrorContext(ctx, "export by run and index", "err", err, "score_id", idParam, "run_id", runID, "index", index)
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			s.respondInternalError(w, r, "internal error", "export by run and index failed", err, slog.String("score_id", idParam), slog.Int64("run_id", runID), slog.Int("index", index))
 			return
 		}
 	} else {
@@ -91,8 +89,7 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			slog.ErrorContext(ctx, "export by index", "err", err, "score_id", idParam, "index", index)
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			s.respondInternalError(w, r, "internal error", "export by index failed", err, slog.String("score_id", idParam), slog.Int("index", index))
 			return
 		}
 	}

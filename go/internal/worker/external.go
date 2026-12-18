@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,7 +22,7 @@ func (w *Worker) processExternal(ctx context.Context, run *db.Run, engine, sourc
 		return err
 	}
 	outPath := filepath.Join(outDir, "score.musicxml")
-	log.Printf("run %d (%s): запуск внешнего движка на %s", run.ID, engine, filepath.Base(sourcePath))
+	w.logRun(run.ID).Info("starting external engine", "engine", engine, "source", filepath.Base(sourcePath))
 	if err := engines.Run(ctx, engine, sourcePath, outPath); err != nil {
 		w.complete(ctx, run.ID, "error", ptr(err.Error()))
 		return fmt.Errorf("external %s: %w", engine, err)
@@ -54,6 +53,11 @@ func (w *Worker) processExternal(ctx context.Context, run *db.Run, engine, sourc
 		return err
 	}
 	w.complete(ctx, run.ID, "done", nil)
-	log.Printf("run %d (%s) completed in %s: %d measures, %d notes", run.ID, engine, time.Since(started).Round(time.Millisecond), measures, notes)
+	w.logRun(run.ID).Info("external engine completed",
+		"engine", engine,
+		"duration_ms", time.Since(started).Round(time.Millisecond).Milliseconds(),
+		"measures", measures,
+		"notes", notes,
+	)
 	return nil
 }

@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -40,8 +40,7 @@ func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			log.Printf("resume: %v", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			s.respondInternalError(w, r, "internal error", "resume lookup score failed", err, slog.String("id", idParam))
 			return
 		}
 	}
@@ -51,8 +50,7 @@ func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "нет прерванной обработки", http.StatusNotFound)
 		return
 	} else if err != nil {
-		log.Printf("resume: %v", err)
-		http.Error(w, "failed to resume", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "failed to resume", "resume run failed", err, slog.String("score_id", scoreID))
 		return
 	}
 
@@ -78,8 +76,7 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			log.Printf("cancel: %v", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			s.respondInternalError(w, r, "internal error", "cancel run ref failed", err, slog.Int64("run_id", runID))
 			return
 		}
 		status, scoreID = ref.Status, ref.ScoreID
@@ -91,100 +88,23 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			log.Printf("cancel: %v", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			s.respondInternalError(w, r, "internal error", "cancel latest active run failed", err, slog.String("score_id", idParam))
 			return
 		}
 		runID, status = active.ID, active.Status
 	}
 
-	if status != "queued" && status != "running" && status != "confirm" {
+	if status != "queued" && status != "running" {
 		http.Error(w, "распознавание не идёт", http.StatusConflict)
 		return
 	}
 
 	if _, err := s.svc.CancelRun(ctx, runID, "Распознавание остановлено"); err != nil {
-		log.Printf("cancel: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "cancel run failed", err, slog.Int64("run_id", runID))
 		return
 	}
 
 	s.writeJobCard(w, r, account, scoreID)
-}
-
-// handleConfirm подтверждает паспорт первой страницы.
-func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
-	account := r.Context().Value(ctxKeyAccount).(*db.Account)
-	ctx := r.Context()
-	idParam := chi.URLParam(r, "id")
-
-	// Может быть score ID
-	var runID int64
-	if _, err := strconv.ParseInt(idParam, 10, 64); err == nil {
-		runID, _ = strconv.ParseInt(idParam, 10, 64)
-	} else {
-		var err error
-		runID, err = s.svc.LatestRunIDInStatus(ctx, account.ID, idParam, "confirm")
-		if errors.Is(err, service.ErrNotFound) {
-			http.Error(w, "паспорт не нужен", http.StatusConflict)
-			return
-		}
-		if err != nil {
-			log.Printf("confirm: %v", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-	}
-
-	ref, err := s.svc.RunRef(ctx, account.ID, runID)
-	if errors.Is(err, service.ErrNotFound) {
-		http.Error(w, "run not found", http.StatusNotFound)
-		return
-	}
-	if err != nil {
-		log.Printf("confirm: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	status, confirmScoreID := ref.Status, ref.ScoreID
-
-	if status != "confirm" {
-		http.Error(w, "паспорт уже подтверждён или распознавание не запущено", http.StatusConflict)
-		return
-	}
-
-	var body struct {
-		Title    string   `json:"title"`
-		Composer string   `json:"composer"`
-		Lyricist string   `json:"lyricist"`
-		Kind     string   `json:"kind_ru"`
-		Parts    []string `json:"parts"`
-		Meter    string   `json:"meter"`
-		Fifths   *int     `json:"fifths"`
-		Mode     string   `json:"mode"`
-		Tempo    string   `json:"tempo"`
-		BPM      *int     `json:"bpm"`
-		Language string   `json:"language"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
-		return
-	}
-
-	passportJSON, _ := json.Marshal(body)
-	if err := s.svc.ConfirmRun(ctx, runID, string(passportJSON)); errors.Is(err, service.ErrNotFound) {
-		http.Error(w, "паспорт уже подтверждён или распознавание не запущено", http.StatusConflict)
-		return
-	} else if err != nil {
-		log.Printf("confirm: %v", err)
-		http.Error(w, "failed to confirm", http.StatusInternalServerError)
-		return
-	}
-
-	if _, err := strconv.ParseInt(idParam, 10, 64); err != nil {
-		confirmScoreID = idParam // idParam — уже score ID
-	}
-	s.writeJobCard(w, r, account, confirmScoreID)
 }
 
 // handleSaveEdit сохраняет исправление ноты.
@@ -236,14 +156,13 @@ func (s *Server) handleSaveEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	editID, newNum, err := s.persistPitchEdit(ctx, runID, body.Source, body.NoteID, pitch, sourceHash, output)
 	if err != nil {
-		log.Printf("save edit: %v", err)
-		http.Error(w, "failed to save edit", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "failed to save edit", "save edit failed", err, slog.Int64("run_id", runID))
 		return
 	}
 
 	job, err := s.jobResponse(ctx, account, idParam)
 	if err != nil {
-		jobError(w, err)
+		s.jobError(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -266,7 +185,7 @@ func (s *Server) persistPitchEdit(ctx context.Context, runID int64, source, id s
 	defer func() {
 		if !keep {
 			if err := os.Remove(f.Name()); err != nil {
-				log.Printf("remove unpublished edit: %v", err)
+				slog.WarnContext(ctx, "remove unpublished edit failed", "path", f.Name(), "err", err)
 			}
 		}
 	}()
@@ -329,8 +248,7 @@ func (s *Server) readScoreSource(w http.ResponseWriter, r *http.Request, account
 		return 0, nil, false
 	}
 	if err != nil {
-		log.Printf("find score source: %v", err)
-		http.Error(w, "failed to find score source", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "failed to find score source", "find score source failed", err, slog.String("score_id", scoreID))
 		return 0, nil, false
 	}
 	runID, path := ref.RunID, ref.Path
@@ -345,15 +263,13 @@ func (s *Server) readScoreSource(w http.ResponseWriter, r *http.Request, account
 		return 0, nil, false
 	}
 	if err != nil {
-		log.Printf("read score source: %v", err)
-		http.Error(w, "failed to read score source", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "failed to read score source", "open score source failed", err, slog.Int64("run_id", runID))
 		return 0, nil, false
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxScoreBytes+1))
 	if err != nil {
-		log.Printf("read score source: %v", err)
-		http.Error(w, "failed to read score source", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "failed to read score source", "read score source failed", err, slog.Int64("run_id", runID))
 		return 0, nil, false
 	}
 	if len(data) > maxScoreBytes {
@@ -364,12 +280,16 @@ func (s *Server) readScoreSource(w http.ResponseWriter, r *http.Request, account
 }
 
 func mustJSON(v any) string {
+	// Fixed map/struct payloads in persistPitchEdit cannot fail JSON marshaling.
 	b, _ := json.Marshal(v)
 	return string(b)
 }
 
 // scoreIDFromRunID находит score ID по run ID; service.ErrNotFound, если запуска нет или он чужой.
 func (s *Server) scoreIDFromRunID(ctx context.Context, runIDStr string, accountID int64) (string, error) {
-	runID, _ := strconv.ParseInt(runIDStr, 10, 64)
+	runID, err := strconv.ParseInt(runIDStr, 10, 64)
+	if err != nil {
+		return "", service.ErrNotFound
+	}
 	return s.svc.ScoreIDForRun(ctx, accountID, runID)
 }

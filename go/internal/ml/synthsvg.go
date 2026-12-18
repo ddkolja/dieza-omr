@@ -58,7 +58,7 @@ func GenerateSyntheticPage(ctx context.Context, source, output string, page int,
 	written := false
 	defer func() {
 		if !written {
-			// Remove only the files created by this invocation in its new directory.
+			// Best-effort cleanup of temp files created by this invocation.
 			for _, path := range created {
 				_ = os.Remove(path)
 			}

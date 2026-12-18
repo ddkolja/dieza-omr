@@ -29,12 +29,20 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	data, _ := json.MarshalIndent(rep, "", " ")
+	data, err := json.MarshalIndent(rep, "", " ")
+	if err != nil {
+		log.Fatal(err)
+	}
 	if *brief {
 		var b map[string]any
-		_ = json.Unmarshal(data, &b)
+		if err := json.Unmarshal(data, &b); err != nil {
+			log.Fatal(err)
+		}
 		delete(b, "mismatches")
-		data, _ = json.MarshalIndent(b, "", " ")
+		data, err = json.MarshalIndent(b, "", " ")
+		if err != nil {
+			log.Fatal(err)
+		}
 	}
 	fmt.Println(string(data))
 }

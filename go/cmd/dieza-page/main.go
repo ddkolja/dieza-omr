@@ -7,8 +7,8 @@
 package main
 
 import (
+	"context"
 	"fmt"
-	"image"
 	"image/png"
 	"log"
 	"os"
@@ -54,7 +54,7 @@ func main() {
 		gray, w, h, _, il := ml.NormalizePage(gray, w, h)
 		log.Printf("page %d: interline %.2f -> %dx%d", page, il, w, h)
 		gray, rep := ml.RepairBarlines(gray, w, h)
-		cls, _, err := ml.PredictONNX(gray, h, w)
+		cls, _, err := ml.PredictONNX(context.Background(), gray, h, w)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -122,7 +122,6 @@ func main() {
 		results = append(results, res)
 		os.Remove(png1 + ".png")
 	}
-	_ = image.Rect
 	for _, v := range []struct {
 		name          string
 		repair, align bool

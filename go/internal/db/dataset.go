@@ -101,3 +101,31 @@ func (d *DB) FindSchemaOrphans(ctx context.Context) ([]SchemaOrphan, error) {
 	}
 	return rows, nil
 }
+
+// ListLiveSourcePaths возвращает пути источников только не удалённых партитур (для GC хранилища).
+func (d *DB) ListLiveSourcePaths(ctx context.Context) ([]string, error) {
+	rows, err := juice.QueryListContext[struct {
+		Path string `column:"source_path"`
+	}](ctx, d.j.Engine(), "dataset.list_live_source_paths", juice.H{})
+	if err != nil {
+		return nil, fmt.Errorf("list live source paths: %w", err)
+	}
+	paths := make([]string, len(rows))
+	for i, r := range rows {
+		paths[i] = r.Path
+	}
+	return paths, nil
+}
+
+// ListLiveRunIDs возвращает id запусков только не удалённых партитур (для GC хранилища).
+func (d *DB) ListLiveRunIDs(ctx context.Context) ([]int64, error) {
+	rows, err := juice.QueryListContext[scalarRow[int64]](ctx, d.j.Engine(), "dataset.list_live_run_ids", juice.H{})
+	if err != nil {
+		return nil, fmt.Errorf("list live run ids: %w", err)
+	}
+	ids := make([]int64, len(rows))
+	for i, r := range rows {
+		ids[i] = r.V
+	}
+	return ids, nil
+}

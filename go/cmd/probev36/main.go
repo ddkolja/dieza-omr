@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"image"
 	"image/jpeg"
@@ -62,7 +63,7 @@ func main() {
 		log.Printf("%s: interline %.2f -> %0.f, %dx%d -> %dx%d", page, il, ml.TargetIL, wImg, hImg, nw, nh)
 		gray, wImg, hImg = outG, nw, nh
 		gray, barlineRep := ml.RepairBarlines(gray, wImg, hImg)
-		cls, _, err := ml.PredictONNX(gray, hImg, wImg)
+		cls, _, err := ml.PredictONNX(context.Background(), gray, hImg, wImg)
 		if err != nil {
 			log.Fatalf("predict %s: %v", page, err)
 		}

@@ -43,15 +43,6 @@ func (s *Service) LatestActiveRun(ctx context.Context, accountID int64, scoreID 
 	return run, nil
 }
 
-// LatestRunIDInStatus возвращает последний запуск партитуры аккаунта с указанным статусом.
-func (s *Service) LatestRunIDInStatus(ctx context.Context, accountID int64, scoreID, status string) (int64, error) {
-	id, err := s.db.LatestRunIDInStatus(ctx, accountID, scoreID, status)
-	if err != nil {
-		return 0, mapNotFound(err, "latest run in status")
-	}
-	return id, nil
-}
-
 // RunRef возвращает партитуру и статус запуска аккаунта.
 func (s *Service) RunRef(ctx context.Context, accountID, runID int64) (*db.RunRef, error) {
 	ref, err := s.db.GetRunRef(ctx, accountID, runID)
@@ -100,14 +91,6 @@ func (s *Service) CancelActiveRuns(ctx context.Context, accountID int64, scoreID
 func (s *Service) ResumeRun(ctx context.Context, accountID int64, scoreID string) error {
 	if err := s.db.ResumeRun(ctx, accountID, scoreID); err != nil {
 		return mapNotFound(err, "resume run")
-	}
-	return nil
-}
-
-// ConfirmRun сохраняет подтверждённый паспорт и возвращает запуск в очередь.
-func (s *Service) ConfirmRun(ctx context.Context, runID int64, passportJSON string) error {
-	if err := s.db.ConfirmRun(ctx, runID, passportJSON); err != nil {
-		return mapNotFound(err, "confirm run")
 	}
 	return nil
 }

@@ -11,6 +11,7 @@ import (
 
 	"dieza-omr/internal/db"
 	"dieza-omr/internal/dbtest"
+	"dieza-omr/internal/filestore"
 )
 
 // legacySource создаёт файл в раскладке старого формата (<sha256> без
@@ -121,8 +122,8 @@ func TestCopyFileWithoutExternalTools(t *testing.T) {
 	if err := os.WriteFile(src, want, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyFile(src, dst); err != nil {
-		t.Fatalf("copyFile: %v", err)
+	if err := filestore.CopyFile(src, dst); err != nil {
+		t.Fatalf("CopyFile: %v", err)
 	}
 	got, err := os.ReadFile(dst)
 	if err != nil {
@@ -131,8 +132,8 @@ func TestCopyFileWithoutExternalTools(t *testing.T) {
 	if !bytes.Equal(got, want) {
 		t.Fatalf("content mismatch: got %v want %v", got, want)
 	}
-	if err := copyFile(filepath.Join(dir, "missing.jpg"), dst); err == nil {
-		t.Fatal("copyFile of missing source must fail")
+	if err := filestore.CopyFile(filepath.Join(dir, "missing.jpg"), dst); err == nil {
+		t.Fatal("CopyFile of missing source must fail")
 	}
 }
 

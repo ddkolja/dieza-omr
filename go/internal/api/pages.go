@@ -9,8 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"time"
-
 	"dieza-omr/internal/db"
 	"dieza-omr/internal/service"
 	"github.com/go-chi/chi/v5/middleware"
@@ -37,7 +35,7 @@ func (s *Server) handleSupportPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.svc.AddSupportMessage(r.Context(), in.Contact, in.Message); err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "support message failed", err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -69,12 +67,7 @@ func (s *Server) writeAPIMeWithHeader(w http.ResponseWriter, r *http.Request, re
 		var err error
 		entitled, err = reader.Entitled(ctx, account.ID)
 		if err != nil {
-			slog.ErrorContext(ctx, "entitled lookup failed",
-				slog.String("request_id", middleware.GetReqID(ctx)),
-				slog.Int64("account_id", account.ID),
-				slog.String("err", err.Error()),
-			)
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			s.respondInternalError(w, r, "internal error", "api/me entitlement check failed", err, slog.Int64("account_id", account.ID))
 			return
 		}
 	}
@@ -178,25 +171,27 @@ func (s *Server) handlePromoPost(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/promo?msg="+url.QueryEscape(msg), http.StatusSeeOther)
 }
 
-var _ = time.Now
-
 // handleListJobs отдаёт список в виде, который ждёт страница.
 func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 	account := r.Context().Value(ctxKeyAccount).(*db.Account)
 	ctx := r.Context()
 	scores, err := s.svc.ListScores(ctx, account.ID, 100, 0)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "list jobs failed", err, slog.Int64("account_id", account.ID))
 		return
 	}
 	jobs := make([]map[string]any, 0, len(scores))
 	for _, sc := range scores {
 		job, err := s.jobResponse(ctx, account, sc.ID)
 		if err != nil {
+			slog.WarnContext(ctx, "job response skipped in list",
+				slog.String("request_id", middleware.GetReqID(ctx)),
+				slog.String("score_id", sc.ID),
+				slog.String("err", err.Error()),
+			)
 			continue
 		}
 		jobs = append(jobs, job)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(jobs)
+	s.writeJSON(w, r, http.StatusOK, jobs)
 }

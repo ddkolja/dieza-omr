@@ -12,6 +12,7 @@ package knowledge
 import (
 	"embed"
 	"encoding/json"
+	"log/slog"
 	"math"
 	"regexp"
 	"sort"
@@ -28,25 +29,28 @@ import (
 //go:embed data/*.json
 var dataFS embed.FS
 
-func load(name string, out any) {
+func load(name string, out any) bool {
 	b, err := dataFS.ReadFile("data/" + name + ".json")
 	if err != nil {
-		panic("knowledge: " + name + ": " + err.Error())
+		slog.Error("knowledge: read embedded data failed", "name", name, "err", err)
+		return false
 	}
 	if err := json.Unmarshal(b, out); err != nil {
-		panic("knowledge: " + name + ": " + err.Error())
+		slog.Error("knowledge: decode embedded data failed", "name", name, "err", err)
+		return false
 	}
+	return true
 }
 
 // ------------------------------------------------------------------ terms.json
 
 // Term — словесное обозначение (knowledge.py: словарь из terms.json["terms"]).
 type Term struct {
-	T   string `json:"t"`
+	T   string   `json:"t"`
 	V   []string `json:"v,omitempty"`
-	Cat string `json:"cat"`
-	Bpm []int  `json:"bpm,omitempty"` // [lo, hi] или отсутствует
-	Vel *int   `json:"vel,omitempty"`
+	Cat string   `json:"cat"`
+	Bpm []int    `json:"bpm,omitempty"` // [lo, hi] или отсутствует
+	Vel *int     `json:"vel,omitempty"`
 }
 
 type termsFile struct {

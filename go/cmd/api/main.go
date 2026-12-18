@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"log"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -16,19 +15,22 @@ import (
 	"dieza-omr/internal/api"
 	"dieza-omr/internal/config"
 	"dieza-omr/internal/db"
+	"dieza-omr/internal/ml"
 )
 
 func main() {
 	// Загрузка конфигурации
 	cfg, err := config.Load()
 	if err != nil {
-		log.Fatalf("load config: %v", err)
+		slog.Error("load config", "err", err)
+		os.Exit(1)
 	}
 
 	// Подключение к БД
 	database, err := db.Connect(cfg.DatabaseURL)
 	if err != nil {
-		log.Fatalf("connect to database: %v", err)
+		slog.Error("connect to database", "err", err)
+		os.Exit(1)
 	}
 	defer database.Close()
 
@@ -55,9 +57,10 @@ func main() {
 
 	// Запуск в горутине
 	go func() {
-		log.Printf("api server listening on :%s", cfg.Port)
+		slog.Info("api server listening", "port", cfg.Port)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("listen: %v", err)
+			slog.Error("listen failed", "err", err)
+			os.Exit(1)
 		}
 	}()
 
@@ -65,17 +68,21 @@ func main() {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
-	log.Println("shutting down...")
+	slog.Info("shutting down api server")
 
 	// Graceful shutdown
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	if err := httpServer.Shutdown(ctx); err != nil {
-		log.Fatalf("shutdown: %v", err)
+		slog.Error("shutdown failed", "err", err)
+		os.Exit(1)
+	}
+	if err := ml.Close(); err != nil {
+		slog.Warn("close onnx runtime", "err", err)
 	}
 
-	log.Println("server stopped")
+	slog.Info("server stopped")
 }
 
 // safeDatabaseTarget извлекает из DSN только безопасные для логов host и имя БД,

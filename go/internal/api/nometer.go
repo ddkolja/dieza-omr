@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
-	"log"
 	"mime"
 	"net/http"
 	"os"
@@ -42,8 +41,7 @@ func (s *Server) handleNoMeterDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Printf("no-meter export lookup: %v", err)
-		http.Error(w, "Не удалось найти экспорт.", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "Не удалось найти экспорт.", "no-meter export lookup failed", err)
 		return
 	}
 
@@ -62,8 +60,7 @@ func (s *Server) handleNoMeterDownload(w http.ResponseWriter, r *http.Request) {
 		data, err = packMXL(data)
 	}
 	if err != nil {
-		log.Printf("no-meter download: %v", err)
-		http.Error(w, "Не удалось создать файл без размеров.", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "Не удалось создать файл без размеров.", "no-meter download failed", err)
 		return
 	}
 
