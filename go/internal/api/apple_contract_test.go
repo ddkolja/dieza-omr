@@ -199,7 +199,7 @@ func TestAPIAuthAppleAndReviewInfoIntegration(t *testing.T) {
 	if err := os.WriteFile(xmlPath, []byte(`<?xml version="1.0" encoding="UTF-8"?><score-partwise version="3.1"><part-list><score-part id="P1"><part-name>P1</part-name></score-part></part-list><part id="P1"><measure number="1"><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><type>whole</type></note></measure></part></score-partwise>`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s.exec(t, `INSERT INTO export (run_id, kind, path) VALUES (#{r}, 'musicxml', #{p})`, db.P("r", runID), db.P("p", xmlPath))
+	s.exec(t, `INSERT INTO export (run_id, kind, path, sha256) VALUES (#{r}, 'musicxml', #{p}, decode('00', 'hex'))`, db.P("r", runID), db.P("p", xmlPath))
 
 	req, _ = http.NewRequest(http.MethodGet, ts.URL+"/api/jobs/"+scoreID+"/review/0", nil)
 	req.Header.Set("Authorization", "Bearer "+authOut.Token)

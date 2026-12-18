@@ -29,6 +29,7 @@ func TestMapNotFoundAndValidation(t *testing.T) {
 	}
 
 	svc := New(nil)
+	defer svc.Close()
 	for _, sub := range []string{"", "   ", "\t\n"} {
 		if _, err := svc.AccountByOIDC(context.Background(), sub, "a@b.c", true, "Name"); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("AccountByOIDC(%q) = %v, want ErrInvalid", sub, err)
@@ -39,6 +40,7 @@ func TestMapNotFoundAndValidation(t *testing.T) {
 func TestServiceAccountsAdminBillingIntegration(t *testing.T) {
 	d := dbtest.Open(t)
 	svc := New(d)
+	defer svc.Close()
 	ctx := context.Background()
 
 	if err := svc.Ping(ctx); err != nil {
@@ -98,12 +100,21 @@ func TestServiceAccountsAdminBillingIntegration(t *testing.T) {
 	}
 
 	// Admin, Grants, Promos
-	if err := svc.SetAdmin(ctx, acc1.ID, true); err != nil {
-		t.Fatalf("SetAdmin: %v", err)
-	}
 	ok, err := svc.Entitled(ctx, acc1.ID)
 	if err != nil || ok {
 		t.Fatalf("initial Entitled = (%v, %v), want (false, nil)", ok, err)
+	}
+	if err := svc.SetAdmin(ctx, acc1.ID, true); err != nil {
+		t.Fatalf("SetAdmin(true): %v", err)
+	}
+	if ok, err := svc.Entitled(ctx, acc1.ID); err != nil || !ok {
+		t.Fatalf("Entitled after SetAdmin(true) = (%v, %v)", ok, err)
+	}
+	if err := svc.SetAdmin(ctx, acc1.ID, false); err != nil {
+		t.Fatalf("SetAdmin(false): %v", err)
+	}
+	if ok, err := svc.Entitled(ctx, acc1.ID); err != nil || ok {
+		t.Fatalf("Entitled after SetAdmin(false) = (%v, %v)", ok, err)
 	}
 	if err := svc.GrantAccess(ctx, acc1.ID, 7, "vip"); err != nil {
 		t.Fatalf("GrantAccess: %v", err)
@@ -122,7 +133,7 @@ func TestServiceAccountsAdminBillingIntegration(t *testing.T) {
 		t.Fatalf("Entitled after RevokeGrants = (%v, %v)", ok, err)
 	}
 
-	if err := svc.CreatePromoCode(ctx, "SVC10", 10, 1, "single-use"); err != nil {
+	if err := svc.CreatePromoCode(ctx, "SVC10", 10, 2, "two-uses"); err != nil {
 		t.Fatalf("CreatePromoCode: %v", err)
 	}
 	promos, err := svc.PromoCodes(ctx)
@@ -144,7 +155,10 @@ func TestServiceAccountsAdminBillingIntegration(t *testing.T) {
 	if _, err := svc.RedeemPromo(ctx, acc1.ID, "SVC10"); !errors.Is(err, db.ErrPromoUsed) {
 		t.Fatalf("reused promo err = %v", err)
 	}
-	if _, err := svc.RedeemPromo(ctx, accTG.ID, "SVC10"); !errors.Is(err, db.ErrPromoLimit) {
+	if until, err := svc.RedeemPromo(ctx, accTG.ID, "SVC10"); err != nil || until.Before(time.Now()) {
+		t.Fatalf("RedeemPromo second account = (%v, %v)", until, err)
+	}
+	if _, err := svc.RedeemPromo(ctx, accDieza.ID, "SVC10"); !errors.Is(err, db.ErrPromoLimit) {
 		t.Fatalf("limit promo err = %v", err)
 	}
 
@@ -194,6 +208,7 @@ func TestServiceAccountsAdminBillingIntegration(t *testing.T) {
 func TestServiceScoresRunsEditsDatasetIntegration(t *testing.T) {
 	d := dbtest.Open(t)
 	svc := New(d)
+	defer svc.Close()
 	ctx := context.Background()
 
 	owner := dbtest.Account(t, d, 82001)

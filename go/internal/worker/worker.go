@@ -477,8 +477,11 @@ func ptr(s string) *string {
 }
 
 // complete отмечает запуск завершённым; сбой БД логируется, иначе запуск тихо останется в running.
+// Использует context.WithoutCancel, чтобы отмена контекста воркера не мешала зафиксировать статус в БД.
 func (w *Worker) complete(ctx context.Context, runID int64, status string, errMsg *string) {
-	if err := w.db.CompleteRun(ctx, runID, status, errMsg); err != nil {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := w.db.CompleteRun(cleanupCtx, runID, status, errMsg); err != nil {
 		w.logRun(runID).Error("complete run failed", "status", status, "err", err)
 	}
 }

@@ -2,16 +2,16 @@ package api
 
 import (
 	"context"
+	"dieza-omr/internal/db"
+	"dieza-omr/internal/service"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/go-chi/chi/v5/middleware"
 	"html"
 	"log/slog"
 	"net/http"
 	"net/url"
-	"dieza-omr/internal/db"
-	"dieza-omr/internal/service"
-	"github.com/go-chi/chi/v5/middleware"
 )
 
 // handlePrivacy и handleSupport отдают страницы без входа.

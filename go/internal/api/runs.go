@@ -503,6 +503,7 @@ func countMusicXMLPages(ctx context.Context, musicXMLPath string) int {
 	}
 	return count
 }
+
 // handleReviewSVG отдаёт SVG для просмотра результата.
 func (s *Server) handleReviewSVG(w http.ResponseWriter, r *http.Request) {
 	account := r.Context().Value(ctxKeyAccount).(*db.Account)

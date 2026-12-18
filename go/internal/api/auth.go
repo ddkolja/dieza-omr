@@ -235,13 +235,6 @@ func (s *Server) stripeWebhookSecret() string {
 	return s.cfg.StripeWebhookSecret
 }
 
-func (s *Server) appStoreSharedSecret() string {
-	if s == nil || s.cfg == nil {
-		return ""
-	}
-	return s.cfg.AppStoreSharedSecret
-}
-
 func (s *Server) allowedCORSOrigins() []string {
 	if s != nil && s.cfg != nil && s.cfg.SSOEnabled() {
 		return []string{s.baseURL()}

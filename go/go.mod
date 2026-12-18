@@ -9,7 +9,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/stripe/stripe-go/v78 v78.12.0
 	github.com/yalue/onnxruntime_go v1.38.0
-	golang.org/x/image v0.26.0
+	golang.org/x/image v0.45.0
 	golang.org/x/text v0.45.0
 	gopkg.in/yaml.v3 v3.0.1
 )

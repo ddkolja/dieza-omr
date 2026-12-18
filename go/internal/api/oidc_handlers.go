@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"log"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -153,7 +152,11 @@ func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := s.oidc.AuthCodeURLWithHint(r.Context(), state, nonce, verifier, idpHint)
 	if err != nil {
-		log.Printf("oidc login: %v", err)
+		slog.WarnContext(r.Context(), "oidc login auth url failed",
+			slog.String("request_id", middleware.GetReqID(r.Context())),
+			slog.String("path", requestPath(r)),
+			slog.String("err", err.Error()),
+		)
 		http.Error(w, "Единый вход временно недоступен", http.StatusBadGateway)
 		return
 	}
@@ -183,7 +186,11 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e := q.Get("error"); e != "" {
-		log.Printf("oidc callback: SSO вернул ошибку %q", e)
+		slog.WarnContext(r.Context(), "oidc callback sso error",
+			slog.String("request_id", middleware.GetReqID(r.Context())),
+			slog.String("path", requestPath(r)),
+			slog.String("sso_error", e),
+		)
 		http.Redirect(w, r, "/auth/login", http.StatusFound)
 		return
 	}
@@ -194,13 +201,21 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	tok, err := s.oidc.Exchange(r.Context(), code, st.Verifier)
 	if err != nil {
-		log.Printf("oidc callback: %v", err)
+		slog.WarnContext(r.Context(), "oidc callback token exchange failed",
+			slog.String("request_id", middleware.GetReqID(r.Context())),
+			slog.String("path", requestPath(r)),
+			slog.String("err", err.Error()),
+		)
 		http.Error(w, "Не удалось войти", http.StatusBadGateway)
 		return
 	}
 	cl, err := s.oidc.VerifyIDToken(r.Context(), tok.IDToken, st.Nonce)
 	if err != nil {
-		log.Printf("oidc callback: %v", err)
+		slog.WarnContext(r.Context(), "oidc callback id_token verify failed",
+			slog.String("request_id", middleware.GetReqID(r.Context())),
+			slog.String("path", requestPath(r)),
+			slog.String("err", err.Error()),
+		)
 		http.Error(w, "Не удалось войти", http.StatusUnauthorized)
 		return
 	}
@@ -230,6 +245,10 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 	if st.App {
 		tok := s.newToken(acc)
 		if tok == "" {
+			slog.ErrorContext(r.Context(), "oidc callback sign app token failed",
+				slog.String("request_id", middleware.GetReqID(r.Context())),
+				slog.Int64("account_id", acc.ID),
+			)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
@@ -263,7 +282,11 @@ func (s *Server) handleOIDCLogout(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: oidcIDTokenHintCookie, Value: "", Path: "/auth/logout", MaxAge: -1, HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode})
 	u, err := s.oidc.EndSessionURL(r.Context(), idTokenHint, s.postLogoutURL())
 	if err != nil {
-		log.Printf("oidc logout: %v", err)
+		slog.WarnContext(r.Context(), "oidc logout end_session failed",
+			slog.String("request_id", middleware.GetReqID(r.Context())),
+			slog.String("path", requestPath(r)),
+			slog.String("err", err.Error()),
+		)
 		http.Redirect(w, r, "/", http.StatusFound)
 		return
 	}
