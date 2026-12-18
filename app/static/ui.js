@@ -291,10 +291,21 @@
     polling = true;
     const tick = async () => {
       try {
-        if (current && active(current)) {
-          const j = await api(`/api/jobs/${current.id}`);
-          jobs = jobs.map(x => x.id === j.id ? j : x); setCurrent(j, false);
-        } else jobs = await api('/api/jobs'), renderProjects();
+        const activeJobs = jobs.filter(active);
+        let updated = null;
+        if (activeJobs.length > 0 && activeJobs.length <= 5) {
+          try { updated = await Promise.all(activeJobs.map(j => api(`/api/jobs/${j.id}`))); }
+          catch (e) { updated = null; } // задача удалена или сбой: сверяемся полным списком
+        }
+        if (updated) {
+          const byId = new Map(updated.map(j => [j.id, j]));
+          jobs = jobs.map(x => byId.get(x.id) || x);
+          if (current && byId.has(current.id)) setCurrent(byId.get(current.id), false);
+          else if (current) setCurrent(jobs.find(x => x.id === current.id) || current, false);
+          renderProjects();
+        } else {
+          jobs = await api('/api/jobs'); renderProjects();
+        }
       } catch (e) { /* transient */ }
       if (jobs.some(active)) setTimeout(tick, 1200); else { polling = false; if (current) { current = jobs.find(x => x.id === current.id) || current; renderState(); if (current.exports?.length || current.saved) loadReview(); } }
     };
