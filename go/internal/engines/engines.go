@@ -1,6 +1,6 @@
 // Package engines — реестр движков распознавания, которые пользователь выбирает перед запуском.
 //
-// Встроенные движки (go, seq) работают внутри worker. Внешние (py-old, scanscore, musvit) запускаются
+// Встроенные движки (go, seq) работают внутри worker. Внешние (py-old, scanscore, audiveris, musvit, legato2) запускаются
 // отдельным процессом по команде из окружения OMR_ENGINE_<ID>_CMD; без команды движок считается недоступным
 // и в списке показывается отключённым.
 package engines
@@ -35,6 +35,7 @@ var registry = []def{
 	{"scanscore", "ScanScore (Audiveris)", "ScanScore на Java, форк Audiveris. Для сравнения.", true},
 	{"audiveris", "Audiveris", "Audiveris на Java (распознавание нот, эталон для сравнения).", true},
 	{"musvit", "MuSViT", "MuSViT на Python (PRAIG). Для сравнения.", true},
+	{"legato2", "Legato 2 (NeurIPS 2026)", "Legato 2: страница целиком, ABC → MusicXML, Python на CPU. Медленный, подтекст не читает.", true},
 }
 
 // Default — движок по умолчанию.
