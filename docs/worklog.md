@@ -3,6 +3,12 @@
 **Здесь только ход работ:** что сделано, в каких коммитах, что выложено на прод, какие запуски и бэкапы. Это хронология, а не список проблем.
 Проблемы, баги и замечания (открытые и закрытые, причины, статусы) — **только в `docs/trouble.md`**. Не смешивать: новая работа — строка сюда (с коммитом и выкладкой), новая проблема или её закрытие — в `trouble.md`; при закрытии бага в `trouble.md` указывать коммит, а здесь — что именно сделано.
 
+### Сессия 2026-12-19 (прод: nginx, `omr-gc`, отключение `OMR_OPEN_ACCESS` и удаление `OMR_SECRET`)
+
+- **Nginx на проде (`vps-2645b6d6`, `/etc/nginx/sites-available/omr.dieza.net`):** аудит выявил прод-настройки `'wasm-unsafe-eval'` в CSP и `location ^~ /static/vendor/`, которых не было в `deploy/nginx.conf`. Создан бэкап `.bak-20261219-222304`, обновлены только зоны и `/api/` блоки (`omr_upload` `12r/m` burst 15, `omr_job` `60r/m` burst 30), `nginx -t` и `systemctl reload nginx` успешны, loopback `/health` (`200`), `/static/vendor/` (`immutable`, `'wasm-unsafe-eval'`), журналы без ошибок.
+- **Синхронизация репозитория и `omr-gc` (`235f997`, Actions `50529612222`):** в `deploy/nginx.conf` добавлены `'wasm-unsafe-eval'` и `/static/vendor/`; `omr-gc` добавлен в `.github/workflows/ci-cd.yml`, `Makefile` и `docs/CICD.md`. Все 5 job CI/CD зелёные; на проде `/opt/dieza-omr/deployed.log` = `235f997 deploy`, `/opt/dieza-omr/bin/omr-gc` установлен и отвечает на `--help`.
+- **`.env` на проде (`/opt/dieza-omr/.env`):** по решению владельца сделан бэкап `.env.bak-20261219-230159` (`-rw-------`), удалены `OMR_OPEN_ACCESS` (`T-access` перенесён в `trouble-archive.md`) и устаревшая `OMR_SECRET` (`OMR_MODEL_PATH` сохранена — используется `ml.ResolveModelPath` и `lyrics_lex.go`). Выполнен `systemctl restart dieza-omr-api`: сервисы `active`, `/health` (loopback и внешний) — `200`, предупреждения `OMR_OPEN_ACCESS=true` и ошибок в журнале нет. Регрессионный тест `TestSessionKeySigningAndRejectsForgedSecrets` в `go/internal/api/auth_security_test.go` оставлен намеренно — он проверяет, что куки/state, подписанные старым `OMR_SECRET` или пустым ключом, отклоняются с `401`.
+
 ### Сессия 2026-12-18 (интеграция фиксов архитектуры, безопасности, БД, CI и тестов — реестр Эрика, без выкладки на прод)
 
 - **P1-15 (`e4a4647`)**: 6 крупных файлов движка (`ml/symbols_extract.go`, `dieza/musicxml.go`, `dieza/pipeline.go`, `ml/curves.go`, `ml/marks.go`, `dieza/service.go`) разбиты по ответственности на 25 файлов (≤ 553 строк) без изменения поведения; `test/sosna_eval` зелёный.
