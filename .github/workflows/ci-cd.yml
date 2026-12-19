@@ -176,7 +176,7 @@ jobs:
           set -eu
           mkdir -p bundle/bin
           cd go
-          for n in api worker omr-bars; do
+          for n in api worker omr-bars omr-gc; do
             GOOS=linux GOARCH=amd64 CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "../bundle/bin/$n" "./cmd/$n"
           done
           cd ..

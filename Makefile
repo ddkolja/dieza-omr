@@ -5,6 +5,7 @@ build:
 	cd go && go build -o ../bin/api ./cmd/api
 	cd go && go build -o ../bin/worker ./cmd/worker
 	cd go && go build -o ../bin/omr-bars ./cmd/omr-bars
+	cd go && go build -o ../bin/omr-gc ./cmd/omr-gc
 
 # Local pre-deploy gate; requires OMR_TEST_DATABASE_URL and OMR runtime tools.
 check:

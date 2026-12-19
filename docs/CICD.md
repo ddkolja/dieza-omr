@@ -72,7 +72,7 @@ Pull request и push в другие ветки проходят только `t
 
 ## Потеря данных и конфигураций
 
-Выкладка не трогает: `/opt/dieza-omr/.env*`, `/var/lib/dieza-omr` (загрузки, результаты), `/opt/dieza-omr/models`, `/opt/dieza-omr/engines`, nginx и systemd-юниты, БД (кроме применения `schema.hcl` и data-миграций). Заменяются только `bin/{api,worker,omr-bars}` и `app/static`; перед этим всегда есть `.pre-<sha7>` и дамп БД.
+Выкладка не трогает: `/opt/dieza-omr/.env*`, `/var/lib/dieza-omr` (загрузки, результаты), `/opt/dieza-omr/models`, `/opt/dieza-omr/engines`, nginx и systemd-юниты, БД (кроме применения `schema.hcl` и data-миграций). Заменяются только `bin/{api,worker,omr-bars,omr-gc}` и `app/static`; перед этим всегда есть `.pre-<sha7>` и дамп БД.
 
 ## Тестовое окружение
 
