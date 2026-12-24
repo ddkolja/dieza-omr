@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"fmt"
-	"log"
 	"strings"
 
 	"dieza-omr/internal/ml"
@@ -29,7 +28,7 @@ func (w *Worker) fillScorePassport(ctx context.Context, scoreID string, p map[st
 		tempo += fmt.Sprintf(" ♩=%d", bpm)
 	}
 	if err := w.db.FillScorePassport(ctx, scoreID, str("composer"), str("lyricist"), tempo); err != nil {
-		log.Printf("score %s: save recognised passport: %v", scoreID, err)
+		w.log().Warn("save recognised passport failed", "score_id", scoreID, "err", err)
 	}
 }
 
@@ -41,7 +40,7 @@ func (w *Worker) applyScoreHeader(ctx context.Context, scoreID string, results [
 	}
 	composer, lyricist, err := w.db.GetScoreAuthors(ctx, scoreID)
 	if err != nil {
-		log.Printf("score %s: load authors for the header: %v", scoreID, err)
+		w.log().Warn("load authors for header failed", "score_id", scoreID, "err", err)
 		return
 	}
 	r := results[0]

@@ -2,13 +2,12 @@ package api
 
 import (
 	"archive/zip"
-	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -21,84 +20,51 @@ import (
 	"dieza-omr/internal/service"
 )
 
-// maxUploadBytes — максимальный размер загружаемого файла (100 МиБ).
-const maxUploadBytes = int64(100 << 20)
+type uploadService interface {
+	FindScoreIDByHash(ctx context.Context, accountID int64, sha256Hex string) (string, error)
+	ScorePassportState(ctx context.Context, scoreID string) (*db.ScorePassportState, error)
+	RepointScoreSource(ctx context.Context, oldPath, newPath string) error
+	CreateScore(ctx context.Context, n db.NewScore) (*db.Score, error)
+	Audit(ctx context.Context, accountID int64, action, targetType, targetID string, details any) error
+}
 
-// errUploadTooLarge — тело загрузки превысило лимит (HTTP 413).
-var errUploadTooLarge = errors.New("file too large")
+func (s *Server) uploader() uploadService {
+	if s.uploadSvc != nil {
+		return s.uploadSvc
+	}
+	return s.svc
+}
 
-// uploadByteLimit — действующий лимит размера файла; равен maxUploadBytes,
-// в тестах подменяется на меньший.
-var uploadByteLimit = maxUploadBytes
+const (
+	defaultMaxUploadBytes int64 = 100 << 20 // 100 MiB
+	maxMultipartOverhead  int64 = 1 << 20   // 1 MiB for form fields and multipart framing
+	maxFormFieldBytes     int64 = 64 << 10
+	uploadCopyBufSize           = 32 << 10
+)
 
-// streamUploadToTemp стримит r во временный файл в dir, считая sha256 и
-// запоминая первые ≤16 байт. При ошибке (включая превышение limit) временный
-// файл удаляется. Превышение лимита → errUploadTooLarge.
-func streamUploadToTemp(dir string, r io.Reader, limit int64) (tmpPath, shaHex string, size int64, head []byte, err error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", "", 0, nil, err
+type headSniffer struct {
+	buf [16]byte
+	n   int
+}
+
+func (h *headSniffer) Write(p []byte) (int, error) {
+	if h.n < len(h.buf) {
+		copied := copy(h.buf[h.n:], p)
+		h.n += copied
 	}
-	tmp, err := os.CreateTemp(dir, "upload-*")
-	if err != nil {
-		return "", "", 0, nil, err
-	}
-	tmpPath = tmp.Name()
-	defer func() {
-		if err != nil {
-			tmp.Close()
-			os.Remove(tmpPath)
-			tmpPath, shaHex, size, head = "", "", 0, nil
-		}
-	}()
-	h := sha256.New()
-	n, copyErr := io.Copy(tmp, io.TeeReader(io.LimitReader(r, limit+1), h))
-	if copyErr != nil {
-		err = copyErr
-		return
-	}
-	if n > limit {
-		err = errUploadTooLarge
-		return
-	}
-	if err = tmp.Close(); err != nil {
-		return
-	}
-	f, err2 := os.Open(tmpPath)
-	if err2 != nil {
-		err = err2
-		return
-	}
-	defer f.Close()
-	buf := make([]byte, 16)
-	k, _ := io.ReadFull(f, buf)
-	head = buf[:k]
-	return tmpPath, hex.EncodeToString(h.Sum(nil)), n, head, nil
+	return len(p), nil
+}
+
+func (h *headSniffer) Bytes() []byte {
+	return h.buf[:h.n]
 }
 
 // countOMRSheets — число листов (sheet#N) в .omr zip.
-func countOMRSheets(data []byte) (int, error) {
-	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+func countOMRSheets(r io.ReaderAt, size int64) (int, error) {
+	z, err := zip.NewReader(r, size)
 	if err != nil {
 		return 0, err
 	}
-	return countOMRSheetsZip(z), nil
-}
-
-// countOMRSheetsFile — число листов (sheet#N) в .omr zip, открытом с диска.
-func countOMRSheetsFile(path string, size int64) (int, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return 0, err
-	}
-	defer f.Close()
-	z, err := zip.NewReader(f, size)
-	if err != nil {
-		return 0, err
-	}
-	return countOMRSheetsZip(z), nil
-}
-
-func countOMRSheetsZip(z *zip.Reader) int {
 	sheets := map[string]bool{}
 	for _, f := range z.File {
 		name := f.Name
@@ -106,16 +72,30 @@ func countOMRSheetsZip(z *zip.Reader) int {
 			sheets[name[:i]] = true
 		}
 	}
-	return len(sheets)
+	return len(sheets), nil
 }
 
-// handleUploadScore обрабатывает загрузку новой партитуры.
+func isSupportedUploadExt(filename string) bool {
+	for _, ext := range []string{".omr", ".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp"} {
+		if strings.HasSuffix(filename, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+// handleUploadScore обрабатывает загрузку новой партитуры потоково во временный файл
+// с ограничением размера, fsync и атомарным rename.
 func (s *Server) handleUploadScore(w http.ResponseWriter, r *http.Request) {
 	account := r.Context().Value(ctxKeyAccount).(*db.Account)
 	ctx := r.Context()
 
-	// Потоковый разбор multipart: файл сразу пишется во временный файл
-	// (лимит maxUploadBytes), поля title/train_consent читаются в любом порядке.
+	limit := s.maxUploadBytes
+	if limit <= 0 {
+		limit = defaultMaxUploadBytes
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit+maxMultipartOverhead)
+
 	mr, err := r.MultipartReader()
 	if err != nil {
 		http.Error(w, "invalid multipart form", http.StatusBadRequest)
@@ -124,139 +104,180 @@ func (s *Server) handleUploadScore(w http.ResponseWriter, r *http.Request) {
 
 	var (
 		title        string
-		titleSeen    bool
 		trainConsent bool
-		consentSeen  bool
+		gotFile      bool
+		origFilename string
 		filename     string
-		tmpPath      string
+		isOMR        bool
+		written      int64
 		sha256Hex    string
-		size         int64
 		head         []byte
+		tmpFile      *os.File
+		tmpPath      string
 	)
-	tmpDir := filepath.Join(s.cfg.StoragePath, "tmp")
+	defer func() {
+		if tmpFile != nil {
+			// Best-effort close on early exit before atomic rename.
+			_ = tmpFile.Close()
+		}
+		if tmpPath != "" {
+			// Best-effort cleanup of unrenamed temp upload file.
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
 	for {
-		part, perr := mr.NextPart()
-		if perr == io.EOF {
+		part, err := mr.NextPart()
+		if err == io.EOF {
 			break
 		}
-		if perr != nil {
-			if tmpPath != "" {
-				os.Remove(tmpPath)
+		if err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				http.Error(w, "file too large", http.StatusRequestEntityTooLarge)
+				return
 			}
 			http.Error(w, "invalid multipart form", http.StatusBadRequest)
 			return
 		}
-		switch name := part.FormName(); {
-		case name == "title" || name == "train_consent":
-			val, rerr := io.ReadAll(io.LimitReader(part, 1<<20))
-			if rerr != nil {
-				part.Close()
-				if tmpPath != "" {
-					os.Remove(tmpPath)
+
+		formName := part.FormName()
+		partFilename := part.FileName()
+
+		if partFilename == "" {
+			valBytes, readErr := io.ReadAll(io.LimitReader(part, maxFormFieldBytes+1))
+			// Best-effort close of form field part after reading.
+			_ = part.Close()
+			if readErr != nil {
+				var maxErr *http.MaxBytesError
+				if errors.As(readErr, &maxErr) {
+					http.Error(w, "file too large", http.StatusRequestEntityTooLarge)
+					return
 				}
 				http.Error(w, "invalid multipart form", http.StatusBadRequest)
 				return
 			}
-			if name == "title" {
-				if !titleSeen {
-					title = string(val)
-					titleSeen = true
-				}
-			} else if !consentSeen {
-				trainConsent = string(val) == "true"
-				consentSeen = true
-			}
-		// страница шлёт поле files (можно несколько файлов), новый API — file; берём первый
-		case (name == "files" || name == "file") && tmpPath == "":
-			filename = part.FileName()
-			tmpPath, sha256Hex, size, head, err = streamUploadToTemp(tmpDir, part, uploadByteLimit)
-			if err != nil {
-				if errors.Is(err, errUploadTooLarge) {
-					http.Error(w, "file too large", http.StatusRequestEntityTooLarge)
-					return
-				}
-				log.Printf("read file: %v", err)
-				http.Error(w, "failed to read file", http.StatusInternalServerError)
+			if int64(len(valBytes)) > maxFormFieldBytes {
+				http.Error(w, "form field too large", http.StatusBadRequest)
 				return
 			}
+			switch formName {
+			case "title":
+				title = string(valBytes)
+			case "train_consent":
+				trainConsent = string(valBytes) == "true"
+			}
+			continue
 		}
-		part.Close()
+
+		if gotFile || (formName != "files" && formName != "file") {
+			// Ignore extra file parts or unrelated file fields after capturing the primary file.
+			_ = part.Close()
+			continue
+		}
+
+		gotFile = true
+		origFilename = partFilename
+		filename = strings.ToLower(partFilename)
+		isOMR = strings.HasSuffix(filename, ".omr")
+		if !isSupportedUploadExt(filename) {
+			// Best-effort close of rejected multipart part.
+			_ = part.Close()
+			http.Error(w, "unsupported file type", http.StatusBadRequest)
+			return
+		}
+
+		sourcesDir := filepath.Join(s.cfg.StoragePath, "sources")
+		if err := os.MkdirAll(sourcesDir, 0o755); err != nil {
+			// Best-effort close of multipart part on dir creation error.
+			_ = part.Close()
+			s.respondInternalError(w, r, "failed to save file", "create upload temp dir failed", err)
+			return
+		}
+		tmpFile, err = os.CreateTemp(sourcesDir, ".upload-*")
+		if err != nil {
+			// Best-effort close of multipart part on temp file creation error.
+			_ = part.Close()
+			s.respondInternalError(w, r, "failed to save file", "create upload temp file failed", err)
+			return
+		}
+		tmpPath = tmpFile.Name()
+
+		hasher := sha256.New()
+		var sniffer headSniffer
+		buf := make([]byte, uploadCopyBufSize)
+		n, copyErr := io.CopyBuffer(io.MultiWriter(tmpFile, hasher, &sniffer), io.LimitReader(part, limit+1), buf)
+		// Best-effort close of multipart file part after streaming.
+		_ = part.Close()
+		if copyErr != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(copyErr, &maxErr) {
+				http.Error(w, "file too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+			s.respondInternalError(w, r, "failed to read file", "stream upload failed", copyErr)
+			return
+		}
+		if n > limit {
+			http.Error(w, "file too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		written = n
+		sha256Hex = hex.EncodeToString(hasher.Sum(nil))
+		head = sniffer.Bytes()
 	}
 
-	if tmpPath == "" {
+	if !gotFile {
 		http.Error(w, `{"detail":"Выберите файл с нотами"}`, http.StatusBadRequest)
 		return
 	}
-	// Временный файл удаляется при любом исходе, кроме успешного rename.
-	defer func() {
-		if tmpPath != "" {
-			os.Remove(tmpPath)
-		}
-	}()
-
-	// Заголовок (опционально)
 	if title == "" {
-		title = "Untitled"
-	}
-	if title == "Untitled" {
-		title = strings.TrimSuffix(filename, filepath.Ext(filename))
-	}
-
-	// Проверка типа файла
-	lowerName := strings.ToLower(filename)
-	isOMR := strings.HasSuffix(lowerName, ".omr")
-	if !isOMR &&
-		!strings.HasSuffix(lowerName, ".pdf") &&
-		!strings.HasSuffix(lowerName, ".png") &&
-		!strings.HasSuffix(lowerName, ".jpg") &&
-		!strings.HasSuffix(lowerName, ".jpeg") &&
-		!strings.HasSuffix(lowerName, ".tiff") &&
-		!strings.HasSuffix(lowerName, ".webp") {
-		http.Error(w, "unsupported file type", http.StatusBadRequest)
-		return
+		title = strings.TrimSuffix(origFilename, filepath.Ext(origFilename))
+		if title == "" {
+			title = "Untitled"
+		}
 	}
 
 	// Проверка дубликата
-	existingScoreID, err := s.svc.FindScoreIDByHash(ctx, account.ID, sha256Hex)
+	up := s.uploader()
+	existingScoreID, err := up.FindScoreIDByHash(ctx, account.ID, sha256Hex)
 	if err != nil && !errors.Is(err, service.ErrNotFound) {
-		log.Printf("find duplicate score: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "find duplicate score failed", err)
 		return
 	}
 	if err == nil {
-		// Дубликат — возвращаем существующий; если паспорт не заполнен, досознаём OCR
+		// Дубликат — временный файл не нужен (его удалит defer), возвращаем существующий скор.
 		var passportEmpty bool
 		var existingPath string
-		if state, err := s.svc.ScorePassportState(ctx, existingScoreID); err != nil {
-			log.Printf("load duplicate score state: %v", err)
+		if state, err := up.ScorePassportState(ctx, existingScoreID); err != nil {
+			slog.WarnContext(ctx, "load duplicate score state failed", "score_id", existingScoreID, "err", err)
 		} else {
 			passportEmpty, existingPath = state.PassportEmpty, state.SourcePath
 		}
-		if migrated, err := filestore.Ensure(ctx, s.svc, existingPath); err != nil {
-			log.Printf("migrate duplicate source: %v", err)
+		if migrated, err := filestore.Ensure(ctx, up, existingPath); err != nil {
+			slog.WarnContext(ctx, "migrate duplicate source failed", "score_id", existingScoreID, "err", err)
 		} else {
 			existingPath = migrated
 		}
-		if passportEmpty {
-			s.enqueueHeaderOCR(existingScoreID, existingPath, strings.HasSuffix(lowerName, ".pdf"))
+		if passportEmpty && s.svc != nil {
+			s.enqueueHeaderOCR(existingScoreID, existingPath, filestore.IsPDFByMagic(existingPath))
 		}
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/api/jobs" {
+		if r.URL.Path == "/api/jobs" && s.svc != nil {
 			job, err := s.jobResponse(ctx, account, existingScoreID)
 			if err == nil {
-				json.NewEncoder(w).Encode(job)
+				s.writeJSON(w, r, http.StatusOK, job)
 				return
 			}
 		}
-		json.NewEncoder(w).Encode(map[string]any{
+		s.writeJSON(w, r, http.StatusOK, map[string]any{
 			"id":      existingScoreID,
 			"message": "duplicate file, returning existing score",
 		})
 		return
 	}
 
-	// Сохранение файла: <sha256><ext>, расширение по сигнатуре (.omr — по имени файла).
-	ext := filestore.ExtFor(lowerName, head)
+	// Расширение по сигнатуре (.omr — по имени файла).
+	ext := filestore.ExtFor(filename, head)
 	if ext == "" {
 		http.Error(w, "unsupported file type", http.StatusBadRequest)
 		return
@@ -264,42 +285,49 @@ func (s *Server) handleUploadScore(w http.ResponseWriter, r *http.Request) {
 	if isOMR && ext != ".omr" {
 		ext = ".omr"
 	}
-	filePath := filestore.Path(s.cfg.StoragePath, sha256Hex, ext)
-	if err := os.MkdirAll(filepath.Dir(filePath), 0755); err != nil {
-		log.Printf("create storage dir: %v", err)
-		http.Error(w, "failed to save file", http.StatusInternalServerError)
-		return
-	}
-	// Rename атомарен в пределах одной ФС (tmp/ и sources/ в StoragePath).
-	if err := os.Rename(tmpPath, filePath); err != nil {
-		log.Printf("move temp file: %v", err)
-		http.Error(w, "failed to save file", http.StatusInternalServerError)
-		return
-	}
-	tmpPath = ""
-	if err := os.Chmod(filePath, 0o644); err != nil {
-		log.Printf("chmod file: %v", err)
-		os.Remove(filePath)
-		http.Error(w, "failed to save file", http.StatusInternalServerError)
-		return
-	}
 
-	// Определение количества страниц
+	// Определение количества страниц для .omr до публикации файла.
 	pageCount := 1
 	if isOMR {
-		// .omr — zip: страницы = каталоги sheet#N
-		n, err := countOMRSheetsFile(filePath, size)
+		n, err := countOMRSheets(tmpFile, written)
 		if err != nil || n == 0 {
 			http.Error(w, "invalid .omr file", http.StatusBadRequest)
 			return
 		}
 		pageCount = n
-	} else if strings.HasSuffix(lowerName, ".pdf") {
+	}
+
+	filePath := filestore.Path(s.cfg.StoragePath, sha256Hex, ext)
+	if err := os.MkdirAll(filepath.Dir(filePath), 0o755); err != nil {
+		s.respondInternalError(w, r, "failed to save file", "create storage dir failed", err)
+		return
+	}
+	if err := tmpFile.Sync(); err != nil {
+		s.respondInternalError(w, r, "failed to save file", "fsync upload temp file failed", err)
+		return
+	}
+	if err := tmpFile.Close(); err != nil {
+		tmpFile = nil
+		s.respondInternalError(w, r, "failed to save file", "close upload temp file failed", err)
+		return
+	}
+	tmpFile = nil
+	if err := os.Chmod(tmpPath, 0o644); err != nil {
+		s.respondInternalError(w, r, "failed to save file", "chmod upload temp file failed", err)
+		return
+	}
+	if err := os.Rename(tmpPath, filePath); err != nil {
+		s.respondInternalError(w, r, "failed to save file", "atomic rename upload failed", err)
+		return
+	}
+	tmpPath = ""
+
+	if ext == ".pdf" {
 		pageCount = pdfPageCount(filePath)
 	}
 
 	// Создание записи в БД
-	score, err := s.svc.CreateScore(ctx, db.NewScore{
+	score, err := up.CreateScore(ctx, db.NewScore{
 		AccountID:    account.ID,
 		Title:        title,
 		SourcePath:   filePath,
@@ -308,30 +336,30 @@ func (s *Server) handleUploadScore(w http.ResponseWriter, r *http.Request) {
 		TrainConsent: trainConsent,
 	})
 	if err != nil {
-		log.Printf("insert score: %v", err)
-		http.Error(w, "failed to create score", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "failed to create score", "insert score failed", err)
 		return
 	}
 
 	// Логирование
-	if err := s.svc.Audit(ctx, account.ID, "upload", "score", score.ID, map[string]any{"title": title, "size": size}); err != nil {
-		log.Printf("audit upload: %v", err)
+	if err := up.Audit(ctx, account.ID, "upload", "score", score.ID, map[string]any{"title": title, "size": written}); err != nil {
+		slog.WarnContext(ctx, "audit upload failed", "score_id", score.ID, "err", err)
 	}
 
 	// Предраспознавание шапки: название уже из файла, авторов и темп читает OCR
-	log.Printf("passport: hook reached score=%s", score.ID)
-	s.enqueueHeaderOCR(score.ID, filePath, strings.HasSuffix(lowerName, ".pdf"))
+	slog.InfoContext(ctx, "upload completed, scheduling header ocr", "score_id", score.ID, "ext", ext, "bytes", written)
+	if s.svc != nil {
+		s.enqueueHeaderOCR(score.ID, filePath, ext == ".pdf")
+	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	if r.URL.Path == "/api/jobs" {
+	if r.URL.Path == "/api/jobs" && s.svc != nil {
 		job, err := s.jobResponse(ctx, account, score.ID)
 		if err == nil {
-			json.NewEncoder(w).Encode(job)
+			s.writeJSON(w, r, http.StatusCreated, job)
 			return
 		}
+		slog.WarnContext(ctx, "load job card after upload failed", "score_id", score.ID, "err", err)
 	}
-	json.NewEncoder(w).Encode(map[string]any{
+	s.writeJSON(w, r, http.StatusCreated, map[string]any{
 		"score": score,
 	})
 }

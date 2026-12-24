@@ -26,9 +26,68 @@
     ORDER BY source_path
   </select>
 
+  <select id="list_live_source_paths">
+    SELECT DISTINCT source_path
+    FROM score
+    WHERE deleted_at IS NULL
+    ORDER BY source_path
+  </select>
+
+  <select id="list_live_run_ids">
+    SELECT r.id AS v
+    FROM run r
+    JOIN score s ON s.id = r.score_id
+    WHERE s.deleted_at IS NULL
+    ORDER BY r.id
+  </select>
+
   <insert id="audit">
     INSERT INTO audit_log (account_id, action, target_type, target_id, details)
     VALUES (#{account}, #{action}, #{ttype}, #{tid}, #{details}::jsonb)
   </insert>
+
+  <!-- find_orphans: проверяет ссылочную целостность полиморфных и внешних идентификаторов без SQL FK. -->
+  <select id="find_orphans">
+    SELECT 'audit_log.target_id(score)' AS kind, id::text AS row_id, target_id AS ref
+    FROM audit_log a
+    WHERE a.target_type = 'score'
+      AND a.target_id IS NOT NULL
+      AND a.target_id &lt;&gt; ''
+      AND NOT EXISTS (SELECT 1 FROM score s WHERE s.id::text = a.target_id)
+    UNION ALL
+    SELECT 'audit_log.target_id(run)' AS kind, id::text AS row_id, target_id AS ref
+    FROM audit_log a
+    WHERE a.target_type = 'run'
+      AND a.target_id IS NOT NULL
+      AND a.target_id &lt;&gt; ''
+      AND NOT EXISTS (SELECT 1 FROM run r WHERE r.id::text = a.target_id)
+    UNION ALL
+    SELECT 'entitlement.external_id(promo)' AS kind, id::text AS row_id, external_id AS ref
+    FROM entitlement e
+    WHERE e.source = 'promo'
+      AND e.external_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM promo_code p WHERE p.code = e.external_id)
+    UNION ALL
+    SELECT 'entitlement.external_id(stripe)' AS kind, id::text AS row_id, external_id AS ref
+    FROM entitlement e
+    WHERE e.source = 'stripe'
+      AND e.external_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM stripe_subscription ss WHERE ss.stripe_subscription_id = e.external_id)
+    UNION ALL
+    SELECT 'entitlement.external_id(appstore)' AS kind, id::text AS row_id, external_id AS ref
+    FROM entitlement e
+    WHERE e.source = 'appstore'
+      AND e.external_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM appstore_receipt ar WHERE ar.original_transaction_id = e.external_id)
+    UNION ALL
+    SELECT 'edit.note_id(empty)' AS kind, id::text AS row_id, note_id AS ref
+    FROM edit e
+    WHERE e.note_id = ''
+    UNION ALL
+    SELECT 'model_set.models' AS kind, ms.id::text AS row_id, m_id::text AS ref
+    FROM model_set ms
+    CROSS JOIN LATERAL unnest(ms.models) AS m_id
+    WHERE NOT EXISTS (SELECT 1 FROM model m WHERE m.id = m_id)
+  </select>
 
 </mapper>

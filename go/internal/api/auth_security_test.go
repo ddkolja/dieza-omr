@@ -133,8 +133,7 @@ func TestVerifyTelegramSortedCheckString(t *testing.T) {
 	}
 
 	const botToken = "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
-	t.Setenv("TELEGRAM_BOT_TOKEN", botToken)
-	srv := &Server{cfg: &config.Config{SessionKey: "0123456789abcdef0123456789abcdef"}}
+	srv := &Server{cfg: &config.Config{SessionKey: "0123456789abcdef0123456789abcdef", TelegramBotToken: botToken}}
 
 	now := strconv.FormatInt(time.Now().Unix(), 10)
 	fields := map[string]string{
@@ -188,9 +187,9 @@ func TestVerifyTelegramSortedCheckString(t *testing.T) {
 		t.Fatalf("expected nil on expired auth_date, got %+v", u)
 	}
 
-	t.Setenv("TELEGRAM_BOT_TOKEN", "")
+	srv.cfg.TelegramBotToken = ""
 	if u := srv.verifyTelegram(params); u != nil {
-		t.Fatalf("expected nil without TELEGRAM_BOT_TOKEN, got %+v", u)
+		t.Fatalf("expected nil without TelegramBotToken, got %+v", u)
 	}
 }
 

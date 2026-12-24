@@ -62,17 +62,6 @@ func TestRunRefAndLookups(t *testing.T) {
 	if _, err := d.LatestActiveRun(ctx, acc.ID, scoreID); !errors.Is(err, db.ErrNotFound) {
 		t.Fatalf("finished run is not active: got %v", err)
 	}
-
-	setStatus(t, d, run.ID, "confirm")
-	if id, err := d.LatestRunIDInStatus(ctx, acc.ID, scoreID, "confirm"); err != nil || id != run.ID {
-		t.Fatalf("run in confirm: %d, %v", id, err)
-	}
-	if _, err := d.LatestRunIDInStatus(ctx, acc.ID, scoreID, "done"); !errors.Is(err, db.ErrNotFound) {
-		t.Fatalf("no run in done: got %v", err)
-	}
-	if _, err := d.LatestRunIDInStatus(ctx, other.ID, scoreID, "confirm"); !errors.Is(err, db.ErrNotFound) {
-		t.Fatalf("foreign: got %v", err)
-	}
 }
 
 // Регрессия: ResumeRun раньше не проверял владельца партитуры.
@@ -145,36 +134,6 @@ func TestCancelRun(t *testing.T) {
 	setStatus(t, d, run.ID, "done")
 	if stopped, _ := d.CancelRun(ctx, run.ID, "late"); stopped || runStatus(t, d, run.ID) != "done" {
 		t.Fatal("a done run must never be turned into canceled")
-	}
-}
-
-func TestConfirmRun(t *testing.T) {
-	d := dbtest.Open(t)
-	ctx := context.Background()
-	acc := dbtest.Account(t, d, 9831)
-	scoreID := dbtest.Score(t, d, acc.ID, "t", "/s/p.pdf")
-	run, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", "go", nil)
-
-	if err := d.ConfirmRun(ctx, run.ID, `{"title":"x"}`); !errors.Is(err, db.ErrNotFound) {
-		t.Fatalf("queued run is not waiting for confirmation: got %v", err)
-	}
-	setStatus(t, d, run.ID, "confirm")
-	if _, err := d.Exec(ctx, `UPDATE run SET progress = 55, error = 'old' WHERE id = #{id}`, db.P("id", run.ID)); err != nil {
-		t.Fatal(err)
-	}
-	payload := `{"title":"It's \"quoted\"","fifths":-2}`
-	if err := d.ConfirmRun(ctx, run.ID, payload); err != nil {
-		t.Fatal(err)
-	}
-	if s := runStatus(t, d, run.ID); s != "queued" {
-		t.Fatalf("status after confirm = %q", s)
-	}
-	got, err := db.Scalar[string](ctx, d, `SELECT passport_confirmed->>'title' AS v FROM run WHERE id = #{id}`, db.P("id", run.ID))
-	if err != nil || got != `It's "quoted"` {
-		t.Fatalf("stored passport title = %q, %v", got, err)
-	}
-	if err := d.ConfirmRun(ctx, run.ID, payload); !errors.Is(err, db.ErrNotFound) {
-		t.Fatalf("double confirm must be rejected: got %v", err)
 	}
 }
 

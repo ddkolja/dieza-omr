@@ -81,8 +81,43 @@ func detectExt(path string) (string, error) {
 	}
 	defer f.Close()
 	head := make([]byte, sniffLen)
+	// Short files return ErrUnexpectedEOF; SniffExt handles the partial prefix safely.
 	n, _ := io.ReadFull(f, head)
 	return SniffExt(head[:n]), nil
+}
+
+// IsPDFByMagic определяет, является ли файл PDF по магическим байтам "%PDF-".
+func IsPDFByMagic(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var buf [5]byte
+	if _, err := io.ReadFull(f, buf[:]); err != nil {
+		return false
+	}
+	return string(buf[:]) == "%PDF-"
+}
+
+// CopyFile копирует файл средствами os/io — без внешней утилиты cp.
+func CopyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		// Best-effort close on copy failure; preserve original copy error.
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 // EnsureFile домигрирует файл старого формата (<sha256> без расширения) в

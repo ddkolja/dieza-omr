@@ -9,13 +9,14 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"log/slog"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"dieza-omr/internal/db"
+	"github.com/go-chi/chi/v5/middleware"
 )
 
 // dnSSO — сессия WordPress dieza.net (cookie dn_sso на .dieza.net): человек, который вошёл на сайте dieza.net,
@@ -28,8 +29,8 @@ type dnSSO struct {
 	Exp   int64  `json:"exp"`
 }
 
-func verifyDnSSO(value string) *dnSSO {
-	secret := os.Getenv("OMR_SSO_SECRET")
+func (s *Server) verifyDnSSO(value string) *dnSSO {
+	secret := s.ssoSecret()
 	i := strings.LastIndex(value, ".")
 	if secret == "" || i <= 0 {
 		return nil
@@ -56,17 +57,35 @@ func (s *Server) legacyAccount(r *http.Request) (*db.Account, error) {
 	ctx := r.Context()
 	if c, e := r.Cookie("sid"); e == nil && c.Value != "" {
 		if uid := s.diezaSID(c.Value); uid > 0 {
-			return s.getOrCreateAccount(ctx, "dieza", strconv.FormatInt(uid, 10), "", &uid)
+			sub := strconv.FormatInt(uid, 10)
+			acc, err := s.getOrCreateAccount(ctx, "dieza", sub, "", &uid)
+			if err != nil {
+				slog.ErrorContext(ctx, "legacy sid account lookup failed",
+					slog.String("request_id", middleware.GetReqID(ctx)),
+					slog.String("provider", "dieza"),
+					slog.String("subject", sub),
+					slog.String("err", err.Error()),
+				)
+				return nil, err
+			}
+			return acc, nil
 		}
 	}
 	if c, e := r.Cookie("dn_sso"); e == nil && c.Value != "" {
-		if p := verifyDnSSO(c.Value); p != nil {
+		if p := s.verifyDnSSO(c.Value); p != nil {
 			name := p.Name
 			if name == "" {
 				name = p.Login
 			}
-			acc, err := s.getOrCreateAccount(ctx, "dieza", strconv.FormatInt(p.UID, 10), name, &p.UID)
+			sub := strconv.FormatInt(p.UID, 10)
+			acc, err := s.getOrCreateAccount(ctx, "dieza", sub, name, &p.UID)
 			if err != nil {
+				slog.ErrorContext(ctx, "legacy dn_sso account lookup failed",
+					slog.String("request_id", middleware.GetReqID(ctx)),
+					slog.String("provider", "dieza"),
+					slog.String("subject", sub),
+					slog.String("err", err.Error()),
+				)
 				return nil, err
 			}
 			// администратор WordPress остаётся администратором и в omr

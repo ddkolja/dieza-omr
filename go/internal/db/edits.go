@@ -37,7 +37,7 @@ type ActiveRun struct {
 	Status string `column:"status"`
 }
 
-// LatestActiveRun возвращает последний запуск партитуры аккаунта в очереди, в работе или на подтверждении;
+// LatestActiveRun возвращает последний запуск партитуры аккаунта в очереди или в работе;
 // ErrNotFound, если такого нет.
 func (d *DB) LatestActiveRun(ctx context.Context, accountID int64, scoreID string) (*ActiveRun, error) {
 	run, err := juice.QueryContext[ActiveRun](ctx, d.j.Engine(), "edits.latest_active_run", juice.H{
@@ -48,19 +48,6 @@ func (d *DB) LatestActiveRun(ctx context.Context, accountID int64, scoreID strin
 		return nil, err
 	}
 	return &run, nil
-}
-
-// LatestRunIDInStatus возвращает последний запуск партитуры аккаунта с указанным статусом; ErrNotFound, если такого нет.
-func (d *DB) LatestRunIDInStatus(ctx context.Context, accountID int64, scoreID, status string) (int64, error) {
-	row, err := juice.QueryContext[scalarRow[int64]](ctx, d.j.Engine(), "edits.latest_run_id_in_status", juice.H{
-		"score":   scoreID,
-		"account": accountID,
-		"status":  status,
-	})
-	if err != nil {
-		return 0, err
-	}
-	return row.V, nil
 }
 
 // ResumeRun возвращает в очередь последний прерванный (error/canceled) запуск партитуры аккаунта;
@@ -91,23 +78,6 @@ func (d *DB) CancelRun(ctx context.Context, runID int64, reason string) (bool, e
 		return false, fmt.Errorf("cancel run: %w", err)
 	}
 	return n > 0, nil
-}
-
-// ConfirmRun сохраняет подтверждённый паспорт (JSON) и возвращает запуск в очередь;
-// ErrNotFound, если запуск уже не ждёт подтверждения.
-func (d *DB) ConfirmRun(ctx context.Context, runID int64, passportJSON string) error {
-	res, err := juice.ExecContext(ctx, d.j.Engine(), "edits.confirm_run", juice.H{"run": runID, "passport": passportJSON})
-	if err != nil {
-		return fmt.Errorf("confirm run: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("confirm run: %w", err)
-	}
-	if n == 0 {
-		return ErrNotFound
-	}
-	return nil
 }
 
 // SourceRef — файл-источник для редактора: запуск и путь (путь правки может быть NULL).

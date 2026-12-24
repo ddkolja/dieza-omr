@@ -24,6 +24,9 @@ var ErrNotFound = sql.ErrNoRows
 // ErrIdentityTaken — ключ входа (provider, subject) уже привязан к другому аккаунту.
 var ErrIdentityTaken = errors.New("identity already bound")
 
+// ErrDiezaUIDTaken — dieza_uid уже занят строкой в account (активной или удалённой).
+var ErrDiezaUIDTaken = errors.New("dieza_uid already exists")
+
 // IntArray — колонка int4[] как []int. Пустой и NULL-массив читаются как nil/пустой срез.
 type IntArray []int
 

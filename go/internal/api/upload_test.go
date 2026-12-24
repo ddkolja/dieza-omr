@@ -3,234 +3,233 @@ package api
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io/fs"
+	"log/slog"
 	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
-	"time"
 
+	"dieza-omr/internal/config"
 	"dieza-omr/internal/db"
+	"dieza-omr/internal/service"
+	"github.com/go-chi/chi/v5/middleware"
 )
 
-func TestStreamUploadToTemp(t *testing.T) {
-	t.Run("success", func(t *testing.T) {
-		dir := filepath.Join(t.TempDir(), "tmp")
-		data := []byte("0123456789abcdefghijklmnopqrstuvwxyzABCD")
-		tmpPath, shaHex, size, head, err := streamUploadToTemp(dir, bytes.NewReader(data), 1024)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		defer os.Remove(tmpPath)
-		if filepath.Dir(tmpPath) != dir {
-			t.Fatalf("temp file %q not in %q", tmpPath, dir)
-		}
-		wantSum := sha256.Sum256(data)
-		if shaHex != hex.EncodeToString(wantSum[:]) {
-			t.Fatalf("sha = %s, want %x", shaHex, wantSum)
-		}
-		if size != int64(len(data)) {
-			t.Fatalf("size = %d, want %d", size, len(data))
-		}
-		if !bytes.Equal(head, data[:16]) {
-			t.Fatalf("head = %q, want %q", head, data[:16])
-		}
-		stored, err := os.ReadFile(tmpPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(stored, data) {
-			t.Fatalf("temp content differs from input")
-		}
-	})
-
-	t.Run("limit exceeded", func(t *testing.T) {
-		dir := filepath.Join(t.TempDir(), "tmp")
-		_, _, _, _, err := streamUploadToTemp(dir, bytes.NewReader(bytes.Repeat([]byte("a"), 11)), 10)
-		if !errors.Is(err, errUploadTooLarge) {
-			t.Fatalf("err = %v, want errUploadTooLarge", err)
-		}
-		assertDirEmpty(t, dir)
-	})
-
-	t.Run("reader error", func(t *testing.T) {
-		dir := filepath.Join(t.TempDir(), "tmp")
-		_, _, _, _, err := streamUploadToTemp(dir, &failingReader{n: 5}, 1024)
-		if err == nil {
-			t.Fatal("expected error from failing reader")
-		}
-		assertDirEmpty(t, dir)
-	})
+type stubUploadService struct {
+	byHash       map[string]string
+	created      []db.NewScore
+	createErr    error
+	findErr      error
+	auditErr     error
+	auditedCount int
 }
 
-type failingReader struct{ n int }
-
-func (f *failingReader) Read(p []byte) (int, error) {
-	if f.n > 0 {
-		k := f.n
-		if k > len(p) {
-			k = len(p)
-		}
-		for i := 0; i < k; i++ {
-			p[i] = 'x'
-		}
-		f.n -= k
-		return k, nil
+func (s *stubUploadService) FindScoreIDByHash(_ context.Context, _ int64, sha string) (string, error) {
+	if s.findErr != nil {
+		return "", s.findErr
 	}
-	return 0, errors.New("boom")
+	if id, ok := s.byHash[sha]; ok {
+		return id, nil
+	}
+	return "", service.ErrNotFound
 }
 
-func assertDirEmpty(t *testing.T, dir string) {
+func (s *stubUploadService) ScorePassportState(_ context.Context, _ string) (*db.ScorePassportState, error) {
+	return &db.ScorePassportState{PassportEmpty: false}, nil
+}
+
+func (s *stubUploadService) RepointScoreSource(_ context.Context, _, _ string) error { return nil }
+
+func (s *stubUploadService) CreateScore(_ context.Context, n db.NewScore) (*db.Score, error) {
+	if s.createErr != nil {
+		return nil, s.createErr
+	}
+	s.created = append(s.created, n)
+	return &db.Score{
+		ID:         "score-1",
+		AccountID:  n.AccountID,
+		Title:      n.Title,
+		SourcePath: n.SourcePath,
+		PageCount:  n.PageCount,
+	}, nil
+}
+
+func (s *stubUploadService) Audit(_ context.Context, _ int64, _, _, _ string, _ any) error {
+	s.auditedCount++
+	return s.auditErr
+}
+
+func makeMultipartReq(t *testing.T, field, filename string, data []byte, fields map[string]string) *http.Request {
 	t.Helper()
-	entries, err := os.ReadDir(dir)
-	if err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-	if len(entries) != 0 {
-		names := make([]string, len(entries))
-		for i, e := range entries {
-			names[i] = e.Name()
-		}
-		t.Fatalf("dir %q not empty: %v", dir, names)
-	}
-}
-
-func TestUploadTitleAfterFile(t *testing.T) {
-	s := newTestStack(t)
-	h := s.serve(t)
-	cookie := s.cookie(s.account(t, 1))
-
-	pdf, err := os.ReadFile(filepath.Join(repoRoot, scorePDF))
-	if err != nil {
-		t.Fatal(err)
-	}
 	var buf bytes.Buffer
-	form := multipart.NewWriter(&buf)
-	part, err := form.CreateFormFile("files", "song.pdf")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := part.Write(pdf); err != nil {
-		t.Fatal(err)
-	}
-	if err := form.WriteField("title", "Название после файла"); err != nil {
-		t.Fatal(err)
-	}
-	if err := form.WriteField("train_consent", "true"); err != nil {
-		t.Fatal(err)
-	}
-	if err := form.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	var job jobCard
-	h.request(t, "POST", "/api/jobs", cookie, form.FormDataContentType(), &buf).want(t, 201).decode(t, &job)
-	if job.ID == "" {
-		t.Fatal("empty job id")
-	}
-	if job.Name != "Название после файла" {
-		t.Fatalf("name = %q, want title after file", job.Name)
-	}
-	title := scalar[string](t, s, `SELECT title AS v FROM score WHERE id = #{id}`, db.P("id", job.ID))
-	if title != "Название после файла" {
-		t.Fatalf("stored title = %q", title)
-	}
-	consent := scalar[bool](t, s, `SELECT train_consent AS v FROM score WHERE id = #{id}`, db.P("id", job.ID))
-	if !consent {
-		t.Fatal("train_consent after file not stored")
-	}
-}
-
-func TestUploadTooLargeIs413(t *testing.T) {
-	s := newTestStack(t)
-	h := s.serve(t)
-	cookie := s.cookie(s.account(t, 1))
-
-	old := uploadByteLimit
-	uploadByteLimit = 64
-	t.Cleanup(func() { uploadByteLimit = old })
-
-	pdf, err := os.ReadFile(filepath.Join(repoRoot, scorePDF))
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.upload(t, cookie, scorePDF, pdf).want(t, 413)
-	if leftovers := uploadLeftovers(t, s.storage); len(leftovers) != 0 {
-		t.Fatalf("leftover upload files after 413: %v", leftovers)
-	}
-}
-
-func TestEnqueueHeaderOCRBounded(t *testing.T) {
-	t.Run("queue full is skipped", func(t *testing.T) {
-		s := &Server{ocrSem: make(chan struct{}, 2)}
-		s.ocrSem <- struct{}{}
-		s.ocrSem <- struct{}{}
-		done := make(chan struct{})
-		go func() {
-			s.enqueueHeaderOCR("score-1", "/nonexistent/path.png", false)
-			close(done)
-		}()
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-			t.Fatal("enqueueHeaderOCR blocked when queue is full")
+	mw := multipart.NewWriter(&buf)
+	for k, v := range fields {
+		if err := mw.WriteField(k, v); err != nil {
+			t.Fatal(err)
 		}
-		if n := len(s.ocrSem); n != 2 {
-			t.Fatalf("len(ocrSem) = %d, want 2", n)
-		}
-	})
-
-	t.Run("slot released after OCR", func(t *testing.T) {
-		s := &Server{ocrSem: make(chan struct{}, 2)}
-		s.enqueueHeaderOCR("score-2", "/nonexistent/path.png", false)
-		deadline := time.Now().Add(5 * time.Second)
-		for len(s.ocrSem) != 0 {
-			if time.Now().After(deadline) {
-				t.Fatalf("ocrSem slot not released: len=%d", len(s.ocrSem))
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	})
-}
-
-func TestCountOMRSheetsFile(t *testing.T) {
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for _, name := range []string{"sheet#1/page.xml", "sheet#1/extra.txt", "sheet#2/page.xml", "meta.json"} {
-		w, err := zw.Create(name)
+	}
+	if filename != "" {
+		part, err := mw.CreateFormFile(field, filename)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := w.Write([]byte("data")); err != nil {
+		if _, err := part.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/scores", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	ctx := context.WithValue(req.Context(), ctxKeyAccount, &db.Account{ID: 7})
+	ctx = context.WithValue(ctx, middleware.RequestIDKey, "req-upload-test")
+	return req.WithContext(ctx)
+}
+
+func assertNoUploadTemps(t *testing.T, storage string) {
+	t.Helper()
+	_ = filepath.WalkDir(storage, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), ".upload-") {
+			t.Fatalf("leftover temp upload file: %s", path)
+		}
+		return nil
+	})
+}
+
+func TestStreamingUploadFormatsAtomicRenameAndLimits(t *testing.T) {
+	storage := t.TempDir()
+	up := &stubUploadService{byHash: map[string]string{}}
+	srv := &Server{
+		cfg:            &config.Config{StoragePath: storage},
+		maxUploadBytes: 2048,
+		uploadSvc:      up,
+	}
+
+	// 1. Valid TIFF upload streams to temp, fsyncs, and atomically renames to content-addressed path.
+	tifPayload := append([]byte("II*\x00"), bytes.Repeat([]byte{0x42}, 600)...)
+	sum := sha256.Sum256(tifPayload)
+	wantHash := hex.EncodeToString(sum[:])
+
+	rec := httptest.NewRecorder()
+	srv.handleUploadScore(rec, makeMultipartReq(t, "files", "score.tif", tifPayload, map[string]string{"train_consent": "true"}))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("TIFF upload status = %d, want 201: %s", rec.Code, rec.Body.String())
+	}
+	if len(up.created) != 1 || up.created[0].SHA256Hex != wantHash || !strings.HasSuffix(up.created[0].SourcePath, ".tif") {
+		t.Fatalf("unexpected created score: %+v", up.created)
+	}
+	gotBytes, err := os.ReadFile(up.created[0].SourcePath)
+	if err != nil || !bytes.Equal(gotBytes, tifPayload) {
+		t.Fatalf("stored file mismatch: err=%v len=%d", err, len(gotBytes))
+	}
+	assertNoUploadTemps(t, storage)
+
+	// 2. Duplicate upload returns 200 and cleans up temp file.
+	up.byHash[wantHash] = "existing-score-id"
+	rec = httptest.NewRecorder()
+	srv.handleUploadScore(rec, makeMultipartReq(t, "file", "dup.tiff", tifPayload, nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "existing-score-id") {
+		t.Fatalf("duplicate upload status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	assertNoUploadTemps(t, storage)
+
+	// 3. Valid WebP upload is accepted and stored with .webp extension.
+	webpPayload := append([]byte("RIFF\x24\x00\x00\x00WEBPVP8 "), bytes.Repeat([]byte{0x01}, 128)...)
+	rec = httptest.NewRecorder()
+	srv.handleUploadScore(rec, makeMultipartReq(t, "files", "page.webp", webpPayload, map[string]string{"title": "My WebP"}))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("WebP upload status = %d, want 201: %s", rec.Code, rec.Body.String())
+	}
+	if len(up.created) != 2 || !strings.HasSuffix(up.created[1].SourcePath, ".webp") || up.created[1].Title != "My WebP" {
+		t.Fatalf("unexpected webp created score: %+v", up.created)
+	}
+	assertNoUploadTemps(t, storage)
+
+	// 4. Valid .omr zip counts sheet#N directories directly from streamed temp file.
+	var omrBuf bytes.Buffer
+	zw := zip.NewWriter(&omrBuf)
+	for _, entry := range []string{"sheet#1/info.xml", "sheet#2/info.xml"} {
+		w, err := zw.Create(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte("<sheet/>")); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := zw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "score.omr")
-	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
-		t.Fatal(err)
+	rec = httptest.NewRecorder()
+	srv.handleUploadScore(rec, makeMultipartReq(t, "files", "choir.omr", omrBuf.Bytes(), nil))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("OMR upload status = %d, want 201: %s", rec.Code, rec.Body.String())
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
+	if len(up.created) != 3 || up.created[2].PageCount != 2 {
+		t.Fatalf("expected 2 OMR sheets, got %+v", up.created)
 	}
-	n, err := countOMRSheetsFile(path, info.Size())
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if n != 2 {
-		t.Fatalf("countOMRSheetsFile = %d, want 2", n)
-	}
+	assertNoUploadTemps(t, storage)
 
-	bad := filepath.Join(t.TempDir(), "bad.omr")
-	if err := os.WriteFile(bad, []byte("not a zip"), 0o644); err != nil {
-		t.Fatal(err)
+	// 5. Oversized upload is rejected with 413 and cleans up temp file.
+	oversized := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte("A"), 3000)...)
+	rec = httptest.NewRecorder()
+	srv.handleUploadScore(rec, makeMultipartReq(t, "files", "big.png", oversized, nil))
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized upload status = %d, want 413: %s", rec.Code, rec.Body.String())
 	}
-	if _, err := countOMRSheetsFile(bad, int64(len("not a zip"))); err == nil {
-		t.Fatal("expected error for invalid zip")
+	assertNoUploadTemps(t, storage)
+
+	// 6. Spoofed extension with invalid magic bytes is rejected with 400 and cleans up temp file.
+	rec = httptest.NewRecorder()
+	srv.handleUploadScore(rec, makeMultipartReq(t, "files", "bad.png", []byte("not-actually-a-png"), nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad magic upload status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	assertNoUploadTemps(t, storage)
+}
+
+type failingMeReader struct{}
+
+func (failingMeReader) Entitled(context.Context, int64) (bool, error) {
+	return false, errors.New("db connection lost")
+}
+func (failingMeReader) IdentityProviders(context.Context, int64) ([]string, error) {
+	return nil, nil
+}
+
+func TestWriteAPIMeLogs500WithSlog(t *testing.T) {
+	var logBuf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logBuf, nil)))
+	defer slog.SetDefault(prev)
+
+	srv := &Server{}
+	req := httptest.NewRequest(http.MethodGet, "/api/me", nil)
+	ctx := context.WithValue(req.Context(), ctxKeyAccount, &db.Account{ID: 42})
+	ctx = context.WithValue(ctx, middleware.RequestIDKey, "req-me-500")
+	req = req.WithContext(ctx)
+
+	rec := httptest.NewRecorder()
+	srv.writeAPIMe(rec, req, failingMeReader{})
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	logs := logBuf.String()
+	for _, want := range []string{`"level":"ERROR"`, `"request_id":"req-me-500"`, `"path":"/api/me"`, `"db connection lost"`} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("expected %s in slog output, got %s", want, logs)
+		}
 	}
 }

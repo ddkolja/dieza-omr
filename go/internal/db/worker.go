@@ -84,7 +84,7 @@ type PageStatus struct {
 	Page         int
 	Status       string
 	Measures     int
-	BadMeasures  int
+	BadMeasures  int // устаревшее поле (всегда 0; оставлено для совместимости с run_page.bad_measures)
 	Notes        int
 	Seconds      float32
 	WarningsJSON string

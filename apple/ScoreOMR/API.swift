@@ -12,6 +12,20 @@ struct Export: Codable, Identifiable, Hashable {
     let id: String?
     let kind: String?
     var isMusicXML: Bool { name.hasSuffix(".musicxml") }
+
+    enum CodingKeys: String, CodingKey { case name, id, kind }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind)
+        if let s = try? c.decodeIfPresent(String.self, forKey: .id) {
+            id = s
+        } else if let n = try? c.decodeIfPresent(Int64.self, forKey: .id) {
+            id = String(n)
+        } else {
+            id = nil
+        }
+    }
 }
 
 struct Passport: Codable, Hashable {

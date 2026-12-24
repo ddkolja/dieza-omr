@@ -1,42 +1,72 @@
 package ml
 
 import (
+	"context"
 	"fmt"
 	"math"
-	"os"
-	"path/filepath"
 	"runtime"
 	"sync"
+
+	ort "github.com/yalue/onnxruntime_go"
 )
 
 var (
+	onnxMu      sync.Mutex
 	onnxSession *ONNXSession
-	onnxOnce    sync.Once
 	onnxErr     error
+	onnxInited  bool
 )
 
-// getONNXSession returns a singleton ONNX session
+// getONNXSession returns a singleton ONNX session.
 func getONNXSession() (*ONNXSession, error) {
-	onnxOnce.Do(func() {
-		// Путь к модели: OMR_MODEL_PATH → cwd → рядом с бинарником
-		modelPath := os.Getenv("OMR_MODEL_PATH")
-		if modelPath == "" {
-			modelPath = "models/dieza-unet-v3.onnx"
-			if _, err := os.Stat(modelPath); err != nil {
-				execPath, _ := os.Executable()
-				modelPath = filepath.Join(filepath.Dir(execPath), "..", "models", "dieza-unet-v3.onnx")
-			}
-		}
-		onnxSession, onnxErr = NewONNXSession(modelPath)
-	})
+	onnxMu.Lock()
+	defer onnxMu.Unlock()
+	if !onnxInited {
+		onnxInited = true
+		onnxSession, onnxErr = NewONNXSession(ResolveModelPath())
+	}
 	return onnxSession, onnxErr
 }
 
-// PredictONNX runs U-Net inference using ONNX Runtime
-func PredictONNX(gray []uint8, h, w int) ([]uint8, []float32, error) {
+// Close releases the singleton ONNX session and ORT environment if initialized.
+func Close() error {
+	onnxMu.Lock()
+	defer onnxMu.Unlock()
+	if onnxSession != nil {
+		onnxSession.Close()
+		onnxSession = nil
+	}
+	onnxInited = false
+	onnxErr = nil
+	if ort.IsInitialized() {
+		return ort.DestroyEnvironment()
+	}
+	return nil
+}
+
+type tilePredictor interface {
+	Predict(tile []float32, h, w, nClasses int) ([]float32, error)
+}
+
+// PredictONNX runs U-Net inference using ONNX Runtime, honoring ctx cancellation between tiles.
+func PredictONNX(ctx context.Context, gray []uint8, h, w int) ([]uint8, []float32, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	session, err := getONNXSession()
 	if err != nil {
 		return nil, nil, fmt.Errorf("ONNX session: %w", err)
+	}
+	return predictTiles(ctx, session, gray, h, w)
+}
+
+func predictTiles(ctx context.Context, predictor tilePredictor, gray []uint8, h, w int) ([]uint8, []float32, error) {
+	return predictTilesWithWorkers(ctx, predictor, gray, h, w, runtime.NumCPU())
+}
+
+func predictTilesWithWorkers(ctx context.Context, predictor tilePredictor, gray []uint8, h, w, workers int) ([]uint8, []float32, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
 	}
 
 	// Pad h, w up to multiples of 32
@@ -107,7 +137,6 @@ func PredictONNX(gray []uint8, h, w int) ([]uint8, []float32, error) {
 	var mu sync.Mutex
 	var firstErr error
 	var wg sync.WaitGroup
-	workers := runtime.NumCPU()
 	if workers < 1 {
 		workers = 1
 	}
@@ -120,6 +149,14 @@ func PredictONNX(gray []uint8, h, w int) ([]uint8, []float32, error) {
 		go func() {
 			defer wg.Done()
 			for j := range jobCh {
+				if err := ctx.Err(); err != nil {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					mu.Unlock()
+					return
+				}
 				y, x, hT, wT := j.y, j.x, j.hT, j.wT
 
 				// Extract patch
@@ -139,7 +176,7 @@ func PredictONNX(gray []uint8, h, w int) ([]uint8, []float32, error) {
 				}
 
 				// ONNX inference (вне mutex — тяжёлая часть, безопасна конкурентно)
-				logits, err := session.Predict(patch, hT, wT, NClasses)
+				logits, err := predictor.Predict(patch, hT, wT, NClasses)
 				if err != nil {
 					mu.Lock()
 					if firstErr == nil {
@@ -171,13 +208,26 @@ func PredictONNX(gray []uint8, h, w int) ([]uint8, []float32, error) {
 			}
 		}()
 	}
+dispatch:
 	for _, j := range jobs {
-		jobCh <- j
+		select {
+		case <-ctx.Done():
+			mu.Lock()
+			if firstErr == nil {
+				firstErr = ctx.Err()
+			}
+			mu.Unlock()
+			break dispatch
+		case jobCh <- j:
+		}
 	}
 	close(jobCh)
 	wg.Wait()
 	if firstErr != nil {
 		return nil, nil, firstErr
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
 	}
 
 	// Normalize + argmax

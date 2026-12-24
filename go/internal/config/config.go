@@ -15,13 +15,22 @@ import (
 )
 
 type Config struct {
-	DatabaseURL   string
-	StoragePath   string
-	Port          string
-	SessionKey    string
-	DiezaURL      string // единый вход dieza.net
-	AppleClientID string // Apple Sign In Service ID
-	ModelPath     string // путь к ONNX-модели U-Net (только env)
+	DatabaseURL          string
+	StoragePath          string
+	StaticDir            string
+	Port                 string
+	SessionKey           string
+	DiezaURL             string // единый вход dieza.net
+	DiezaProfileURL      string // URL профиля legacy-входа dieza.net (/api/me)
+	DiezaSIDSecret       string // только env; секрет подписи legacy cookie sid
+	SSOSecret            string // только env; секрет подписи legacy cookie dn_sso
+	TelegramBotToken     string // только env; токен бота Telegram Login Widget
+	AppleClientID        string // Apple Sign In Service ID (web)
+	AppleBundleID        string // Apple App Bundle ID (native ScoreOMR)
+	StripeSecretKey      string // только env
+	StripeWebhookSecret  string // только env
+	AppStoreSharedSecret string // только env
+	OpenAccess           bool   // только env (OMR_OPEN_ACCESS); временный открытый доступ
 
 	// Единый вход SSO (OIDC). SSOMode: legacy — прежние механизмы входа, oidc — вход через sso.dieza.net.
 	BaseURL          string
@@ -42,10 +51,13 @@ type Config struct {
 // читают через Config. Неизвестные ключи, в том числе секреты, отклоняются.
 type fileConfig struct {
 	StoragePath          string `yaml:"OMR_STORAGE_PATH"`
+	StaticDir            string `yaml:"OMR_STATIC_DIR"`
 	Port                 string `yaml:"OMR_PORT"`
 	BaseURL              string `yaml:"OMR_BASE_URL"`
 	DiezaURL             string `yaml:"OMR_DIEZA_URL"`
+	DiezaProfileURL      string `yaml:"OMR_DIEZA_PROFILE_URL"`
 	AppleClientID        string `yaml:"OMR_APPLE_CLIENT_ID"`
+	AppleBundleID        string `yaml:"OMR_APPLE_BUNDLE_ID"`
 	SSOMode              string `yaml:"OMR_SSO_MODE"`
 	SSOIssuer            string `yaml:"OMR_SSO_ISSUER"`
 	SSOClientID          string `yaml:"OMR_SSO_CLIENT_ID"`
@@ -95,13 +107,21 @@ func Load() (*Config, error) {
 	}
 
 	cfg := &Config{
-		DatabaseURL:   os.Getenv("OMR_DATABASE_URL"),
-		StoragePath:   file.StoragePath,
-		Port:          file.Port,
-		SessionKey:    os.Getenv("OMR_SESSION_KEY"),
-		DiezaURL:      file.DiezaURL,
-		AppleClientID: file.AppleClientID,
-		ModelPath:     os.Getenv("OMR_MODEL_PATH"),
+		DatabaseURL:          os.Getenv("OMR_DATABASE_URL"),
+		StoragePath:          file.StoragePath,
+		StaticDir:            file.StaticDir,
+		Port:                 file.Port,
+		SessionKey:           os.Getenv("OMR_SESSION_KEY"),
+		DiezaURL:             file.DiezaURL,
+		DiezaProfileURL:      file.DiezaProfileURL,
+		DiezaSIDSecret:       os.Getenv("DIEZA_SID_SECRET"),
+		SSOSecret:            os.Getenv("OMR_SSO_SECRET"),
+		TelegramBotToken:     os.Getenv("TELEGRAM_BOT_TOKEN"),
+		AppleClientID:        file.AppleClientID,
+		AppleBundleID:        file.AppleBundleID,
+		StripeSecretKey:      os.Getenv("STRIPE_SECRET_KEY"),
+		StripeWebhookSecret:  os.Getenv("STRIPE_WEBHOOK_SECRET"),
+		AppStoreSharedSecret: os.Getenv("APPSTORE_SHARED_SECRET"),
 
 		BaseURL:              file.BaseURL,
 		SSOMode:              file.SSOMode,
@@ -126,20 +146,19 @@ func Load() (*Config, error) {
 		}
 		cfg.AllowInsecureCookies = b
 	}
-	if v := os.Getenv("OMR_STORAGE_PATH"); v != "" {
-		cfg.StoragePath = v
-	}
-	if v := os.Getenv("OMR_PORT"); v != "" {
-		cfg.Port = v
-	}
-	if v := os.Getenv("OMR_DIEZA_URL"); v != "" {
-		cfg.DiezaURL = v
-	}
-	if v := os.Getenv("OMR_APPLE_CLIENT_ID"); v != "" {
-		cfg.AppleClientID = v
+	if v := os.Getenv("OMR_OPEN_ACCESS"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, fmt.Errorf("OMR_OPEN_ACCESS=%q: %w", v, err)
+		}
+		cfg.OpenAccess = b
 	}
 
 	for env, dst := range map[string]*string{
+		"OMR_STORAGE_PATH": &cfg.StoragePath, "OMR_STATIC_DIR": &cfg.StaticDir,
+		"OMR_PORT": &cfg.Port, "OMR_DIEZA_URL": &cfg.DiezaURL,
+		"OMR_DIEZA_PROFILE_URL": &cfg.DiezaProfileURL,
+		"OMR_APPLE_CLIENT_ID":   &cfg.AppleClientID, "OMR_APPLE_BUNDLE_ID": &cfg.AppleBundleID,
 		"OMR_BASE_URL": &cfg.BaseURL, "OMR_SSO_MODE": &cfg.SSOMode, "OMR_SSO_ISSUER": &cfg.SSOIssuer,
 		"OMR_SSO_CLIENT_ID": &cfg.SSOClientID, "OMR_SSO_REDIRECT_URL": &cfg.SSORedirectURL,
 		"OMR_SSO_SCOPES": &cfg.SSOScopes, "OMR_SSO_LEGACY_ISSUER": &cfg.SSOLegacyIssuer,
@@ -184,12 +203,25 @@ func Load() (*Config, error) {
 	if cfg.StoragePath == "" {
 		cfg.StoragePath = "/var/lib/dieza-omr"
 	}
+	cfg.StaticDir = strings.TrimSpace(cfg.StaticDir)
+	if cfg.StaticDir == "" {
+		cfg.StaticDir = "/home/ubuntu/dieza-omr/app/static"
+	}
 	if cfg.Port == "" {
 		cfg.Port = "8142"
 	}
-	if cfg.DiezaURL == "" {
-		cfg.DiezaURL = "https://dieza.net"
+	setDefault(&cfg.DiezaURL, "https://dieza.net")
+	cfg.DiezaURL = strings.TrimRight(strings.TrimSpace(cfg.DiezaURL), "/")
+	if err := validateHTTPURL("OMR_DIEZA_URL", cfg.DiezaURL); err != nil {
+		return nil, err
 	}
+	setDefault(&cfg.DiezaProfileURL, "https://games.dieza.net/api/me")
+	cfg.DiezaProfileURL = strings.TrimSpace(cfg.DiezaProfileURL)
+	if err := validateHTTPURL("OMR_DIEZA_PROFILE_URL", cfg.DiezaProfileURL); err != nil {
+		return nil, err
+	}
+	cfg.AppleBundleID = strings.TrimSpace(cfg.AppleBundleID)
+	setDefault(&cfg.AppleBundleID, "net.dieza.scoreomr")
 	if cfg.DatabaseURL == "" {
 		return nil, fmt.Errorf("OMR_DATABASE_URL не задан")
 	}

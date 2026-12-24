@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"dieza-omr/internal/db"
@@ -23,7 +24,9 @@ const ctxKeyAccount ctxKey = 1
 // Поддерживает: cookie omr_account, cookie dn_sso (dieza.net session), или заголовок Authorization: Bearer <token>
 func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return s.withAuth401(next, func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"detail":"unauthorized","code":"login"}`))
 	})
 }
 
@@ -52,13 +55,40 @@ func (s *Server) withAuth401(next http.HandlerFunc, onFail http.HandlerFunc) htt
 	}
 }
 
-// verifyToken проверяет API токен приложения.
+// verifyToken проверяет API токен приложения: подписанный HMAC-токен (newToken) или непрозрачный api_token в БД.
 func (s *Server) verifyToken(ctx context.Context, token string) (*db.Account, error) {
 	accounts := s.accounts()
 	if accounts == nil {
 		return nil, errors.New("account service unavailable")
 	}
-	// Хеш токена
+	if strings.Count(token, ".") == 2 {
+		if accID, err := s.fromCookie(token); err == nil {
+			acc, err := accounts.AccountByID(ctx, accID)
+			if err != nil {
+				if errors.Is(err, service.ErrNotFound) {
+					slog.WarnContext(ctx, "app token account not found",
+						slog.String("request_id", middleware.GetReqID(ctx)),
+						slog.String("err", err.Error()),
+					)
+				} else {
+					slog.ErrorContext(ctx, "app token account lookup failed",
+						slog.String("request_id", middleware.GetReqID(ctx)),
+						slog.String("err", err.Error()),
+					)
+				}
+				return nil, err
+			}
+			return acc, nil
+		} else if isSignedTokenShape(token) {
+			slog.WarnContext(ctx, "app token verification failed",
+				slog.String("request_id", middleware.GetReqID(ctx)),
+				slog.String("err", sanitizeCookieErr(err)),
+			)
+			return nil, errInvalidSession
+		}
+	}
+
+	// Хеш непрозрачного токена
 	hash := sha256.Sum256([]byte(token))
 
 	// Поиск в базе (сервис сам отмечает last_used).
@@ -80,6 +110,18 @@ func (s *Server) verifyToken(ctx context.Context, token string) (*db.Account, er
 	}
 
 	return account, nil
+}
+
+func isSignedTokenShape(token string) bool {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	if _, err := strconv.ParseInt(parts[0], 10, 64); err != nil {
+		return false
+	}
+	_, err := strconv.ParseInt(parts[1], 10, 64)
+	return err == nil
 }
 
 func (s *Server) sessionKey() string {
@@ -135,6 +177,62 @@ func (s *Server) diezaURL() string {
 		return strings.TrimRight(s.cfg.DiezaURL, "/")
 	}
 	return "https://dieza.net"
+}
+
+func (s *Server) diezaProfileURL() string {
+	if s != nil && s.cfg != nil && s.cfg.DiezaProfileURL != "" {
+		return s.cfg.DiezaProfileURL
+	}
+	return "https://games.dieza.net/api/me"
+}
+
+func (s *Server) staticDir() string {
+	if s != nil && s.cfg != nil && s.cfg.StaticDir != "" {
+		return s.cfg.StaticDir
+	}
+	return "/home/ubuntu/dieza-omr/app/static"
+}
+
+func (s *Server) diezaSIDSecret() string {
+	if s == nil || s.cfg == nil {
+		return ""
+	}
+	return s.cfg.DiezaSIDSecret
+}
+
+func (s *Server) ssoSecret() string {
+	if s == nil || s.cfg == nil {
+		return ""
+	}
+	return s.cfg.SSOSecret
+}
+
+func (s *Server) telegramBotToken() string {
+	if s == nil || s.cfg == nil {
+		return ""
+	}
+	return s.cfg.TelegramBotToken
+}
+
+func (s *Server) appleBundleID() string {
+	if s != nil && s.cfg != nil && s.cfg.AppleBundleID != "" {
+		return s.cfg.AppleBundleID
+	}
+	return "net.dieza.scoreomr"
+}
+
+func (s *Server) stripeSecretKey() string {
+	if s == nil || s.cfg == nil {
+		return ""
+	}
+	return s.cfg.StripeSecretKey
+}
+
+func (s *Server) stripeWebhookSecret() string {
+	if s == nil || s.cfg == nil {
+		return ""
+	}
+	return s.cfg.StripeWebhookSecret
 }
 
 func (s *Server) allowedCORSOrigins() []string {

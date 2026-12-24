@@ -21,6 +21,8 @@ env:
   ORT_VERSION: '1.32.0'
   VEROVIO_REF: 'version-6.4.1'
   ATLAS_VERSION: 'v1.4.0'
+  STATICCHECK_VERSION: 'v0.8.2'
+  GOVULNCHECK_VERSION: 'v1.11.0'
 
 jobs:
   test:
@@ -44,7 +46,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go/go.mod
+          go-version: '1.27.x'
           cache-dependency-path: go/go.sum
       - name: Системные пакеты
         run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils shellcheck postgresql-client
@@ -87,6 +89,12 @@ jobs:
         run: |
           go build ./...
           go vet ./...
+      - name: staticcheck (блокировка новых находок)
+        working-directory: go
+        run: sh ../deploy/ci/staticcheck-gate.sh ../deploy/ci/staticcheck-baseline.txt go run "honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION}" ./...
+      - name: govulncheck (блокировка новых уязвимостей)
+        working-directory: go
+        run: sh ../deploy/ci/govulncheck-gate.sh ../deploy/ci/govulncheck-baseline.txt go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
       - name: go test
         working-directory: go
         env:
@@ -112,7 +120,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go/go.mod
+          go-version: '1.27.x'
           cache-dependency-path: go/go.sum
       - name: Системные пакеты
         run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils cmake build-essential
@@ -161,14 +169,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go/go.mod
+          go-version: '1.27.x'
           cache-dependency-path: go/go.sum
       - name: Сборка бинарников и пакета
         run: |
           set -eu
           mkdir -p bundle/bin
           cd go
-          for n in api worker omr-bars; do
+          for n in api worker omr-bars omr-gc; do
             GOOS=linux GOARCH=amd64 CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "../bundle/bin/$n" "./cmd/$n"
           done
           cd ..

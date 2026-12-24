@@ -23,7 +23,7 @@ func main() {
 	n := len(in) / 4
 	x := make([]float32, n)
 	for i := 0; i < n; i++ {
-		x[i] = math.Float32frombits(binary.LittleEndian.Uint32(in[i*4 : i*4+4])) / 255.0
+		x[i] = math.Float32frombits(binary.LittleEndian.Uint32(in[i*4:i*4+4])) / 255.0
 	}
 
 	mode := "full"
@@ -44,7 +44,9 @@ func main() {
 	}
 	defer f.Close()
 	for _, v := range out {
-		_ = binary.Write(f, binary.LittleEndian, v)
+		if err := binary.Write(f, binary.LittleEndian, v); err != nil {
+			log.Fatal(err)
+		}
 	}
 	fmt.Println("done", len(out), mode)
 }

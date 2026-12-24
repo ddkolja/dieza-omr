@@ -44,6 +44,7 @@ CREATE TABLE entitlement (
   CONSTRAINT entitlement_source_check CHECK (source IN ('stripe','appstore','grant','promo'))
 );
 CREATE INDEX entitlement_account_id_valid_until_idx ON entitlement (account_id, valid_until);
+COMMENT ON COLUMN entitlement.external_id IS 'Внешний идентификатор права (Stripe ID, App Store original_transaction_id, код промо или admin_grant; не FK)';
 
 CREATE TABLE promo_code (
   code       text,
@@ -112,6 +113,7 @@ CREATE TABLE dataset (
   CONSTRAINT dataset_pkey PRIMARY KEY (id),
   CONSTRAINT dataset_name_version_key UNIQUE (name, version)
 );
+COMMENT ON TABLE dataset IS 'Задел на будущее: реестр версий обучающих датасетов (пока не используется кодом)';
 
 CREATE TABLE model (
   id         bigserial,
@@ -129,6 +131,7 @@ CREATE TABLE model (
   CONSTRAINT model_status_check CHECK (status IN ('candidate','production','retired'))
 );
 CREATE INDEX model_status_idx ON model (status);
+COMMENT ON TABLE model IS 'Задел на будущее: реестр ML-моделей (пока не используется кодом)';
 
 CREATE TABLE model_set (
   id          bigserial,
@@ -136,6 +139,7 @@ CREATE TABLE model_set (
   deployed_at timestamptz,
   CONSTRAINT model_set_pkey PRIMARY KEY (id)
 );
+COMMENT ON TABLE model_set IS 'Задел на будущее: набор моделей для инференса (пока не заполняется кодом)';
 
 CREATE TABLE eval_result (
   model_set_id bigint NOT NULL REFERENCES model_set(id),
@@ -146,6 +150,7 @@ CREATE TABLE eval_result (
   created_at   timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT eval_result_pkey PRIMARY KEY (model_set_id, benchmark, metric)
 );
+COMMENT ON TABLE eval_result IS 'Задел на будущее: метрики оценки model_set (пока не используется кодом)';
 
 CREATE TABLE score (
   id            uuid DEFAULT gen_random_uuid(),
@@ -186,8 +191,9 @@ CREATE TABLE run (
   CONSTRAINT run_status_check CHECK (status IN ('queued','running','confirm','done','error','canceled'))
 );
 CREATE INDEX run_queue ON run (queued_at) WHERE status = 'queued';
+CREATE INDEX run_running_locked_at_idx ON run (locked_at) WHERE status = 'running';
 CREATE INDEX run_score_id_id_idx ON run (score_id, id DESC);
-CREATE INDEX run_running_locked_idx ON run (locked_at) WHERE status = 'running';
+COMMENT ON COLUMN run.model_set_id IS 'Задел на будущее (FK на model_set.id; пока всегда NULL)';
 
 CREATE TABLE run_page (
   run_id       bigint NOT NULL REFERENCES run(id) ON DELETE CASCADE,
@@ -200,6 +206,7 @@ CREATE TABLE run_page (
   warnings     jsonb,
   CONSTRAINT run_page_pkey PRIMARY KEY (run_id, page)
 );
+COMMENT ON COLUMN run_page.bad_measures IS 'Устаревшее неиспользуемое поле (движок передаёт 0; замечания пишутся в warnings)';
 
 CREATE TABLE export (
   id     bigserial,
@@ -227,6 +234,7 @@ CREATE TABLE correction (
 );
 CREATE INDEX correction_run_id_account_id_idx ON correction (run_id, account_id);
 CREATE INDEX correction_kind_idx ON correction (kind) WHERE kind IS NOT NULL;
+COMMENT ON TABLE correction IS 'Задел на будущее: пользовательские правки для дообучения (пока не используется кодом)';
 
 CREATE TABLE audit_log (
   id          bigserial,
@@ -240,6 +248,7 @@ CREATE TABLE audit_log (
 );
 CREATE INDEX audit_log_account_id_created_at_idx ON audit_log (account_id, created_at DESC);
 CREATE INDEX audit_log_action_idx ON audit_log (action);
+COMMENT ON COLUMN audit_log.target_id IS 'Полиморфный внешний идентификатор объекта (UUID score, id run и др. по target_type; не FK)';
 
 CREATE TABLE support_message (
   id         bigserial,
@@ -265,6 +274,7 @@ CREATE TABLE edit (
   CONSTRAINT edit_pkey PRIMARY KEY (id)
 );
 CREATE INDEX edit_run_id_idx ON edit (run_id);
+COMMENT ON COLUMN edit.note_id IS 'Внешний идентификатор ноты внутри MusicXML-документа (не FK)';
 
 CREATE TABLE saved_result (
   score_id    uuid REFERENCES score(id) ON DELETE CASCADE,
@@ -283,6 +293,7 @@ CREATE TABLE stripe_subscription (
   CONSTRAINT stripe_subscription_pkey PRIMARY KEY (account_id)
 );
 CREATE INDEX stripe_subscription_sub_idx ON stripe_subscription (stripe_subscription_id);
+COMMENT ON COLUMN stripe_subscription.stripe_subscription_id IS 'Внешний идентификатор подписки Stripe (не FK)';
 
 CREATE TABLE appstore_receipt (
   account_id              bigint NOT NULL REFERENCES account(id),
@@ -290,6 +301,7 @@ CREATE TABLE appstore_receipt (
   CONSTRAINT appstore_receipt_pkey PRIMARY KEY (original_transaction_id)
 );
 CREATE INDEX appstore_receipt_account_idx ON appstore_receipt (account_id);
+COMMENT ON COLUMN appstore_receipt.original_transaction_id IS 'Внешний идентификатор транзакции Apple App Store (PK таблицы, не FK)';
 
 CREATE TABLE data_migration (
   name       text,

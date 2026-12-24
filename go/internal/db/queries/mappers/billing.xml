@@ -52,6 +52,13 @@
     WHERE original_transaction_id = #{tx}
   </select>
 
+  <!-- upsert_receipt: привязывает original_transaction_id к аккаунту; не перезаписывает чужой аккаунт. -->
+  <insert id="upsert_receipt">
+    INSERT INTO appstore_receipt (account_id, original_transaction_id)
+    VALUES (#{account}, #{tx})
+    ON CONFLICT (original_transaction_id) DO NOTHING
+  </insert>
+
   <insert id="grant_appstore">
     INSERT INTO entitlement (account_id, source, external_id, valid_from, valid_until, note)
     SELECT a.id, 'appstore', #{tx}, now(), #{until}, 'App Store subscription'

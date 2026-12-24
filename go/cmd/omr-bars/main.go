@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"image/jpeg"
 	"log"
@@ -31,7 +32,7 @@ func main() {
 			gray[y*w+x] = uint8((299*int(r) + 587*int(g) + 114*int(b)) / 1000 / 257)
 		}
 	}
-	cls, _, err := ml.PredictONNX(gray, h, w)
+	cls, _, err := ml.PredictONNX(context.Background(), gray, h, w)
 	if err != nil {
 		log.Fatalf("predict: %v", err)
 	}

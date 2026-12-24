@@ -207,9 +207,9 @@ func TestBuildJobCardRunFieldsAndStage(t *testing.T) {
 		t.Fatalf("created_at missing: %#v", e)
 	}
 
-	// confirm -> stage «Паспорт», done -> «Готово».
+	// status -> stage
 	for status, stage := range map[string]string{
-		"queued": "В очереди", "running": "Распознавание", "confirm": "Паспорт",
+		"queued": "В очереди", "running": "Распознавание",
 		"done": "Готово", "error": "Ошибка",
 	} {
 		out = cardToMap(t, s.buildJobCard(jobCardInput{id: "s1", run: &db.RunCard{ID: 5, Status: status}}))

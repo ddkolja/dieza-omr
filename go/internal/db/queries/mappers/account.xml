@@ -95,4 +95,40 @@
     LIMIT #{limit}
   </select>
 
+  <!-- release_deleted_uid: освобождает dieza_uid мягко удалённого аккаунта при новом входе. -->
+  <update id="release_deleted_uid">
+    UPDATE account
+    SET dieza_uid = NULL
+    WHERE dieza_uid = #{uid} AND deleted_at IS NOT NULL
+  </update>
+
+  <update id="cancel_account_runs">
+    UPDATE run
+    SET status = 'canceled', error = 'Аккаунт удалён', finished_at = now()
+    WHERE score_id IN (SELECT id FROM score WHERE account_id = #{account})
+      AND status IN ('queued', 'running', 'confirm')
+  </update>
+
+  <update id="soft_delete_account_scores">
+    UPDATE score
+    SET deleted_at = now()
+    WHERE account_id = #{account} AND deleted_at IS NULL
+  </update>
+
+  <delete id="delete_api_tokens">
+    DELETE FROM api_token
+    WHERE account_id = #{account}
+  </delete>
+
+  <delete id="delete_identities">
+    DELETE FROM account_identity
+    WHERE account_id = #{account}
+  </delete>
+
+  <update id="soft_delete">
+    UPDATE account
+    SET deleted_at = now(), dieza_uid = NULL, display_name = NULL
+    WHERE id = #{id} AND deleted_at IS NULL
+  </update>
+
 </mapper>

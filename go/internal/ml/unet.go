@@ -62,7 +62,6 @@ func upStep(wt Weights, x []float32, cIn, hIn, wIn int, upPrefix string,
 	u, _, _ := convTranspose2d(x, cIn, hIn, wIn, wt[upPrefix+".weight"], wt[upPrefix+".bias"].Data)
 	cat := catChannels(u, skip)
 	cCat := cIn/2 + skipC // cIn convT out = cIn/2; + skipC = cIn
-	_ = cCat
 	outC := wt[blockPrefix+".c.0.weight"].Shape[0]
 	hOut, wOut := hIn*2, wIn*2
 	buf := make([]float32, outC*hOut*wOut)

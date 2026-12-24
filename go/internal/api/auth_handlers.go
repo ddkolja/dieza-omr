@@ -9,34 +9,32 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/url"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"dieza-omr/internal/db"
+	"github.com/go-chi/chi/v5/middleware"
 )
 
 const (
 	CookieName       = "omr_account"
 	CookieMaxAge     = 180 * 86400 // 180 дней
 	appleStateCookie = "omr_apple_state"
+	appleStateTTL    = 10 * time.Minute
 )
 
-// appleState — содержимое подписанного state Apple-входа.
-type appleState struct {
-	State string `json:"s"`
-	Nonce string `json:"n"`
-	Next  string `json:"x"`
-	App   bool   `json:"a"`
-	Exp   int64  `json:"e"`
+type identityAccountLookup interface {
+	AccountByIdentity(ctx context.Context, provider, subject, displayName string, diezaUID *int64) (*db.Account, error)
+	DeleteAccount(ctx context.Context, accountID int64) error
 }
 
 // handleAuthLogin перенаправляет на dieza.net/login
@@ -49,31 +47,52 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	if next == "" {
 		next = s.baseURL() + "/"
 	}
+	appReturn := s.baseURL() + "/auth/app?next=" + url.QueryEscape(next)
+	if r.URL.Query().Get("app") == "1" {
+		appReturn = s.baseURL() + "/auth/app?app=1&next=" + url.QueryEscape(next)
+	}
 
 	// Редирект на dieza.net/login с возвратом на /auth/app
-	loginURL := fmt.Sprintf("%s/login?next=%s", s.diezaURL(), url.QueryEscape(s.baseURL()+"/auth/app?next="+url.QueryEscape(next)))
+	loginURL := fmt.Sprintf("%s/login?next=%s", s.diezaURL(), url.QueryEscape(appReturn))
 	http.Redirect(w, r, loginURL, http.StatusFound)
+}
+
+func (s *Server) safeLegacyNext(raw string) string {
+	if raw == "" {
+		return "/"
+	}
+	if strings.HasPrefix(raw, "/") {
+		return safeNext(raw)
+	}
+	u, err := url.Parse(raw)
+	if err == nil && (strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")) && strings.EqualFold(u.Host, s.baseURLHost()) {
+		return safeNext(u.RequestURI())
+	}
+	return "/"
 }
 
 // handleAuthApp обрабатывает возврат из dieza.net после входа
 func (s *Server) handleAuthApp(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	next := r.URL.Query().Get("next")
-	if next == "" {
-		next = "/"
+	isApp := r.URL.Query().Get("app") == "1"
+	next := s.safeLegacyNext(r.URL.Query().Get("next"))
+
+	loginBack := "/auth/login?next=" + url.QueryEscape(next)
+	if isApp {
+		loginBack = "/auth/login?app=1&next=" + url.QueryEscape(next)
 	}
 
 	// Получаем sid cookie от dieza.net
 	sidCookie, err := r.Cookie("sid")
 	if err != nil {
-		http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(next), http.StatusFound)
+		http.Redirect(w, r, loginBack, http.StatusFound)
 		return
 	}
 
 	// Проверяем sid и получаем uid
 	uid := s.diezaSID(sidCookie.Value)
 	if uid == 0 {
-		http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(next), http.StatusFound)
+		http.Redirect(w, r, loginBack, http.StatusFound)
 		return
 	}
 
@@ -85,9 +104,26 @@ func (s *Server) handleAuthApp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Ищем или создаём аккаунт
-	acc, err := s.getOrCreateAccount(ctx, "dieza", strconv.FormatInt(uid, 10), name, &uid)
+	sub := strconv.FormatInt(uid, 10)
+	acc, err := s.getOrCreateAccount(ctx, "dieza", sub, name, &uid)
 	if err != nil {
+		slog.ErrorContext(ctx, "auth app account failed",
+			slog.String("request_id", middleware.GetReqID(ctx)),
+			slog.String("provider", "dieza"),
+			slog.String("subject", sub),
+			slog.String("err", err.Error()),
+		)
 		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+
+	if isApp {
+		tok := s.newToken(acc)
+		if tok == "" {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		http.Redirect(w, r, "scoreomr://auth?token="+url.QueryEscape(tok), http.StatusFound)
 		return
 	}
 
@@ -100,10 +136,8 @@ func (s *Server) handleAuthApp(w http.ResponseWriter, r *http.Request) {
 // handleAuthTelegram обрабатывает вход через Telegram
 func (s *Server) handleAuthTelegram(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	next := r.URL.Query().Get("next")
-	if next == "" {
-		next = "/"
-	}
+	isApp := r.URL.Query().Get("app") == "1"
+	next := s.safeLegacyNext(r.URL.Query().Get("next"))
 
 	// Получаем параметры от Telegram Login Widget
 	params := r.URL.Query()
@@ -114,9 +148,26 @@ func (s *Server) handleAuthTelegram(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Ищем или создаём аккаунт
-	acc, err := s.getOrCreateAccount(ctx, "telegram", strconv.FormatInt(tgUser.ID, 10), tgUser.Name, nil)
+	sub := strconv.FormatInt(tgUser.ID, 10)
+	acc, err := s.getOrCreateAccount(ctx, "telegram", sub, tgUser.Name, nil)
 	if err != nil {
+		slog.ErrorContext(ctx, "auth telegram account failed",
+			slog.String("request_id", middleware.GetReqID(ctx)),
+			slog.String("provider", "telegram"),
+			slog.String("subject", sub),
+			slog.String("err", err.Error()),
+		)
 		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+
+	if isApp {
+		tok := s.newToken(acc)
+		if tok == "" {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		http.Redirect(w, r, "scoreomr://auth?token="+url.QueryEscape(tok), http.StatusFound)
 		return
 	}
 
@@ -126,16 +177,88 @@ func (s *Server) handleAuthTelegram(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, next, http.StatusFound)
 }
 
-// handleAuthAppleStart выпускает подписанный state Apple-входа и уводит на Apple.
-// State привязан к браузеру cookie omr_apple_state (form_post — кросс-сайтовый POST).
-func (s *Server) handleAuthAppleStart(w http.ResponseWriter, r *http.Request) {
+type appleState struct {
+	App   bool   `json:"a"`
+	Nonce string `json:"n"`
+	Next  string `json:"x"`
+	Exp   int64  `json:"e"`
+}
+
+func (s *Server) appleStateMAC(kind, body string) string {
+	mac := hmac.New(sha256.New, []byte(s.sessionKey()))
+	mac.Write([]byte("apple-state." + kind + "." + body))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func (s *Server) sealAppleState(st appleState) string {
+	if s.sessionKey() == "" {
+		return ""
+	}
+	kind := "web"
+	if st.App {
+		kind = "app"
+	}
+	raw, _ := json.Marshal(st)
+	body := base64.RawURLEncoding.EncodeToString(raw)
+	return kind + "." + body + "." + s.appleStateMAC(kind, body)
+}
+
+func (s *Server) openAppleState(value string) (*appleState, error) {
+	if s.sessionKey() == "" {
+		return nil, errors.New("session key not configured")
+	}
+	parts := strings.Split(value, ".")
+	if len(parts) != 3 {
+		return nil, errors.New("invalid state format")
+	}
+	kind, body, sig := parts[0], parts[1], parts[2]
+	if kind != "web" && kind != "app" {
+		return nil, errors.New("invalid state kind")
+	}
+	if !hmac.Equal([]byte(sig), []byte(s.appleStateMAC(kind, body))) {
+		return nil, errors.New("invalid state signature")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(body)
+	if err != nil {
+		return nil, err
+	}
+	var st appleState
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return nil, err
+	}
+	if st.App != (kind == "app") || st.Nonce == "" {
+		return nil, errors.New("invalid state payload")
+	}
+	if st.Exp < time.Now().Unix() {
+		return nil, errors.New("state expired")
+	}
+	return &st, nil
+}
+
+func (s *Server) appleStateSameSite() http.SameSite {
+	if s.cookieSecure() {
+		// Apple отправляет cross-site form_post с appleid.apple.com.
+		return http.SameSiteNoneMode
+	}
+	return http.SameSiteLaxMode
+}
+
+func (s *Server) clearAppleStateCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     appleStateCookie,
+		Value:    "",
+		Path:     "/auth/apple",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   s.cookieSecure(),
+		SameSite: s.appleStateSameSite(),
+	})
+}
+
+// handleAuthAppleLogin начинает вход через Apple (подписанный state, nonce и binding cookie).
+func (s *Server) handleAuthAppleLogin(w http.ResponseWriter, r *http.Request) {
 	if s.cfg == nil || s.cfg.AppleClientID == "" {
 		http.NotFound(w, r)
-		return
-	}
-	state, err := randomString(24)
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 	nonce, err := randomString(24)
@@ -143,199 +266,239 @@ func (s *Server) handleAuthAppleStart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	isApp := r.URL.Query().Get("app") == "1"
 	st := appleState{
-		State: state,
+		App:   isApp,
 		Nonce: nonce,
 		Next:  safeNext(r.URL.Query().Get("next")),
-		App:   r.URL.Query().Get("app") == "1",
-		Exp:   time.Now().Add(oidcStateTTL).Unix(),
+		Exp:   time.Now().Add(appleStateTTL).Unix(),
 	}
 	sealed := s.sealAppleState(st)
 	if sealed == "" {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	secure := s.cookieSecure()
-	sameSite := http.SameSiteLaxMode
-	if secure {
-		sameSite = http.SameSiteNoneMode
-	}
+
 	http.SetCookie(w, &http.Cookie{
 		Name:     appleStateCookie,
 		Value:    sealed,
 		Path:     "/auth/apple",
-		MaxAge:   600,
+		MaxAge:   int(appleStateTTL.Seconds()),
 		HttpOnly: true,
-		Secure:   secure,
-		SameSite: sameSite,
+		Secure:   s.cookieSecure(),
+		SameSite: s.appleStateSameSite(),
 	})
 
-	q := url.Values{}
-	q.Set("client_id", s.cfg.AppleClientID)
-	q.Set("redirect_uri", s.baseURL()+"/auth/apple")
-	q.Set("response_type", "code id_token")
-	q.Set("response_mode", "form_post")
-	q.Set("scope", "name email")
-	q.Set("state", sealed)
-	q.Set("nonce", nonce)
+	q := url.Values{
+		"client_id":     {s.cfg.AppleClientID},
+		"redirect_uri":  {s.baseURL() + "/auth/apple"},
+		"response_type": {"code id_token"},
+		"response_mode": {"form_post"},
+		"scope":         {"name email"},
+		"state":         {sealed},
+		"nonce":         {nonce},
+	}
 	http.Redirect(w, r, "https://appleid.apple.com/auth/authorize?"+q.Encode(), http.StatusFound)
 }
 
-// appleStateMAC — HMAC-SHA256 с доменным префиксом "apple-state.".
-func (s *Server) appleStateMAC(body string) string {
-	mac := hmac.New(sha256.New, []byte(s.sessionKey()))
-	mac.Write([]byte("apple-state." + body))
-	return hex.EncodeToString(mac.Sum(nil))
+func appleDisplayName(explicit string, claims map[string]any) string {
+	name := strings.TrimSpace(explicit)
+	if name == "" {
+		if n, ok := claims["name"].(map[string]any); ok {
+			if fn, ok := n["firstName"].(string); ok {
+				name = strings.TrimSpace(fn)
+			}
+			if ln, ok := n["lastName"].(string); ok && strings.TrimSpace(ln) != "" {
+				if name != "" {
+					name += " "
+				}
+				name += strings.TrimSpace(ln)
+			}
+		}
+	}
+	if name == "" {
+		if email, _ := claims["email"].(string); email != "" {
+			name = strings.Split(email, "@")[0]
+		}
+	}
+	return name
 }
 
-// sealAppleState подписывает состояние Apple-входа; пустой SessionKey — пустая строка.
-func (s *Server) sealAppleState(st appleState) string {
-	if s.sessionKey() == "" {
-		return ""
-	}
-	raw, _ := json.Marshal(st)
-	body := base64.RawURLEncoding.EncodeToString(raw)
-	return body + "." + s.appleStateMAC(body)
-}
-
-// openAppleState проверяет подпись, формат и срок подписанного state.
-func (s *Server) openAppleState(value string) (*appleState, error) {
-	if s.sessionKey() == "" {
-		return nil, fmt.Errorf("ключ сессии не настроен")
-	}
-	i := strings.LastIndex(value, ".")
-	if i <= 0 {
-		return nil, fmt.Errorf("формат")
-	}
-	body, sig := value[:i], value[i+1:]
-	if !hmac.Equal([]byte(sig), []byte(s.appleStateMAC(body))) {
-		return nil, fmt.Errorf("подпись")
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(body)
-	if err != nil {
-		return nil, fmt.Errorf("формат")
-	}
-	var st appleState
-	if json.Unmarshal(raw, &st) != nil || st.Exp < time.Now().Unix() {
-		return nil, fmt.Errorf("срок")
-	}
-	return &st, nil
-}
-
-// handleAuthApple обрабатывает вход через Apple
+// handleAuthApple обрабатывает вход через Apple (form_post).
 func (s *Server) handleAuthApple(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-
-	// State одноразовый в браузере: гасим cookie привязки при любом исходе.
-	secure := s.cookieSecure()
-	sameSite := http.SameSiteLaxMode
-	if secure {
-		sameSite = http.SameSiteNoneMode
-	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     appleStateCookie,
-		Value:    "",
-		Path:     "/auth/apple",
-		MaxAge:   -1,
-		HttpOnly: true,
-		Secure:   secure,
-		SameSite: sameSite,
-	})
-
-	reject := func() {
-		http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(safeNext(r.URL.Query().Get("next"))), http.StatusFound)
-	}
-
-	// Apple присылает POST с form_post: id_token (JWT) и state
-	if r.Method != http.MethodPost {
-		reject()
-		return
-	}
+	reqID := middleware.GetReqID(ctx)
+	s.clearAppleStateCookie(w)
 
 	if err := r.ParseForm(); err != nil {
-		reject()
+		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
 
 	idToken := r.FormValue("id_token")
 	state := r.FormValue("state")
 	if idToken == "" || state == "" {
-		reject()
+		http.Error(w, "invalid or expired state", http.StatusBadRequest)
 		return
 	}
 
-	// State должен прийти из этого же браузера: cookie == form state.
-	binding, err := r.Cookie(appleStateCookie)
-	if err != nil || binding.Value == "" || !hmac.Equal([]byte(binding.Value), []byte(state)) {
-		reject()
+	// Защита от login CSRF: сверяем cookie состояния и HMAC-подпись state.
+	stateCookie, err := r.Cookie(appleStateCookie)
+	if err != nil || !hmac.Equal([]byte(stateCookie.Value), []byte(state)) {
+		slog.WarnContext(ctx, "apple state cookie mismatch", slog.String("request_id", reqID))
+		http.Error(w, "invalid or expired state", http.StatusBadRequest)
 		return
 	}
-
 	st, err := s.openAppleState(state)
 	if err != nil {
-		reject()
+		slog.WarnContext(ctx, "apple state verification failed",
+			slog.String("request_id", reqID),
+			slog.String("err", err.Error()),
+		)
+		http.Error(w, "invalid or expired state", http.StatusBadRequest)
 		return
 	}
 
-	// Верифицируем Apple ID token
+	// Верифицируем Apple ID token.
 	claims, err := s.verifyAppleIDToken(ctx, idToken)
 	if err != nil {
-		log.Printf("apple verify: %v", err)
-		reject()
+		slog.WarnContext(ctx, "apple id_token verification failed",
+			slog.String("request_id", reqID),
+			slog.String("err", err.Error()),
+		)
+		http.Error(w, "invalid apple token", http.StatusUnauthorized)
 		return
 	}
 
-	// nonce из id_token должен совпадать с nonce подписанного state.
-	claimsNonce, ok := claims["nonce"].(string)
-	if !ok || claimsNonce == "" || !hmac.Equal([]byte(claimsNonce), []byte(st.Nonce)) {
-		log.Printf("apple nonce mismatch")
-		reject()
+	// Проверяем совпадение nonce из подписанного state и claims id_token.
+	claimNonce, _ := claims["nonce"].(string)
+	if claimNonce == "" || !hmac.Equal([]byte(claimNonce), []byte(st.Nonce)) {
+		slog.WarnContext(ctx, "apple id_token nonce mismatch", slog.String("request_id", reqID))
+		http.Error(w, "invalid token nonce", http.StatusUnauthorized)
 		return
 	}
 
 	sub := claims["sub"].(string)
-	email := ""
-	if e, ok := claims["email"].(string); ok {
-		email = e
-	}
-	name := ""
-	if n, ok := claims["name"].(map[string]interface{}); ok {
-		if fn, ok := n["firstName"].(string); ok {
-			name = fn
-		}
-		if ln, ok := n["lastName"].(string); ok {
-			if name != "" {
-				name += " "
-			}
-			name += ln
-		}
-	}
-	if name == "" && email != "" {
-		name = strings.Split(email, "@")[0]
-	}
+	name := appleDisplayName("", claims)
 
 	// Ключ входа Apple — sub из id_token; dieza_uid не занимаем.
 	acc, err := s.getOrCreateAccount(ctx, "apple", sub, name, nil)
 	if err != nil {
-		log.Printf("apple identity: %v", err)
+		slog.ErrorContext(ctx, "apple identity failed",
+			slog.String("request_id", reqID),
+			slog.String("provider", "apple"),
+			slog.String("subject", sub),
+			slog.String("err", err.Error()),
+		)
 		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+
+	if st.App {
+		tok := s.newToken(acc)
+		if tok == "" {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		http.Redirect(w, r, "scoreomr://auth?token="+url.QueryEscape(tok), http.StatusSeeOther)
 		return
 	}
 
 	// Ставим cookie
 	s.setAccountCookie(w, acc.ID)
-
-	if st.App {
-		// Возвращаем токен приложению
-		http.Redirect(w, r, fmt.Sprintf("scoreomr://auth?token=%s", s.newToken(acc)), http.StatusSeeOther)
-		return
-	}
 	http.Redirect(w, r, safeNext(st.Next), http.StatusSeeOther)
 }
 
-// verifyAppleIDToken проверяет Apple ID token (JWT) через JWKS.
-// Все значения из токена берутся с проверкой типа: битый токен даёт отказ, а не панику.
+func (s *Server) appleAPIAudiences() []string {
+	var auds []string
+	if bundleID := s.appleBundleID(); bundleID != "" {
+		auds = append(auds, bundleID)
+	}
+	if s != nil && s.cfg != nil && s.cfg.AppleClientID != "" && s.cfg.AppleClientID != s.appleBundleID() {
+		auds = append(auds, s.cfg.AppleClientID)
+	}
+	return auds
+}
+
+func writeJSONError(w http.ResponseWriter, status int, detail string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"detail": detail})
+}
+
+// handleAPIAuthApple обрабатывает нативный вход Sign in with Apple из iOS/macOS приложения (POST /api/auth/apple).
+func (s *Server) handleAPIAuthApple(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	reqID := middleware.GetReqID(ctx)
+
+	var in struct {
+		IdentityToken string  `json:"identity_token"`
+		Name          *string `json:"name"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	if err := dec.Decode(&in); err != nil || strings.TrimSpace(in.IdentityToken) == "" {
+		writeJSONError(w, http.StatusBadRequest, "Некорректный запрос")
+		return
+	}
+
+	claims, err := s.verifyAppleIDTokenForAudiences(ctx, in.IdentityToken, s.appleAPIAudiences()...)
+	if err != nil {
+		slog.WarnContext(ctx, "api apple id_token verification failed",
+			slog.String("request_id", reqID),
+			slog.String("err", err.Error()),
+		)
+		writeJSONError(w, http.StatusUnauthorized, "Недействительный токен Apple")
+		return
+	}
+
+	sub := claims["sub"].(string)
+	explicitName := ""
+	if in.Name != nil {
+		explicitName = *in.Name
+	}
+	name := appleDisplayName(explicitName, claims)
+
+	acc, err := s.getOrCreateAccount(ctx, "apple", sub, name, nil)
+	if err != nil {
+		slog.ErrorContext(ctx, "api apple identity failed",
+			slog.String("request_id", reqID),
+			slog.String("provider", "apple"),
+			slog.String("subject", sub),
+			slog.String("err", err.Error()),
+		)
+		writeJSONError(w, http.StatusInternalServerError, "Внутренняя ошибка сервера")
+		return
+	}
+
+	tok := s.newToken(acc)
+	if tok == "" {
+		slog.ErrorContext(ctx, "api apple mint token failed",
+			slog.String("request_id", reqID),
+			slog.Int64("account_id", acc.ID),
+		)
+		writeJSONError(w, http.StatusInternalServerError, "Внутренняя ошибка сервера")
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]string{"token": tok})
+}
+
+// verifyAppleIDToken проверяет Apple ID token (JWT) через JWKS для web AppleClientID.
 func (s *Server) verifyAppleIDToken(ctx context.Context, idToken string) (map[string]interface{}, error) {
+	clientID := ""
+	if s != nil && s.cfg != nil {
+		clientID = s.cfg.AppleClientID
+	}
+	if clientID == "" {
+		return nil, fmt.Errorf("apple client id not configured")
+	}
+	return s.verifyAppleIDTokenForAudiences(ctx, idToken, clientID)
+}
+
+// verifyAppleIDTokenForAudiences проверяет Apple ID token (JWT) через JWKS для разрешённых aud.
+// Все значения из токена берутся с проверкой типа: битый токен даёт отказ, а не панику.
+func (s *Server) verifyAppleIDTokenForAudiences(ctx context.Context, idToken string, allowedAudiences ...string) (map[string]interface{}, error) {
 	// Парсим заголовок чтобы найти kid
 	parts := strings.Split(idToken, ".")
 	if len(parts) != 3 {
@@ -386,13 +549,24 @@ func (s *Server) verifyAppleIDToken(ctx context.Context, idToken string) (map[st
 	}
 
 	// Проверяем aud (client_id): Apple может прислать строку или массив.
+	audMatch := func(v string) bool {
+		if v == "" {
+			return false
+		}
+		for _, want := range allowedAudiences {
+			if want != "" && v == want {
+				return true
+			}
+		}
+		return false
+	}
 	audOK := false
 	switch aud := claims["aud"].(type) {
 	case string:
-		audOK = aud == s.cfg.AppleClientID
+		audOK = audMatch(aud)
 	case []interface{}:
 		for _, a := range aud {
-			if v, ok := a.(string); ok && v == s.cfg.AppleClientID {
+			if v, ok := a.(string); ok && audMatch(v) {
 				audOK = true
 				break
 			}
@@ -556,7 +730,7 @@ func telegramCheckString(data map[string]string) string {
 
 // verifyTelegram проверяет данные Telegram Login Widget
 func (s *Server) verifyTelegram(params url.Values) *TelegramUser {
-	token := os.Getenv("TELEGRAM_BOT_TOKEN")
+	token := s.telegramBotToken()
 	if token == "" {
 		return nil
 	}
@@ -604,7 +778,7 @@ func (s *Server) verifyTelegram(params url.Values) *TelegramUser {
 
 // diezaSID извлекает uid из cookie sid
 func (s *Server) diezaSID(sidValue string) int64 {
-	sidSecret := os.Getenv("DIEZA_SID_SECRET")
+	sidSecret := s.diezaSIDSecret()
 	if sidSecret == "" || sidValue == "" {
 		return 0
 	}
@@ -647,7 +821,7 @@ func (s *Server) diezaSID(sidValue string) int64 {
 // diezaProfile получает профиль пользователя с dieza.net
 func (s *Server) diezaProfile(sidValue string) map[string]string {
 	client := &http.Client{Timeout: 8 * time.Second}
-	req, err := http.NewRequest("GET", "https://games.dieza.net/api/me", nil)
+	req, err := http.NewRequest("GET", s.diezaProfileURL(), nil)
 	if err != nil {
 		return map[string]string{}
 	}
@@ -689,7 +863,23 @@ func (s *Server) diezaProfile(sidValue string) map[string]string {
 // getOrCreateAccount находит или создаёт аккаунт по ключу входа (provider, subject).
 // diezaUID заполняется только для единого входа dieza.net.
 func (s *Server) getOrCreateAccount(ctx context.Context, provider, subject, name string, diezaUID *int64) (*db.Account, error) {
+	if s.identitySvc != nil {
+		return s.identitySvc.AccountByIdentity(ctx, provider, subject, name, diezaUID)
+	}
+	if s.svc == nil {
+		return nil, errors.New("account service unavailable")
+	}
 	return s.svc.AccountByIdentity(ctx, provider, subject, name, diezaUID)
+}
+
+func (s *Server) deleteAccount(ctx context.Context, accountID int64) error {
+	if s.identitySvc != nil {
+		return s.identitySvc.DeleteAccount(ctx, accountID)
+	}
+	if s.svc == nil {
+		return errors.New("account service unavailable")
+	}
+	return s.svc.DeleteAccount(ctx, accountID)
 }
 
 // cookieValue создаёт подписанное значение cookie

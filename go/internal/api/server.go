@@ -2,10 +2,10 @@
 package api
 
 import (
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -21,12 +21,14 @@ import (
 )
 
 type Server struct {
-	cfg          *config.Config
-	svc          *service.Service
-	accountSvc   accountLookup // опциональная подмена в unit-тестах без БД
-	router       *chi.Mux
-	oidc         *auth.Client // nil в режиме legacy
-	userInfoSeen userInfoSeen // ограниченный кэш sub, для которых /userinfo уже запрашивался по Bearer
+	cfg             *config.Config
+	svc             *service.Service
+	accountSvc      accountLookup         // опциональная подмена в unit-тестах без БД
+	identitySvc     identityAccountLookup // опциональная подмена в unit-тестах без БД
+	appStoreRootCAs *x509.CertPool        // опциональная подмена корневого CA Apple в тестах JWS
+	router          *chi.Mux
+	oidc            *auth.Client // nil в режиме legacy
+	userInfoSeen    userInfoSeen // ограниченный кэш sub, для которых /userinfo уже запрашивался по Bearer
 	// oidcLegacy проверяет только Bearer-токены прежнего SSO на время миграции; nil, если не задан OMR_SSO_LEGACY_ISSUER.
 	oidcLegacy *auth.Client
 
@@ -41,6 +43,9 @@ type Server struct {
 
 	// ocrSem ограничивает число одновременно идущих OCR шапки (максимум 2).
 	ocrSem chan struct{}
+
+	maxUploadBytes int64
+	uploadSvc      uploadService
 }
 
 type previewFlight struct {
@@ -70,7 +75,7 @@ func (s *Server) setupRoutes() {
 	s.router.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   s.allowedCORSOrigins(),
 		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-CSRF-Token"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-CSRF-Token", "X-Dieza-AppStore"},
 		ExposedHeaders:   []string{"Link"},
 		AllowCredentials: true,
 		MaxAge:           300,
@@ -79,15 +84,16 @@ func (s *Server) setupRoutes() {
 	// Routes
 	s.router.Get("/health", s.handleHealth)
 	s.router.Get("/", s.handleIndex)
-	s.router.Handle("/static/*", noCache(http.StripPrefix("/static/", http.FileServer(http.Dir(staticDir())))))
+	s.router.Handle("/static/*", noCache(http.StripPrefix("/static/", http.FileServer(http.Dir(s.staticDir())))))
 
 	// Auth routes
 	s.router.Get("/auth/login", s.handleAuthLogin)
 	s.router.Get("/auth/callback", s.handleAuthCallback)
 	s.router.Get("/auth/app", s.handleAuthApp)
 	s.router.Get("/auth/telegram", s.handleAuthTelegram)
-	s.router.Get("/auth/apple/start", s.handleAuthAppleStart)
+	s.router.Get("/auth/apple", s.handleAuthAppleLogin)
 	s.router.Post("/auth/apple", s.handleAuthApple)
+	s.router.Post("/api/auth/apple", s.handleAPIAuthApple)
 	s.router.Get("/auth/logout", s.handleAuthLogout)
 
 	// Страницы без входа
@@ -103,6 +109,7 @@ func (s *Server) setupRoutes() {
 
 	// Подписка и доступ
 	s.router.Get("/api/me", s.withAuth(s.handleAPIMe))
+	s.router.Delete("/api/me", s.withAuth(s.handleDeleteMe))
 	s.router.Get("/subscribe", s.withAuthPage(s.handleSubscribe))
 	s.router.Get("/promo", s.withAuthPage(s.handlePromo))
 	s.router.Post("/promo", s.withAuthPage(s.handlePromoPost))
@@ -120,13 +127,13 @@ func (s *Server) setupRoutes() {
 	s.router.Post("/api/jobs/{id}/start", s.withAuth(s.handleRecognize))
 	s.router.Post("/api/jobs/{id}/resume", s.withAuth(s.handleResume))
 	s.router.Post("/api/jobs/{id}/cancel", s.withAuth(s.handleCancel))
-	s.router.Post("/api/jobs/{id}/confirm", s.withAuth(s.handleConfirm))
 	s.router.Post("/api/jobs/{id}/passport", s.withAuth(s.handlePassportSave))
 	s.router.Post("/api/jobs/{id}/save", s.withAuth(s.handleSaveResult))
 	s.router.Delete("/api/jobs/{id}", s.withAuth(s.handleDeleteScore))
 	s.router.Delete("/api/jobs/{id}/saved", s.withAuth(s.handleDeleteSaved))
 	s.router.Delete("/api/jobs/{id}/result", s.withAuth(s.handleDeleteResult))
 	s.router.Get("/api/jobs/{id}/preview/{page}", s.withAuth(s.handlePreview))
+	s.router.Get("/api/jobs/{id}/review/{index}", s.withAuth(s.handleReviewInfo))
 	s.router.Get("/api/jobs/{id}/review/{key}/{page}.svg", s.withAuth(s.handleReviewSVG))
 	s.router.Get("/api/jobs/{id}/download/{index}", s.withAuth(s.handleDownload))
 	s.router.Get("/api/jobs/{id}/files/{fileId}", s.withAuth(s.handleFileDownload))
@@ -200,7 +207,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		s.oidcLoginOrPage(w, r)
 		return
 	}
-	http.ServeFile(w, r, staticDir()+"/index.html")
+	http.ServeFile(w, r, s.staticDir()+"/index.html")
 }
 
 // oidcLoginOrPage: в режиме единого входа (auth.dieza.net) своей страницы
@@ -253,8 +260,7 @@ func (s *Server) handleListScores(w http.ResponseWriter, r *http.Request) {
 
 	scores, err := s.svc.ListScores(ctx, account.ID, 100, 0)
 	if err != nil {
-		log.Printf("list scores: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		s.respondInternalError(w, r, "internal error", "list scores failed", err, slog.Int64("account_id", account.ID))
 		return
 	}
 
@@ -291,4 +297,32 @@ func noCache(h http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-cache")
 		h.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) logError(r *http.Request, msg string, err error, attrs ...any) {
+	base := []any{
+		slog.String("request_id", middleware.GetReqID(r.Context())),
+		slog.String("path", requestPath(r)),
+		slog.String("err", err.Error()),
+	}
+	slog.ErrorContext(r.Context(), msg, append(base, attrs...)...)
+}
+
+func (s *Server) respondInternalError(w http.ResponseWriter, r *http.Request, clientMsg, logMsg string, err error, attrs ...any) {
+	s.logError(r, logMsg, err, attrs...)
+	http.Error(w, clientMsg, http.StatusInternalServerError)
+}
+
+func (s *Server) writeJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	if status != 0 && status != http.StatusOK {
+		w.WriteHeader(status)
+	}
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		slog.WarnContext(r.Context(), "encode json response failed",
+			slog.String("request_id", middleware.GetReqID(r.Context())),
+			slog.String("path", requestPath(r)),
+			slog.String("err", err.Error()),
+		)
+	}
 }

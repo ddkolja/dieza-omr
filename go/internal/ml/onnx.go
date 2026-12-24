@@ -10,9 +10,37 @@ import (
 	ort "github.com/yalue/onnxruntime_go"
 )
 
+// DefaultModelPath — относительный путь к ONNX-весам U-Net по умолчанию.
+const DefaultModelPath = "models/dieza-unet-v3.onnx"
+
+// ResolveModelPath возвращает путь к ONNX-модели: OMR_MODEL_PATH → ./models/dieza-unet-v3.onnx →
+// <рядом с бинарником>/../models/dieza-unet-v3.onnx.
+func ResolveModelPath() string {
+	if modelPath := os.Getenv("OMR_MODEL_PATH"); modelPath != "" {
+		return modelPath
+	}
+	if _, err := os.Stat(DefaultModelPath); err == nil {
+		return DefaultModelPath
+	}
+	execPath, err := os.Executable()
+	if err != nil {
+		return DefaultModelPath
+	}
+	return filepath.Join(filepath.Dir(execPath), "..", "models", "dieza-unet-v3.onnx")
+}
+
+// CheckModelAvailable проверяет наличие ONNX-модели на диске.
+func CheckModelAvailable() error {
+	modelPath := ResolveModelPath()
+	if _, err := os.Stat(modelPath); err != nil {
+		return fmt.Errorf("файл %s: %w", modelPath, err)
+	}
+	return nil
+}
+
 // ONNXSession wraps onnxruntime session for U-Net inference
 type ONNXSession struct {
-	session *ort.DynamicAdvancedSession
+	session    *ort.DynamicAdvancedSession
 	inputName  string
 	outputName string
 }
@@ -40,6 +68,7 @@ func sessionOptions() *ort.SessionOptions {
 		n = 1
 	}
 	if n > 0 {
+		// Fall back to ONNX Runtime default thread count if configuring intra-op threads fails.
 		_ = opts.SetIntraOpNumThreads(n)
 	}
 	return opts
@@ -47,6 +76,9 @@ func sessionOptions() *ort.SessionOptions {
 
 // NewONNXSession creates a new ONNX inference session
 func NewONNXSession(modelPath string) (*ONNXSession, error) {
+	if modelPath == "" {
+		modelPath = ResolveModelPath()
+	}
 	// Путь к libonnxruntime: ORT_SHARED_LIBRARY_PATH или системный дефолт
 	if p := os.Getenv("ORT_SHARED_LIBRARY_PATH"); p != "" {
 		ort.SetSharedLibraryPath(p)

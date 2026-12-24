@@ -37,6 +37,18 @@ cd go && go test -race -count=1 ./cmd/api/... ./internal/config/... ./internal/a
 | `OMR_SSO_SCOPES` | Запрашиваемые OIDC scopes | По умолчанию `openid profile email offline_access` |
 | `OMR_SSO_PROVIDERS` | Кнопки провайдеров входа через запятую | По умолчанию `google,github,telegram` |
 | `OMR_SSO_LEGACY_ISSUER` | Прежний issuer только для миграции Bearer iOS | Пусто = отключён |
+| `OMR_STATIC_DIR` | Каталог статики (`index.html`, `privacy.html`, `support.html`) | По умолчанию `/home/ubuntu/dieza-omr/app/static` |
+| `OMR_DIEZA_URL` | Базовый URL сайта `dieza.net` | По умолчанию `https://dieza.net` |
+| `OMR_DIEZA_PROFILE_URL` | URL профиля legacy-входа `dieza.net` | По умолчанию `https://games.dieza.net/api/me` |
+| `OMR_APPLE_CLIENT_ID` | Service ID для web Sign in with Apple | Необязателен |
+| `OMR_APPLE_BUNDLE_ID` | Bundle ID нативного приложения Apple (`aud` в `/api/auth/apple`) | По умолчанию `net.dieza.scoreomr` |
+| `DIEZA_SID_SECRET` | Секрет подписи legacy cookie `sid` | Только env |
+| `OMR_SSO_SECRET` | Секрет подписи legacy cookie `dn_sso` | Только env |
+| `TELEGRAM_BOT_TOKEN` | Токен бота Telegram Login Widget | Только env |
+| `STRIPE_SECRET_KEY` | Секретный ключ Stripe Checkout | Только env |
+| `STRIPE_WEBHOOK_SECRET` | Секрет подписи вебхуков Stripe | Только env |
+| `APPSTORE_SHARED_SECRET` | Shared secret для legacy `verifyReceipt` App Store | Только env |
+| `OMR_OPEN_ACCESS` | Временно открыть распознавание всем аккаунтам (`true`/`1`) | По умолчанию `false`, только env |
 
 ## Локальный запуск `make check` (macOS)
 
