@@ -160,3 +160,12 @@
 - Серверные скрипты обновлены **точечно** (без `setup-server.sh`, чтобы не перезаписать `authorized_keys` деплой-ключа): `/opt/dieza-omr/deploy/ci-deploy.sh` (бэкап `ci-deploy.sh.bak-20261204`) и новые `/opt/dieza-omr/deploy/ci/{schema-lint,data-migrate}.sh`; `sh -n` — ок. Переход на `schema apply` проверяется следующей выкладкой.
 - **Переход проверен (run 47411131815, версия `051d66c`):** сервер напечатал `схема совпадает с schema.hcl` (`schema diff` → synced), `data-migrate: нет …/data/*.sql`, api/worker `active`, `/health` 200. Первые две попытки упали до изменений (прод не тронут): (1) в `.env` не было `OMR_ATLAS_DEV_URL`; (2) мой `sed` заменил `/dieza_omr` и в имени пользователя — `password authentication failed for user "dieza_omr_dev"`. Исправлено: создана пустая БД `dieza_omr_dev` (владелец `dieza_omr`, `:5433`), `OMR_ATLAS_DEV_URL` собран заменой только имени базы после `@`.
 - Найдено и исправлено: `deploy/ci/{schema-lint,data-migrate}.sh` и `deploy/atlas-schema.sh` были в git без `+x` — CI-негативный тест схемы падал с `Permission denied` и ложно считался успешным. Добавлен `+x`, вызов в CI — через `sh`.
+
+### Один движок на сайте (24.12.2026)
+
+- Убраны выбор модели в интерфейсе, `GET /api/engines`, пакет запуска сторонних программ и их обёртки; колонка `run.engine` осталась, схема БД не менялась (`7dab463`).
+- Перед этим влит `origin/main` в локальные правки производительности (`e775bf1`); они выложены вместе.
+- Проверено локально: `make check`, staticcheck, govulncheck; «Сосна — Танеев» побайтно совпадает с выводом прод-версии `1feb7d4`.
+- Выкладка: run 51558944939, на проде `7dab463`; `/health` 200, `/api/engines` 404, api и worker `active`.
+- На сервере убраны `OMR_ENGINE_*` из `.env` (копия `.env.bak-20261224`) и `/opt/dieza-omr/engines/`.
+- Не проверено: распознавание нового листа через сайт (нужен вход владельца).
