@@ -100,7 +100,6 @@ API и worker — **разные процессы с общим доступом
 | `internal/omr` | Примитивы: `Staff`, `Bin`, линии, системы | Используется диагностикой (`go/cmd/omr-*`) |
 | `internal/evaluate` | Сравнение MusicXML с эталоном | CLI-диагностика |
 | `internal/config` | Env-конфиг | Часть полей не используется (`ModelPath`) |
-| `internal/engines` | Запуск внешних OMR-движков по `OMR_ENGINE_<ID>_CMD` | Необязательный путь; команды разбираются без оболочки |
 | `internal/filestore` | Раскладка источников, определение формата, домиграция имён | Общая логика `api` и `worker` |
 | `internal/knowledge` | Справочники для распознавания | Данные, не процесс |
 | `internal/testutil` + `internal/dbtest` | Помощники тестов: суффикс `.exe`, одноразовая схема в `dieza_omr_test` | Только тесты |

@@ -285,7 +285,7 @@ func TestServiceScoresRunsEditsDatasetIntegration(t *testing.T) {
 	if _, err := svc.DequeueRun(ctx, "w-empty"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("empty DequeueRun = %v, want ErrNotFound", err)
 	}
-	run, err := svc.EnqueueRun(ctx, sc.ID, []int{1, 2}, "v1", "go", nil)
+	run, err := svc.EnqueueRun(ctx, sc.ID, []int{1, 2}, "v1", nil)
 	if err != nil {
 		t.Fatalf("EnqueueRun: %v", err)
 	}
@@ -390,7 +390,7 @@ func TestServiceScoresRunsEditsDatasetIntegration(t *testing.T) {
 	}
 
 	// Cancel / Resume
-	run2, err := svc.EnqueueRun(ctx, sc.ID, []int{1}, "v1", "go", nil)
+	run2, err := svc.EnqueueRun(ctx, sc.ID, []int{1}, "v1", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

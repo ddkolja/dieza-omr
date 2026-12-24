@@ -65,8 +65,6 @@ make check
 
 `go test ./...` из `go/` проходит на Linux, macOS и Windows: юнит-тесты не зависят от POSIX-shell и симлинков. Для `make check` нужны Go 1.27.4 с CGO и ONNX Runtime, Poppler (`pdfinfo`, `pdftoppm`), Verovio и `tesseract`; без них соответствующие тесты сами делают `t.Skip`, а проверка шапки остаётся без OCR.
 
-- Тесты внешних движков запускают helper-process через `os.Executable()` с `-test.run=TestEngineHelperProcess`, а не `sh`/`.sh`-фикстуры.
-- `OMR_ENGINE_<ID>_CMD` разбирается без оболочки: пути с пробелами заключать в двойные или одинарные кавычки.
 - Фикстура загрузки — `testsets/fixtures/three-pages.pdf` (3 **пустые** страницы, без нотоносцев: годится только для загрузки, предпросмотра и выбора страниц). Распознавание на ней всегда падает с «не найдено систем (нотных станов)». Для `TestSmoke` используется `testsets/fixtures/smoke-score.pdf` (одна страница A4 с нотами, 149 нот; получена из корпуса `ml_data/lieder_mxl` через Verovio → SVG → печать в PDF в headless Chrome).
 - PostgreSQL-тесты берут отдельную БД из `OMR_TEST_DATABASE_URL`.
 

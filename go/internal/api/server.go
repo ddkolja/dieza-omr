@@ -121,7 +121,6 @@ func (s *Server) setupRoutes() {
 
 	// === UI-совместимые маршруты (ui.js) ===
 	s.router.Get("/api/jobs", s.withAuth(s.handleListJobs))
-	s.router.Get("/api/engines", s.withAuth(s.handleEngines))
 	s.router.Post("/api/jobs", s.withAuth(s.handleUploadScore))
 	s.router.Get("/api/jobs/{id}", s.withAuth(s.handleGetRun))
 	s.router.Post("/api/jobs/{id}/start", s.withAuth(s.handleRecognize))

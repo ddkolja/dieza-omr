@@ -20,14 +20,6 @@
   const active = j => j && ACTIVE.includes(j.status);
 
   /* ---------- projects ---------- */
-  async function loadEngines() {
-    try {
-      const r = await api('/api/engines'), sel = $('engine'), keep = localStorage.getItem('omr-engine') || r.default;
-      sel.replaceChildren(...r.engines.map(e => { const o = document.createElement('option'); o.value = e.id; o.textContent = e.available ? e.name : e.name + ' (недоступно)'; o.disabled = !e.available; o.title = e.description; return o; }));
-      sel.value = r.engines.some(e => e.id === keep && e.available) ? keep : r.default;
-      sel.onchange = () => { try { localStorage.setItem('omr-engine', sel.value); } catch (e) {} };
-    } catch (e) { /* список моделей недоступен: остаётся основной движок */ }
-  }
   async function loadJobs() {
     jobs = await api('/api/jobs');
     renderProjects();
@@ -209,7 +201,6 @@
         body: JSON.stringify({
           pages: [...pages].sort((a, b) => a - b),
           language: $('language').value,
-          engine: $('engine').value,
           layout: $('layout').value,
           time: $('time').value,
           key: $('key').value === '' ? null : Number($('key').value),
@@ -457,7 +448,6 @@
     document.addEventListener('dragenter', () => { if (location.hash.match(/^#\/(files|saved)/)) location.hash = '#/'; });
     $('pages-all').onclick = () => { pages = new Set(Array.from({ length: current.page_count }, (_, i) => i + 1)); renderPagesMenu(); renderState(); };
     $('pages-none').onclick = () => { pages = new Set(); renderPagesMenu(); renderState(); };
-    loadEngines();
     $('start').onclick = start;
     $('stop').onclick = stop;
     $('page-prev').onclick = () => turn(-1); $('page-next').onclick = () => turn(1);

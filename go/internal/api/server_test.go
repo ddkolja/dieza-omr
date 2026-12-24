@@ -352,7 +352,7 @@ func TestEditRoundTrip(t *testing.T) {
 	job := h.uploadPDF(t, owner)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	run, err := s.database.EnqueueRun(ctx, job.ID, []int{1}, "test-fixture", "go", nil)
+	run, err := s.database.EnqueueRun(ctx, job.ID, []int{1}, "test-fixture", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

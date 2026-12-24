@@ -141,9 +141,9 @@ func TestExportLookups(t *testing.T) {
 	other := dbtest.Account(t, d, 9632)
 	scoreID := dbtest.Score(t, d, acc.ID, "t", "/s/p.pdf")
 
-	run1, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", "go", nil)
+	run1, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", nil)
 	time.Sleep(5 * time.Millisecond)
-	run2, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", "go", nil)
+	run2, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", nil)
 	for _, id := range []int64{run1.ID, run2.ID} {
 		if err := d.CompleteRun(ctx, id, "done", nil); err != nil {
 			t.Fatal(err)
@@ -172,7 +172,7 @@ func TestExportLookups(t *testing.T) {
 		t.Fatalf("malformed score id: want ErrNotFound, got %v", err)
 	}
 	// Незавершённый запуск не считается.
-	run3, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", "go", nil)
+	run3, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", nil)
 	addExport(run3.ID, "musicxml", "/e/pending.xml")
 	if p, _ := d.LatestMusicXMLExportPath(ctx, acc.ID, scoreID); p != "/e/new.xml" {
 		t.Fatalf("queued run must be ignored, got %q", p)

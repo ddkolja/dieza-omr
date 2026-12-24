@@ -44,7 +44,7 @@ func TestNoMeterDownload(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	newRun := func(done bool) int64 {
-		run, err := s.database.EnqueueRun(ctx, job.ID, []int{1}, "test-fixture", "go", nil)
+		run, err := s.database.EnqueueRun(ctx, job.ID, []int{1}, "test-fixture", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

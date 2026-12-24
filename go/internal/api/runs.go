@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"dieza-omr/internal/db"
-	"dieza-omr/internal/engines"
 	"dieza-omr/internal/media"
 	"dieza-omr/internal/service"
 	"dieza-omr/internal/worker"
@@ -100,14 +99,14 @@ func (s *Server) jobResponse(ctx context.Context, account *db.Account, scoreID s
 // Чистая функция: без БД и сети; общая для jobResponse и handleListJobs.
 func (s *Server) buildJobCard(in jobCardInput) map[string]any {
 	// Last run (его может не быть: партитуру ещё не запускали)
-	status, runEngine := "", ""
+	status := ""
 	var runProgress int16
 	pages := []int{}
 	var runError *string
 	var passport, passportConfirmed db.JSONText
 	var finishedAt *time.Time
 	if in.run != nil {
-		status, runEngine, runProgress = in.run.Status, in.run.Engine, in.run.Progress
+		status, runProgress = in.run.Status, in.run.Progress
 		if in.run.Pages != nil {
 			pages = in.run.Pages
 		}
@@ -216,7 +215,6 @@ func (s *Server) buildJobCard(in jobCardInput) map[string]any {
 		"layout":      "original",
 		"language":    "auto",
 		"unmetered":   unmetered,
-		"engine":      engines.Normalize(runEngine),
 		"warnings":    []string{},
 		"finished_at": floatPtrTime(finishedAt),
 	}
@@ -272,7 +270,6 @@ func (s *Server) handleRecognize(w http.ResponseWriter, r *http.Request) {
 		Time     string `json:"time"`
 		Key      *int   `json:"key"`
 		Clef     string `json:"clef"`
-		Engine   string `json:"engine"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		body.Pages = "all"
@@ -313,15 +310,6 @@ func (s *Server) handleRecognize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	engine := engines.Normalize(body.Engine)
-	if !engines.Valid(engine) {
-		http.Error(w, "unknown engine", http.StatusBadRequest)
-		return
-	}
-	if !engines.Available(engine) {
-		http.Error(w, "engine is not available on this server", http.StatusUnprocessableEntity)
-		return
-	}
 	language := body.Language
 	if language == "" {
 		language = "auto"
@@ -351,7 +339,7 @@ func (s *Server) handleRecognize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Создание задачи
-	_, err = s.svc.EnqueueRun(ctx, scoreID, pages, worker.EngineVersion, engine, overrides)
+	_, err = s.svc.EnqueueRun(ctx, scoreID, pages, worker.EngineVersion, overrides)
 	if err != nil {
 		s.respondInternalError(w, r, "failed to enqueue", "enqueue run failed", err, slog.String("score_id", scoreID))
 		return
@@ -1071,9 +1059,4 @@ func stringPtr(s *string) string {
 		return ""
 	}
 	return *s
-}
-
-// handleEngines — список движков распознавания для выбора перед запуском.
-func (s *Server) handleEngines(w http.ResponseWriter, r *http.Request) {
-	s.writeJSON(w, r, http.StatusOK, map[string]any{"default": engines.Default, "engines": engines.List()})
 }

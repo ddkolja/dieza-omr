@@ -62,8 +62,8 @@ func (s *Service) ScoreIDForRun(ctx context.Context, accountID, runID int64) (st
 }
 
 // EnqueueRun ставит задачу распознавания в очередь.
-func (s *Service) EnqueueRun(ctx context.Context, scoreID string, pages []int, engineVersion, engine string, overrides *db.Overrides) (*db.Run, error) {
-	run, err := s.db.EnqueueRun(ctx, scoreID, pages, engineVersion, engine, overrides)
+func (s *Service) EnqueueRun(ctx context.Context, scoreID string, pages []int, engineVersion string, overrides *db.Overrides) (*db.Run, error) {
+	run, err := s.db.EnqueueRun(ctx, scoreID, pages, engineVersion, overrides)
 	if err != nil {
 		return nil, fmt.Errorf("enqueue run: %w", err)
 	}

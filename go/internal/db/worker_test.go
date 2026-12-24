@@ -69,7 +69,7 @@ func TestRunWorkerWrites(t *testing.T) {
 	ctx := context.Background()
 	acc := dbtest.Account(t, d, 9961)
 	score := dbtest.Score(t, d, acc.ID, "t", "/s/p.pdf")
-	run, _ := d.EnqueueRun(ctx, score, []int{1, 2}, "v", "go", nil)
+	run, _ := d.EnqueueRun(ctx, score, []int{1, 2}, "v", nil)
 
 	if err := d.SetRunPassport(ctx, run.ID, `{"meter":"3/4","title":"It's"}`); err != nil {
 		t.Fatal(err)
@@ -114,7 +114,7 @@ func TestSavePageStatusUpserts(t *testing.T) {
 	ctx := context.Background()
 	acc := dbtest.Account(t, d, 9971)
 	score := dbtest.Score(t, d, acc.ID, "t", "/s/p.pdf")
-	run, _ := d.EnqueueRun(ctx, score, []int{1}, "v", "go", nil)
+	run, _ := d.EnqueueRun(ctx, score, []int{1}, "v", nil)
 
 	type page struct {
 		Status   string  `column:"status"`

@@ -312,7 +312,7 @@ type Overrides struct {
 }
 
 // EnqueueRun добавляет задачу в очередь; overrides пишутся в passport_confirmed.
-func (d *DB) EnqueueRun(ctx context.Context, scoreID string, pages []int, engineVersion, engine string, overrides *Overrides) (*Run, error) {
+func (d *DB) EnqueueRun(ctx context.Context, scoreID string, pages []int, engineVersion string, overrides *Overrides) (*Run, error) {
 	var passport *string // nil → NULL
 	if overrides != nil && (overrides.Time != nil || overrides.Key != nil || overrides.Clef != nil) {
 		raw, err := MarshalJSONParam(overrides)
@@ -325,7 +325,6 @@ func (d *DB) EnqueueRun(ctx context.Context, scoreID string, pages []int, engine
 		"score":    scoreID,
 		"pages":    IntArray(pages).Literal(),
 		"version":  engineVersion,
-		"engine":   engine,
 		"passport": passport,
 	})
 	if err != nil {

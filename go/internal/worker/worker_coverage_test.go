@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"dieza-omr/internal/db"
 	"dieza-omr/internal/dbtest"
 	"dieza-omr/internal/ml"
 )
@@ -95,28 +94,6 @@ func TestApplyScoreHeaderNoop(t *testing.T) {
 	New(nil, "w", t.TempDir()).applyScoreHeader(context.Background(), "score-1", nil)
 }
 
-const workerHelperEnv = "OMR_WORKER_TEST_HELPER"
-
-func TestWorkerExternalHelperProcess(t *testing.T) {
-	if os.Getenv(workerHelperEnv) != "1" {
-		t.Skip("helper process for TestWorkerIntegration")
-	}
-	args := os.Args
-	for i, a := range args {
-		if a == "--" {
-			args = args[i+1:]
-			break
-		}
-	}
-	if len(args) < 1 {
-		t.Fatalf("expected output path arg, got %v", args)
-	}
-	xml := `<?xml version="1.0"?><score-partwise><part id="P1"><measure number="1"><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure></part></score-partwise>`
-	if err := os.WriteFile(args[0], []byte(xml), 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestWorkerIntegrationFlows(t *testing.T) {
 	d := dbtest.Open(t)
 	ctx := context.Background()
@@ -154,7 +131,7 @@ func TestWorkerIntegrationFlows(t *testing.T) {
 	w.fillScorePassport(ctx, scoreID2, map[string]any{"composer": "A", "tempo": "Presto", "bpm": float64(140)})
 
 	// processImage with canceled context marks run error
-	runCancel, err := d.EnqueueRun(ctx, scoreID, []int{1}, EngineVersion, "go", nil)
+	runCancel, err := d.EnqueueRun(ctx, scoreID, []int{1}, EngineVersion, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +144,7 @@ func TestWorkerIntegrationFlows(t *testing.T) {
 	// processOMR with invalid .omr marks run error
 	badOMR := filepath.Join(storage, "bad.omr")
 	_ = os.WriteFile(badOMR, []byte("not-a-zip"), 0o644)
-	runOMR, err := d.EnqueueRun(ctx, scoreID, []int{1}, EngineVersion, "go", nil)
+	runOMR, err := d.EnqueueRun(ctx, scoreID, []int{1}, EngineVersion, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,26 +152,4 @@ func TestWorkerIntegrationFlows(t *testing.T) {
 		t.Fatal("expected processOMR to fail on invalid omr")
 	}
 
-	// processExternal with helper process succeeds and marks run done
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.ContainsAny(exe, " \t") {
-		t.Skipf("executable path contains whitespace: %q", exe)
-	}
-	t.Setenv(workerHelperEnv, "1")
-	t.Setenv("OMR_ENGINE_MUSVIT_CMD", exe+" -test.run=TestWorkerExternalHelperProcess -- {output}")
-
-	runExt, err := d.EnqueueRun(ctx, scoreID, []int{1}, EngineVersion, "musvit", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.processNext(ctx); err != nil {
-		t.Fatalf("processNext external: %v", err)
-	}
-	st, err := db.Scalar[string](ctx, d, `SELECT status AS v FROM run WHERE id = #{id}`, db.P("id", runExt.ID))
-	if err != nil || st != "done" {
-		t.Fatalf("external run status = %q err=%v, want done", st, err)
-	}
 }

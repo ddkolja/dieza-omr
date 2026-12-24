@@ -432,12 +432,6 @@ func TestHandlersValidationWithoutDB(t *testing.T) {
 		if got := floatPtrTime(&tm); got != 1700000000 {
 			t.Errorf("floatPtrTime = %v", got)
 		}
-
-		rec := httptest.NewRecorder()
-		srv.handleEngines(rec, httptest.NewRequest(http.MethodGet, "/api/engines", nil))
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"engines"`) {
-			t.Errorf("handleEngines = %d %s", rec.Code, rec.Body.String())
-		}
 	})
 
 	t.Run("auth helpers", func(t *testing.T) {
@@ -513,7 +507,7 @@ func TestAPICoverageIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := s.database.EnqueueRun(ctx, sc.ID, []int{1}, "v", "go", nil)
+	run, err := s.database.EnqueueRun(ctx, sc.ID, []int{1}, "v", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

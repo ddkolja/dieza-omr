@@ -36,19 +36,19 @@ func TestProcessNextMigratesLegacySource(t *testing.T) {
 	legacy := legacySource(t, storage, "6b760ce4951d", []byte("%PDF-1.7\n..."))
 	account := dbtest.Account(t, d, 9401)
 	scoreID := dbtest.Score(t, d, account.ID, "legacy", legacy)
-	if _, err := d.EnqueueRun(ctx, scoreID, []int{1}, "engine-version-test", "musvit", nil); err != nil {
+	if _, err := d.EnqueueRun(ctx, scoreID, []int{1}, "engine-version-test", nil); err != nil {
 		t.Fatal(err)
 	}
 
 	w := New(d, "worker-test", storage)
-	// Внешний движок без OMR_ENGINE_MUSVIT_CMD завершает запуск ошибкой,
+	// Обрывок PDF завершает запуск ошибкой,
 	// но домиграция источника обязана случиться до этого.
 	processed, err := w.processNext(ctx)
 	if !processed {
 		t.Fatal("run was dequeued, processed must be true")
 	}
 	if err == nil {
-		t.Fatal("unconfigured external engine must fail")
+		t.Fatal("broken source must fail")
 	}
 
 	stored, err := db.Scalar[string](ctx, d, `SELECT source_path AS v FROM score WHERE id = #{id}`, db.P("id", scoreID))
@@ -74,7 +74,7 @@ func TestProcessNextRejectsUnknownSourceFormat(t *testing.T) {
 	legacy := legacySource(t, storage, "cc33dd440000", []byte("hello"))
 	account := dbtest.Account(t, d, 9402)
 	scoreID := dbtest.Score(t, d, account.ID, "unknown", legacy)
-	if _, err := d.EnqueueRun(ctx, scoreID, []int{1}, "engine-version-test", "musvit", nil); err != nil {
+	if _, err := d.EnqueueRun(ctx, scoreID, []int{1}, "engine-version-test", nil); err != nil {
 		t.Fatal(err)
 	}
 

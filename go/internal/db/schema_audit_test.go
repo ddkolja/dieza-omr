@@ -23,7 +23,7 @@ func TestDequeueUsesPartialIndexExplain(t *testing.T) {
 	`, db.P("score", score)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.EnqueueRun(ctx, score, []int{1}, "v1", "go", nil); err != nil {
+	if _, err := d.EnqueueRun(ctx, score, []int{1}, "v1", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Exec(ctx, `ANALYZE run`); err != nil {
@@ -78,7 +78,7 @@ func TestSchemaOrphansAndComments(t *testing.T) {
 	// 2. Валидные записи не считаются сиротами.
 	acc := dbtest.Account(t, d, 9861)
 	scoreID := dbtest.Score(t, d, acc.ID, "ok", "ok.pdf")
-	run, err := d.EnqueueRun(ctx, scoreID, []int{1}, "v", "go", nil)
+	run, err := d.EnqueueRun(ctx, scoreID, []int{1}, "v", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

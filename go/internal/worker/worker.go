@@ -19,7 +19,6 @@ import (
 
 	"dieza-omr/internal/db"
 	"dieza-omr/internal/dieza"
-	"dieza-omr/internal/engines"
 	"dieza-omr/internal/filestore"
 	"dieza-omr/internal/media"
 	"dieza-omr/internal/ml"
@@ -133,7 +132,7 @@ func (w *Worker) processNext(ctx context.Context) (bool, error) {
 	}
 
 	// Источники старого формата (<sha256> без расширения) домигрируются лениво:
-	// внешние движки выбирают способ чтения по имени файла.
+	// способ чтения выбирается по имени файла.
 	migrated, err := filestore.Ensure(ctx, w.db, score.SourcePath)
 	if err != nil {
 		w.complete(ctx, run.ID, "error", ptr(err.Error()))
@@ -146,11 +145,6 @@ func (w *Worker) processNext(ctx context.Context) (bool, error) {
 
 	if isOMRFile(score.SourcePath) {
 		return true, w.processOMR(ctx, run.ID, score.SourcePath, score.Title, runDir)
-	}
-
-	switch engine := engines.Normalize(run.Engine); {
-	case engines.IsExternal(engine):
-		return true, w.processExternal(ctx, run, engine, score.SourcePath, runDir)
 	}
 
 	if err := ml.CheckModelAvailable(); err != nil {

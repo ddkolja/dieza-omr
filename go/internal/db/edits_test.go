@@ -35,7 +35,7 @@ func TestRunRefAndLookups(t *testing.T) {
 	acc := dbtest.Account(t, d, 9801)
 	other := dbtest.Account(t, d, 9802)
 	scoreID := dbtest.Score(t, d, acc.ID, "t", "/s/p.pdf")
-	run, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", "go", nil)
+	run, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", nil)
 
 	ref, err := d.GetRunRef(ctx, acc.ID, run.ID)
 	if err != nil || ref.ScoreID != scoreID || ref.Status != "queued" {
@@ -72,9 +72,9 @@ func TestResumeRunChecksOwnerAndPicksLatestInterrupted(t *testing.T) {
 	intruder := dbtest.Account(t, d, 9812)
 	scoreID := dbtest.Score(t, d, acc.ID, "t", "/s/p.pdf")
 
-	older, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", "go", nil)
+	older, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", nil)
 	time.Sleep(5 * time.Millisecond)
-	newer, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", "go", nil)
+	newer, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", nil)
 	msg := "boom"
 	if err := d.CompleteRun(ctx, older.ID, "error", &msg); err != nil {
 		t.Fatal(err)
@@ -121,7 +121,7 @@ func TestCancelRun(t *testing.T) {
 	ctx := context.Background()
 	acc := dbtest.Account(t, d, 9821)
 	scoreID := dbtest.Score(t, d, acc.ID, "t", "/s/p.pdf")
-	run, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", "go", nil)
+	run, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", nil)
 
 	stopped, err := d.CancelRun(ctx, run.ID, "Распознавание остановлено")
 	if err != nil || !stopped || runStatus(t, d, run.ID) != "canceled" {
@@ -143,9 +143,9 @@ func TestScoreSources(t *testing.T) {
 	acc := dbtest.Account(t, d, 9841)
 	other := dbtest.Account(t, d, 9842)
 	scoreID := dbtest.Score(t, d, acc.ID, "t", "/s/p.pdf")
-	oldRun, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", "go", nil)
+	oldRun, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", nil)
 	time.Sleep(5 * time.Millisecond)
-	run, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", "go", nil)
+	run, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", nil)
 
 	addExport := func(runID int64, path string) int64 {
 		id, err := db.Scalar[int64](ctx, d,
@@ -213,7 +213,7 @@ func TestAddPitchEditNumbersAreUniqueUnderConcurrency(t *testing.T) {
 	ctx := context.Background()
 	acc := dbtest.Account(t, d, 9851)
 	scoreID := dbtest.Score(t, d, acc.ID, "t", "/s/p.pdf")
-	run, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", "go", nil)
+	run, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", nil)
 
 	const n = 10
 	numbers := make([]int, n)

@@ -74,10 +74,10 @@ func TestLatestRun(t *testing.T) {
 		t.Fatalf("no runs: want ErrNotFound, got %v", err)
 	}
 
-	first, _ := d.EnqueueRun(ctx, id, []int{1}, "v1", "go", nil)
+	first, _ := d.EnqueueRun(ctx, id, []int{1}, "v1", nil)
 	time.Sleep(5 * time.Millisecond)
 	tm := "6/8"
-	second, err := d.EnqueueRun(ctx, id, []int{1, 2}, "v2", "seq", &db.Overrides{Time: &tm})
+	second, err := d.EnqueueRun(ctx, id, []int{1, 2}, "v2", &db.Overrides{Time: &tm})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestLatestRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ID != second.ID || got.ID == first.ID || got.EngineVersion != "v2" || got.Engine != "seq" || got.Status != "queued" || got.Progress != 40 {
+	if got.ID != second.ID || got.ID == first.ID || got.EngineVersion != "v2" || got.Engine != "go" || got.Status != "queued" || got.Progress != 40 {
 		t.Fatalf("latest run = %+v", got)
 	}
 	if len(got.Pages) != 2 || got.Passport.Empty() || got.PassportConfirmed.Empty() || got.StartedAt != nil || got.FinishedAt != nil || got.QueuedAt.IsZero() {
@@ -117,8 +117,8 @@ func TestCancelActiveRuns(t *testing.T) {
 	acc := dbtest.Account(t, d, 9721)
 	other := dbtest.Account(t, d, 9722)
 	id := dbtest.Score(t, d, acc.ID, "t", "/s/p.pdf")
-	active, _ := d.EnqueueRun(ctx, id, []int{1}, "v", "go", nil)
-	done, _ := d.EnqueueRun(ctx, id, []int{1}, "v", "go", nil)
+	active, _ := d.EnqueueRun(ctx, id, []int{1}, "v", nil)
+	done, _ := d.EnqueueRun(ctx, id, []int{1}, "v", nil)
 	if err := d.CompleteRun(ctx, done.ID, "done", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestExportsAndEdits(t *testing.T) {
 	acc := dbtest.Account(t, d, 9731)
 	other := dbtest.Account(t, d, 9732)
 	scoreID := dbtest.Score(t, d, acc.ID, "t", "/s/p.pdf")
-	run, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", "go", nil)
+	run, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", nil)
 
 	var exportIDs []int64
 	for _, e := range []struct{ kind, path string }{{"musicxml", "/e/a.musicxml"}, {"mxl", "/e/a.mxl"}} {
@@ -256,8 +256,8 @@ func TestSavedResult(t *testing.T) {
 		t.Fatalf("no exports yet: want ErrNotFound, got %v", err)
 	}
 
-	run1, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", "go", nil)
-	run2, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", "go", nil)
+	run1, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", nil)
+	run2, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", nil)
 	export := func(runID int64, path string) int64 {
 		id, err := db.Scalar[int64](ctx, d,
 			`INSERT INTO export (run_id, kind, path, sha256) VALUES (#{run}, 'musicxml', #{path}, decode('00','hex')) RETURNING id AS v`,
@@ -334,7 +334,7 @@ func testTime(t *testing.T, s string) time.Time {
 func insertRun(t *testing.T, d *db.DB, scoreID, status string) int64 {
 	t.Helper()
 	ctx := context.Background()
-	run, err := d.EnqueueRun(ctx, scoreID, []int{1}, "v1", "go", nil)
+	run, err := d.EnqueueRun(ctx, scoreID, []int{1}, "v1", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

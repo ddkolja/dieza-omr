@@ -151,8 +151,8 @@
   </select>
 
   <insert id="enqueue">
-    INSERT INTO run (score_id, status, pages, engine_version, engine, passport_confirmed)
-    VALUES (#{score}, 'queued', #{pages}::int4[], #{version}, #{engine}, #{passport}::jsonb)
+    INSERT INTO run (score_id, status, pages, engine_version, passport_confirmed)
+    VALUES (#{score}, 'queued', #{pages}::int4[], #{version}, #{passport}::jsonb)
     RETURNING id, score_id, status, pages, engine_version, engine, model_set_id, progress, error, locked_by, locked_at, queued_at, started_at, finished_at
   </insert>
 

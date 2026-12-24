@@ -129,7 +129,7 @@ func TestEnqueueRunAndOverrides(t *testing.T) {
 	acc := dbtest.Account(t, d, 9131)
 	score := dbtest.Score(t, d, acc.ID, "enq", "enq.pdf")
 
-	plain, err := d.EnqueueRun(ctx, score, []int{1, 2, 5}, "v1", "go", nil)
+	plain, err := d.EnqueueRun(ctx, score, []int{1, 2, 5}, "v1", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestEnqueueRunAndOverrides(t *testing.T) {
 	}
 
 	empty := &db.Overrides{}
-	run2, err := d.EnqueueRun(ctx, score, []int{1}, "v1", "seq", empty)
+	run2, err := d.EnqueueRun(ctx, score, []int{1}, "v1", empty)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestEnqueueRunAndOverrides(t *testing.T) {
 	}
 
 	tm, key, clef := "3/4", -2, "F4"
-	run3, err := d.EnqueueRun(ctx, score, []int{3}, "v2", "musvit", &db.Overrides{Time: &tm, Key: &key, Clef: &clef})
+	run3, err := d.EnqueueRun(ctx, score, []int{3}, "v2", &db.Overrides{Time: &tm, Key: &key, Clef: &clef})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestEnqueueRunAndOverrides(t *testing.T) {
 	}
 
 	partial := 0
-	run4, _ := d.EnqueueRun(ctx, score, []int{1}, "v2", "go", &db.Overrides{Key: &partial})
+	run4, _ := d.EnqueueRun(ctx, score, []int{1}, "v2", &db.Overrides{Key: &partial})
 	if o, err := d.GetRunOverrides(ctx, run4.ID); err != nil || o == nil || o.Key == nil || *o.Key != 0 || o.Time != nil || o.Clef != nil {
 		t.Fatalf("partial overrides (key=0 must survive): %+v, %v", o, err)
 	}
@@ -172,7 +172,7 @@ func TestEnqueueRunAndOverrides(t *testing.T) {
 	if _, err := d.GetRunOverrides(ctx, 99999999); !errors.Is(err, db.ErrNotFound) {
 		t.Fatalf("unknown run: want ErrNotFound, got %v", err)
 	}
-	if _, err := d.EnqueueRun(ctx, "00000000-0000-0000-0000-000000000000", []int{1}, "v", "go", nil); err == nil {
+	if _, err := d.EnqueueRun(ctx, "00000000-0000-0000-0000-000000000000", []int{1}, "v", nil); err == nil {
 		t.Fatal("unknown score must fail on foreign key")
 	}
 }
@@ -183,7 +183,7 @@ func TestDequeueAndCompleteRun(t *testing.T) {
 
 	account := dbtest.Account(t, d, 9301)
 	scoreID := dbtest.Score(t, d, account.ID, "queue-test", "/tmp/queue-test.pdf")
-	queued, err := d.EnqueueRun(ctx, scoreID, []int{1}, "engine-version-test", "go", nil)
+	queued, err := d.EnqueueRun(ctx, scoreID, []int{1}, "engine-version-test", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestDequeueAndCompleteRun(t *testing.T) {
 	}
 
 	// Успешное завершение без сообщения пишет error = NULL.
-	again, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", "go", nil)
+	again, _ := d.EnqueueRun(ctx, scoreID, []int{1}, "v", nil)
 	if err := d.CompleteRun(ctx, again.ID, "done", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +243,7 @@ func TestDequeueIsFIFOAndSkipsNonQueued(t *testing.T) {
 	score := dbtest.Score(t, d, acc.ID, "fifo", "fifo.pdf")
 	var ids []int64
 	for i := 0; i < 3; i++ {
-		r, err := d.EnqueueRun(ctx, score, []int{i + 1}, "v", "go", nil)
+		r, err := d.EnqueueRun(ctx, score, []int{i + 1}, "v", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -271,7 +271,7 @@ func TestConcurrentDequeueGivesEachRunOnce(t *testing.T) {
 	score := dbtest.Score(t, d, acc.ID, "race", "race.pdf")
 	const runs, workers = 8, 12
 	for i := 0; i < runs; i++ {
-		if _, err := d.EnqueueRun(ctx, score, []int{1}, "v", "go", nil); err != nil {
+		if _, err := d.EnqueueRun(ctx, score, []int{1}, "v", nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -314,7 +314,7 @@ func TestReclaimStaleRunsReturnsStaleToQueued(t *testing.T) {
 	acc := dbtest.Account(t, d, 9331)
 	score := dbtest.Score(t, d, acc.ID, "stale", "stale.pdf")
 
-	queued, err := d.EnqueueRun(ctx, score, []int{1}, "v", "go", nil)
+	queued, err := d.EnqueueRun(ctx, score, []int{1}, "v", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +366,7 @@ func TestReclaimStaleRunsLeavesFreshLock(t *testing.T) {
 	acc := dbtest.Account(t, d, 9332)
 	score := dbtest.Score(t, d, acc.ID, "fresh", "fresh.pdf")
 
-	queued, err := d.EnqueueRun(ctx, score, []int{1}, "v", "go", nil)
+	queued, err := d.EnqueueRun(ctx, score, []int{1}, "v", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +409,7 @@ func TestReclaimStaleRunsIgnoresNullLockedAt(t *testing.T) {
 	acc := dbtest.Account(t, d, 9333)
 	score := dbtest.Score(t, d, acc.ID, "null-lock", "null-lock.pdf")
 
-	queued, err := d.EnqueueRun(ctx, score, []int{1}, "v", "go", nil)
+	queued, err := d.EnqueueRun(ctx, score, []int{1}, "v", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +446,7 @@ func TestSetProgressRefreshesLock(t *testing.T) {
 	acc := dbtest.Account(t, d, 9336)
 	score := dbtest.Score(t, d, acc.ID, "heartbeat", "heartbeat.pdf")
 
-	queued, err := d.EnqueueRun(ctx, score, []int{1, 2}, "v", "go", nil)
+	queued, err := d.EnqueueRun(ctx, score, []int{1, 2}, "v", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -499,7 +499,7 @@ func TestDequeueRunReclaimsStaleAutomatically(t *testing.T) {
 	acc := dbtest.Account(t, d, 9334)
 	score := dbtest.Score(t, d, acc.ID, "auto-reclaim", "auto-reclaim.pdf")
 
-	queued, err := d.EnqueueRun(ctx, score, []int{1}, "v", "go", nil)
+	queued, err := d.EnqueueRun(ctx, score, []int{1}, "v", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -527,12 +527,12 @@ func TestDequeueShowsDifferentWorkerIDsInLockedBy(t *testing.T) {
 	acc := dbtest.Account(t, d, 9335)
 	score := dbtest.Score(t, d, acc.ID, "distinct", "distinct.pdf")
 
-	first, err := d.EnqueueRun(ctx, score, []int{1}, "v", "go", nil)
+	first, err := d.EnqueueRun(ctx, score, []int{1}, "v", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(3 * time.Millisecond)
-	second, err := d.EnqueueRun(ctx, score, []int{1}, "v", "go", nil)
+	second, err := d.EnqueueRun(ctx, score, []int{1}, "v", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
