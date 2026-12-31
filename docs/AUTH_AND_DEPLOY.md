@@ -19,7 +19,7 @@ flowchart LR
     subgraph Services["Сервисы-клиенты (RP)"]
         OMR["omr.dieza.net\n(dieza-omr-api :8142)\nclient_id: omr-web / omr-ios"]
         WP["dieza.net\n(WordPress + dn-oidc.php)\nclient_id: dieza-wp"]
-        GAMES["games.dieza.net\n(Next.js goroda-web :3000)\nclient_id: games-web"]
+        GAMES["games.dieza.net\n(Go, games-app-1 :8193)\nclient_id: games-web"]
         CRM["a-elita.dieza.net\n(CRM)\nclient_id: crm"]
     end
 
@@ -59,7 +59,7 @@ flowchart LR
   - `jwks_uri`: `https://auth.dieza.net/keys` (`RS256`)
   - `revocation_endpoint`: `https://auth.dieza.net/revoke`
   - Методы: `PKCE S256`, `token_endpoint_auth_methods_supported: ["none", "client_secret_basic"]`.
-- **Обход Cloudflare для server-to-server:** в `/etc/hosts` на сервере задано `127.0.0.1 auth.dieza.net`. Все запросы `/oauth/token`, `/userinfo`, `/keys` от `omr`, `wp` и `goroda-web` (работает в `NetworkMode=host`) идут локально через nginx на `127.0.0.1:8161`.
+- **Обход Cloudflare для server-to-server:** в `/etc/hosts` на сервере задано `127.0.0.1 auth.dieza.net`. Все запросы `/oauth/token`, `/userinfo`, `/keys` от `omr`, `wp` и игр (контейнеру `games-app-1` адрес задан через `extra_hosts`) идут локально через nginx на `127.0.0.1:8161`.
 - **Заголовки безопасности / кэширования:** в `/etc/nginx/sites-available/auth.dieza.net` для `/login` и `/oauth/token` задано `Cache-Control: no-store, no-cache, must-revalidate, private` (и `limit_req zone=auth_login` 20 r/m), чтобы кнопка «Назад» не поднимала устаревший `request_id` (TTL `auth_request` — 10 минут).
 
 ### 1.2. Зарегистрированные клиенты (`auth.clients`)
@@ -72,7 +72,7 @@ flowchart LR
 | `omr-ios` | `native` | `scoreomr://auth/callback` | — | ScoreOMR (iOS, Bearer JWT) |
 | `crm` | `web` | `https://a-elita.dieza.net/auth/oidc/callback` | `https://a-elita.dieza.net/login` | CRM (`a-elita`) |
 | `dieza-wp` | `web` | `https://dieza.net/auth/oidc/callback` | `https://dieza.net/` | Главный сайт (WordPress) |
-| `games-web` | `web` | `https://games.dieza.net/api/auth/callback` | `https://games.dieza.net/` | Игры (`goroda-web`) |
+| `games-web` | `web` | `https://games.dieza.net/api/auth/callback` | `https://games.dieza.net/` | Игры (`games-app-1`) |
 
 ### 1.3. Поток входа (Authorization Code + PKCE S256)
 
@@ -106,7 +106,7 @@ sequenceDiagram
 |---|---|---|---|---|
 | **OMR** (`omr.dieza.net`) | Go (`go/internal/auth/oidc.go`, `go/internal/api/{oidc_handlers,sso}.go`), `OMR_SSO_MODE=oidc`, `OMR_SESSION_KEY` (≥ 32 байт) | `/auth/login`, `/auth/callback`, `/auth/logout`; iOS: `Bearer` JWT и `POST /api/auth/apple` | `omr_account`, `omr_id_token_hint` (`Path=/auth/logout`) | `account_identity ('sso', sub)`, затем подтверждённая почта (`userinfo` fallback при пустом email). Временный `OMR_OPEN_ACCESS` выключен 2026-12-19 |
 | **WordPress** (`dieza.net`) | mu-plugin `/var/www/dieza.net/wp-content/mu-plugins/dn-oidc.php` (чистый PHP 8.5 cURL + OpenSSL); профиль — `dn-profile.php` (`/account`) | `/auth/oidc/login`, `/auth/oidc/callback`, `/auth/oidc/logout`; `/login` и `/login/` → `302 /auth/oidc/login`; аварийный вход админа — `/wp-login.php` | `dn_oidc_state` (`wp_salt('auth')`, `Path=/auth/oidc/`), стандартная WP-сессия, `dn_oidc_hint` (`Path=/auth/oidc/logout`) | `usermeta _dn_oidc_sub`, затем `get_user_by('email')` только при `email_verified === true` (конфликт `sub` → `403`). Кнопка входа в `tFI_snippets` `id=6` и `id=8` ведёт на `/auth/oidc/login`. Управление способами входа — `https://auth.dieza.net/profile` |
-| **Игры** (`games.dieza.net`) | Next.js 15 (`/root/goroda-build`, контейнер `goroda-web`, `apps/web/lib/oidc.ts`, `lib/session.ts`, `lib/store.ts`), независимый `SESSION_SECRET` (64 hex) в `/root/goroda-build/oidc.env` | `/api/auth/login`, `/api/auth/callback`, `/api/logout`, `/api/me`; `/login` → `302 https://games.dieza.net/api/auth/login` | `games_oidc_state`, `games_sid`, `games_id_token_hint` (host-only, `HttpOnly; Secure; SameSite=Lax`) | `dieza_auth_sub` в `tFI_usermeta`, затем однозначный `email_verified === true` (конфликт `sub` → `409`). Все старые `/api/auth/{google,yandex,telegram,vk,vkid,facebook,apple,apple/native}` и `POST /api/auth/{login,register}` закрыты `410 Gone` |
+| **Игры** (`games.dieza.net`) | Go и PostgreSQL с 2026-12-31 (проект `~/Coding/games`, контейнер `games-app-1`, `internal/login`), независимый `GAMES_SESSION_SECRET` в `/home/ubuntu/games/games.env` (`600`) | `/api/auth/login`, `/api/auth/callback`, `/api/logout`, `/api/me`; `/login` → `302 https://games.dieza.net/api/auth/login` | `games_oidc_state`, `games_sid`, `games_id_token_hint` (host-only, `HttpOnly; Secure; SameSite=Lax`) | `sub` в таблице `users` базы `sitenik_games`; учётка создаётся при первом входе, база WordPress не используется. Других способов входа нет |
 | **CRM** (`a-elita.dieza.net`) | Отдельный сервис (`:8137`/`:8139`) | `/auth/oidc/callback` | Своя сессия CRM | Клиент `crm` в `auth.clients` |
 
 ### 1.5. Кэширование HTML в WordPress (`dieza.net`)
@@ -124,7 +124,7 @@ sequenceDiagram
 - В WordPress: удалены `mu-plugins/dn-sso-bridge.php` и `mu-plugins/dn-omr-access.php`, модалка `dz-modal-reg` (`social_login`) в `tFI_snippets id=6`, legacy-запросы в `dn-profile.php`.
 - В `dieza.net` nginx: удалены все 6 прокси-блоков на `127.0.0.1:3000` (`/login`, `/_next/`, `/api/auth/*`, `/api/(logout|me|setup)`, `/api/account/*`).
 - В `dieza-omr` `.env`: удалены `OMR_SECRET`, `OMR_OPEN_ACCESS`, `OMR_SSO_SECRET`, `DIEZA_SID_SECRET` (`OMR_MODEL_PATH` **сохранена** — используется `ml.ResolveModelPath` и `lyrics_lex.go`).
-- Намеренно оставлены на 2-недельное окно стабильности: `goroda-web:rollback-20261219-233255` и `go/internal/api/legacy_sso.go` (в коде `dieza-omr`, на проде выключен).
+- Намеренно оставлены на 2-недельное окно стабильности: `goroda-web:rollback-20261219-233255` (игры с 2026-12-31 работают на новом сервере) и `go/internal/api/legacy_sso.go` (в коде `dieza-omr`, на проде выключен).
 - **Ручное действие владельца:** перевыпустить токен Telegram-бота в `@BotFather` (старый был захардкожен в удалённом `dn-sso-bridge.php`).
 
 ---
@@ -155,7 +155,7 @@ flowchart LR
 
 - **Ограниченный доступ:** отдельный пользователь `omr-deploy` (`restrict,command="/opt/dieza-omr/deploy/ci-entry.sh"`), разрешены только команды `deploy <sha40>`, `rollback`, `status`.
 - **Что обновляет автодеплой:** `/opt/dieza-omr/bin/{api,worker,omr-bars,omr-gc}`, `/home/ubuntu/dieza-omr/app/static`, схему БД `dieza_omr` (expand/contract через Atlas `schema apply` + `data/*.sql`).
-- **Что автодеплой намеренно НЕ трогает:** `/opt/dieza-omr/.env`, `/etc/nginx/*`, systemd-юниты, `/var/lib/dieza-omr`, `/opt/dieza-omr/models`, `/opt/dieza-omr/engines`, а также соседние проекты (`dieza-auth`, `dieza.net`, `goroda-web`).
+- **Что автодеплой намеренно НЕ трогает:** `/opt/dieza-omr/.env`, `/etc/nginx/*`, systemd-юниты, `/var/lib/dieza-omr`, `/opt/dieza-omr/models`, `/opt/dieza-omr/engines`, а также соседние проекты (`dieza-auth`, `dieza.net`, `games`).
 - **Откат `dieza-omr`:** Actions → `rollback` или `ssh omr-deploy@СЕРВЕР rollback` (возвращает бинарники и статику из `.pre-<sha7>`; схему БД откатывают только вручную из `predeploy-*.dump` по решению владельца).
 - **Аварийный ручной путь (только при недоступности GitHub Actions):** `deploy/prod-deploy.sh api|worker|all|static` (требует `HEAD == origin/main`).
 
@@ -165,7 +165,7 @@ flowchart LR
 |---|---|---|---|
 | **`dieza-auth` (`goauth`)** | `/opt/dieza-auth/dieza-auth`, `dieza-auth.service`, `.env` (`root:dieza-auth 640`) | Свой пайплайн/деплой (записи в `/opt/dieza-auth/deployed.log`) | Копии `dieza-auth.pre-*`, `.env.pre-*`, дампы `/var/backups/dieza-auth/daily-*.dump` |
 | **`dieza.net` (WordPress)** | `/var/www/dieza.net/wp-content/mu-plugins/{dn-oidc,dn-profile}.php`, `wp-config.php`, БД `dieza_wp` (`tFI_snippets`) | Правка через SSH с бэкапом → `php -l` → сброс `/var/cache/nginx/dieza` | Бэкапы в `/var/backups/dieza-auth-migration-*` |
-| **`games.dieza.net` (`goroda-web`)** | `/root/goroda-build`, Docker Compose (`docker-compose.override.yml`, `oidc.env` `600`, `NetworkMode=host`) | Тегирование текущего образа в `goroda-web:rollback-<ts>` → `docker compose build && up -d` | Возврат тега `goroda-web:rollback-20261219-233255` или распаковка `/root/goroda-build.bak-20261219-233255.tgz` |
+| **`games.dieza.net` (`games-app-1`)** | `/home/ubuntu/games`, Docker Compose, `games.env` `600`, порт `127.0.0.1:8193` | `bash deployments/deploy.sh` в `~/Coding/games`: сборка образа, запуск, проверка `/healthz` | Прежняя сборка возвращается сама при неудаче; возврат на старые игры (Next.js) — `AGENTS.md` проекта |
 | **Nginx** | `/etc/nginx/sites-available/{omr,dieza,auth,games}.*`, `/etc/nginx/conf.d/03-dieza-fastcgi-cache.conf` | Вручную по SSH: бэкап → правка → `sudo nginx -t` → `sudo systemctl reload nginx` | Восстановление `.bak-*` + `nginx -t && systemctl reload nginx`. Репозиторий `deploy/nginx.conf` синхронизирован с боевым `omr.dieza.net` (включая `omr_upload`/`omr_job`, `'wasm-unsafe-eval'` и `location ^~ /static/vendor/`) |
 | **iOS (`ScoreOMR`)** | `apple/ScoreOMR/` | Отдельно через Xcode / App Store | Версионирование App Store |
 
@@ -185,7 +185,7 @@ flowchart LR
 - **Секреты:** никогда не читать значения `.env` в вывод и не коммитить их (проверять только имена ключей через `grep -oE '^[A-Z0-9_]+='`).
 - **Сверка сервисов:**
   - `systemctl is-active dieza-auth dieza-omr-api dieza-omr-worker nginx`
-  - `docker ps --filter name=goroda-web`
+  - `docker ps --filter name=games-app-1`
   - `curl -fsS https://omr.dieza.net/health` → `200`
   - `curl -fsS https://auth.dieza.net/.well-known/openid-configuration` → `200`
   - `curl -sI https://dieza.net/login` → `302 /auth/oidc/login`
