@@ -29,7 +29,9 @@ func TestSVGCacheReadWrite(t *testing.T) {
 	if !ok || string(got) != "<svg>ok</svg>" {
 		t.Fatalf("cache hit = %q, %v", got, ok)
 	}
-	if err := os.Chtimes(src, time.Now(), time.Now()); err != nil {
+	// На час вперёд: у части дисков время файла округляется, и «сейчас» совпало бы со временем кэша.
+	newer := time.Now().Add(time.Hour)
+	if err := os.Chtimes(src, newer, newer); err != nil {
 		t.Fatal(err)
 	}
 	info, _ = os.Stat(src)
