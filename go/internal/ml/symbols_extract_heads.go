@@ -238,7 +238,7 @@ func extractHeads(cls *Grid8, probs *ProbMap, staves []*MLStaff) []*Obj {
 					}
 					led := 0
 					led = countLedgerRows(cls, ya, yb, int(a)-4, int(b)+4)
-					if led < 2 {
+					if led < 2 && !hasThinLedgerLine(cls, ya, yb, int(a)-4, int(b)+4, step >= 0) {
 						continue
 					}
 					// Далёкая от стана голова обязана опираться на цепочку добавочных линий,
@@ -285,6 +285,36 @@ func countLedgerRows(cls *Grid8, ya, yb, xa, xb int) int {
 		}
 	}
 	return led
+}
+
+// hasThinLedgerLine — добавочная линия толщиной в один ряд пикселей: в ряду есть ledger, а вместе со
+// staff (модель иногда размечает так середину той же линии) они занимают не меньше 0,8 интерлайна.
+// ya..yb — диапазон между головой и крайней линией стана, below — голова под станом. Ряды у самой
+// линии стана не считаются: там сплошной staff, и одного случайного пикселя ledger хватило бы.
+func hasThinLedgerLine(cls *Grid8, ya, yb, xa, xb int, below bool) bool {
+	margin := int(0.4 * IL)
+	if below {
+		ya += margin
+	} else {
+		yb -= margin
+	}
+	need := int(0.8 * IL)
+	for y := maxI(0, ya); y < minI(cls.H, yb); y++ {
+		ledger, line := 0, 0
+		for x := maxI(0, xa); x < minI(cls.W, xb); x++ {
+			switch cls.At(y, x) {
+			case ClassLedger:
+				ledger++
+				line++
+			case ClassStaff:
+				line++
+			}
+		}
+		if ledger > 0 && line >= need {
+			return true
+		}
+	}
+	return false
 }
 
 // ledgerChainSupports проверяет, что между станом и головой на шаге |step| (>6) есть цепочка

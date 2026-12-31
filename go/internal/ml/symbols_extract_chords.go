@@ -4,6 +4,7 @@ func extractChords(cls *Grid8, staves []*MLStaff, heads []*Obj, res *Result) *Re
 	W, H := cls.W, cls.H
 	// --- stems
 	scs, _ := CompsOf(cls, []uint8{ClassStem}, 15)
+	scs = restoreFlaggedStems(cls, scs)
 	var stems []*Obj
 	for _, c := range scs {
 		y0, x0, y1, x1 := float64(c.Y0), float64(c.X0), float64(c.Y1), float64(c.X1)
