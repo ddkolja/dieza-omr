@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
 	"runtime"
 	"sync"
 
@@ -65,6 +66,62 @@ func predictTiles(ctx context.Context, predictor tilePredictor, gray []uint8, h,
 }
 
 func predictTilesWithWorkers(ctx context.Context, predictor tilePredictor, gray []uint8, h, w, workers int) ([]uint8, []float32, error) {
+	return predictTilesBlended(ctx, predictor, gray, h, w, workers, tileBlendFromEnv())
+}
+
+// tileBlend — вес пикселя тайла при склейке перекрывающихся тайлов.
+type tileBlend int
+
+const (
+	blendMean tileBlend = iota // все пиксели тайла весят одинаково
+	blendHann                  // центр тайла весит больше края
+)
+
+// tileBlendFromEnv читает OMR_TILE_BLEND: "hann" включает окно Ханна, иначе — среднее.
+func tileBlendFromEnv() tileBlend {
+	if os.Getenv("OMR_TILE_BLEND") == "hann" {
+		return blendHann
+	}
+	return blendMean
+}
+
+// hannFloor — вес на самом краю тайла. Не ноль: край страницы покрыт единственным тайлом.
+const hannFloor = 1e-3
+
+// weights1D возвращает симметричное окно Ханна длины n с максимумом 1 (для среднего — единицы).
+func (b tileBlend) weights1D(n int) []float64 {
+	out := make([]float64, n)
+	peak := 0.0
+	for i := range out {
+		out[i] = 1
+		if b == blendHann && n > 2 {
+			out[i] = 0.5 - 0.5*math.Cos(2*math.Pi*float64(i)/float64(n-1))
+		}
+		peak = math.Max(peak, out[i])
+	}
+	for i := range out {
+		out[i] /= peak
+	}
+	return out
+}
+
+// window возвращает веса тайла [hT, wT] построчно.
+func (b tileBlend) window(hT, wT int) []float32 {
+	wy, wx := b.weights1D(hT), b.weights1D(wT)
+	out := make([]float32, hT*wT)
+	for y := range wy {
+		for x := range wx {
+			v := wy[y] * wx[x]
+			if b == blendHann {
+				v = hannFloor + (1-hannFloor)*v
+			}
+			out[y*wT+x] = float32(v)
+		}
+	}
+	return out
+}
+
+func predictTilesBlended(ctx context.Context, predictor tilePredictor, gray []uint8, h, w, workers int, blend tileBlend) ([]uint8, []float32, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
@@ -134,6 +191,9 @@ func predictTilesWithWorkers(ctx context.Context, predictor tilePredictor, gray 
 		}
 	}
 
+	// Размер тайла в пределах страницы один и тот же, поэтому окно общее.
+	win := blend.window(jobs[0].hT, jobs[0].wT)
+
 	var mu sync.Mutex
 	var firstErr error
 	var wg sync.WaitGroup
@@ -167,8 +227,9 @@ func predictTilesWithWorkers(ctx context.Context, predictor tilePredictor, gray 
 					mu.Lock()
 					for yy := 0; yy < hT; yy++ {
 						for xx := 0; xx < wT; xx++ {
-							acc[(0)*Hh*Ww+(y+yy)*Ww+(x+xx)] += 1
-							cnt[(y+yy)*Ww+(x+xx)] += 1
+							wv := win[yy*wT+xx]
+							acc[(0)*Hh*Ww+(y+yy)*Ww+(x+xx)] += wv
+							cnt[(y+yy)*Ww+(x+xx)] += wv
 						}
 					}
 					mu.Unlock()
@@ -195,13 +256,13 @@ func predictTilesWithWorkers(ctx context.Context, predictor tilePredictor, gray 
 						src := c*hT*wT + yy*wT
 						dst := ob + (y+yy)*Ww + x
 						for xx := 0; xx < wT; xx++ {
-							acc[dst+xx] += logits[src+xx]
+							acc[dst+xx] += logits[src+xx] * win[yy*wT+xx]
 						}
 					}
 				}
 				for yy := 0; yy < hT; yy++ {
 					for xx := 0; xx < wT; xx++ {
-						cnt[(y+yy)*Ww+(x+xx)] += 1
+						cnt[(y+yy)*Ww+(x+xx)] += win[yy*wT+xx]
 					}
 				}
 				mu.Unlock()
@@ -237,8 +298,8 @@ dispatch:
 		for x := 0; x < w; x++ {
 			p := y*Ww + x
 			c := cnt[p]
-			if c < 1 {
-				c = 1
+			if c < 1e-8 { // пиксель не накрыт ни одним тайлом
+				c = 1e-8
 			}
 			best := 0
 			bestV := float32(-1)
