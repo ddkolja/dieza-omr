@@ -1,5 +1,7 @@
 package ml
 
+import "sort"
+
 // ProbMap — вероятности от сегментатора (пока только head).
 type ProbMap struct {
 	Head []float32 // [H*W]
@@ -174,18 +176,60 @@ func (s *MLStaff) Step(x, y float64) float64 {
 const IL = 20.0
 const ILI = 20
 
+// staffMask — пиксели ClassStaff и горизонтальные отрезки ClassOther не короче межлинейки: на нечёткой
+// печати модель относит к ClassOther почти всю линию стана. Черта-продление слога в стан не попадёт:
+// FindStaves берёт только пять равноотстоящих линий.
+func staffMask(cls *Grid8) *GridB {
+	mask := NewGridB(cls.W, cls.H)
+	for y := 0; y < cls.H; y++ {
+		row := cls.Pix[y*cls.W : (y+1)*cls.W]
+		for x := 0; x < cls.W; x++ {
+			switch row[x] {
+			case ClassStaff:
+				mask.Pix[y*cls.W+x] = true
+			case ClassOther:
+				end := x
+				for end < cls.W && row[end] == ClassOther {
+					end++
+				}
+				if end-x >= ILI {
+					for i := x; i < end; i++ {
+						mask.Pix[y*cls.W+i] = true
+					}
+				}
+				x = end - 1
+			}
+		}
+	}
+	return mask
+}
+
+// addMissingStaves добавляет к found станы из extra, рядом с которыми в столбце x ещё нет найденного стана.
+// Уже найденные станы не меняются.
+func addMissingStaves(found, extra []*StaffLine, x float64) []*StaffLine {
+	n := len(found)
+	for _, e := range extra {
+		missing := true
+		for _, f := range found[:n] {
+			if absf(f.Top(x)-e.Top(x)) < 4*IL {
+				missing = false
+				break
+			}
+		}
+		if missing {
+			found = append(found, e)
+		}
+	}
+	sort.SliceStable(found, func(a, b int) bool { return found[a].Top(x) < found[b].Top(x) })
+	return found
+}
+
 // StavesFrom — symbols.py staves_from.
 // FindStaves работает с маской ClassStaff+ClassLedger (без полного чёрного изображения),
 // так как нотные символы создают ложные пики.
 func StavesFrom(cls *Grid8, gray []uint8) []*MLStaff {
 	// symbols.py: find_staves(cls == CID['staff']) — только класс staff, без ledger
-	blackMask := NewGridB(cls.W, cls.H)
-	for i, v := range cls.Pix {
-		if v == ClassStaff {
-			blackMask.Pix[i] = true
-		}
-	}
-	raw := FindStaves(blackMask, 240)
+	raw := addMissingStaves(FindStaves(maskOf(cls, ClassStaff), 240), FindStaves(staffMask(cls), 240), float64(cls.W)/2)
 	var out []*MLStaff
 	for _, s := range raw {
 		bandCols := []int{}
